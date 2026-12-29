@@ -88,6 +88,15 @@ internal fun ManagePage(state: Dashboard, actions: DashboardActions, pair: () ->
                 Spacer(Modifier.height(3.dp))
             }
         }
+        item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 20.dp),
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("ProxyLink 客户端", style = MaterialTheme.typography.labelLarge,
+                    color = colors.onSurfaceVariant)
+                Text(BuildConfig.VERSION_NAME, style = MaterialTheme.typography.labelLarge,
+                    color = colors.primary)
+            }
+        }
     }
     val target = confirmation ?: return
     AlertDialog(

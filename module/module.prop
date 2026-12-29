@@ -1,6 +1,6 @@
 id=proxylink
 name=ProxyLink
-version=v0.1.0
+version=test-@COMMIT@
 versionCode=1
 author=ProxyLink
-description=Mihomo TUN service and local External Controller for ProxyLink (arm64).
+description=ProxyLink · ARM64 本机代理服务，首次启动时按需下载并校验核心。

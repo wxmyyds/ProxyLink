@@ -4,6 +4,12 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.2.21"
 }
 
+val testVersion = providers.exec {
+    workingDir(rootDir)
+    commandLine("sh", "ci/version.sh")
+}.standardOutput.asText.get().trim()
+require(testVersion.matches(Regex("test-[0-9a-f]{7}")))
+
 android {
     namespace = "io.github.wxmyyds.proxylink"
     compileSdk = 36
@@ -11,10 +17,22 @@ android {
         applicationId = "io.github.wxmyyds.proxylink"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 1
+        versionName = testVersion
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            // A disposable signing key keeps the optimized test build installable.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
     testOptions { unitTests.isIncludeAndroidResources = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

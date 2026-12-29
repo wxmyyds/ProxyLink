@@ -13,7 +13,7 @@ function command(action) {
     const timer = setTimeout(() => {
       delete window[callback];
       reject(new Error("命令超时，请刷新确认状态"));
-    }, 90000);
+    }, action === "toggle" ? 300000 : 90000);
     window[callback] = (code, stdout, stderr) => {
       clearTimeout(timer);
       delete window[callback];
@@ -39,6 +39,7 @@ async function refresh(action) {
   try {
     if (action) {
       byId("error").textContent = "";
+      if (action === "toggle") byId("toggle").textContent = "正在处理…";
       await command(action);
     }
     const state = await command("status");
@@ -48,6 +49,7 @@ async function refresh(action) {
     byId("logs").textContent = await command("logs") || "暂无日志";
   } catch (e) {
     byId("error").textContent = e.message;
+    if (action === "toggle") byId("toggle").textContent = "启动 / 停止";
   } finally {
     busy = false;
     byId("toggle").disabled = byId("clear").disabled = !info;
