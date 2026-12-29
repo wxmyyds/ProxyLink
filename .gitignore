@@ -1,6 +1,5 @@
 # Local recovery evidence only — never distribute a device snapshot.
-/recovery/runtime/
-/recovery/private/
+/recovery/
 **/proxy_providers/
 **/cache.db*
 *.log*
