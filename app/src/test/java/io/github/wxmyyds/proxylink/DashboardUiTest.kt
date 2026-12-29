@@ -1,5 +1,6 @@
 package io.github.wxmyyds.proxylink
 
+import android.content.ComponentName
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
@@ -11,6 +12,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -19,6 +22,12 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "zh-rCN-w393dp-h852dp-port-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class DashboardUiTest {
+    init {
+        // Register the host only in Robolectric, before the Compose rule launches it.
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName(app, ComponentActivity::class.java))
+    }
+
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private class Actions : DashboardActions {
