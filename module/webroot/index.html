@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'">
+  <title>ProxyLink</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header><h1>ProxyLink</h1><button id="theme">切换主题</button></header>
+  <section>
+    <h2>服务 <small id="version"></small></h2>
+    <pre id="status" role="status">正在检查…</pre>
+    <p>首次启动前，请在 <code>/data/adb/proxylink/config.yaml</code> 中设置订阅，保留本机控制密钥。</p>
+    <button id="toggle" disabled>启动 / 停止</button>
+    <p id="error" role="alert"></p>
+  </section>
+  <section>
+    <h2>服务日志 · 最近 100 行</h2>
+    <div><button id="refresh">刷新</button> <button id="pause">暂停</button> <button id="bottom">到底部</button> <button id="clear" disabled>清空</button></div>
+    <pre id="logs" tabindex="0"></pre>
+  </section>
+</body>
+</html>
