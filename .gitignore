@@ -1,0 +1,22 @@
+# Local recovery evidence only — never distribute a device snapshot.
+/recovery/runtime/
+/recovery/private/
+**/proxy_providers/
+**/cache.db*
+*.log*
+*.pid
+*.mmdb
+*.metadb
+*.dat
+*.apk
+*.aab
+*.zip
+*.jks
+*.keystore
+/local.properties
+/.gradle/
+**/build/
+/.idea/
+*.iml
+/dist/
+.env*

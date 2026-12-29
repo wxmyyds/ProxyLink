@@ -1,0 +1,6 @@
+id=mihomo-for-android
+name=Mihomo for Android
+version=v1.0.1
+versionCode=101
+author=mihomo-mod
+description=Run mihomo core as a transparent proxy with TUN mode on boot. Works on KernelSU and Magisk.
