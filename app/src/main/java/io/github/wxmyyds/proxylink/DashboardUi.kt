@@ -50,7 +50,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
         else -> null
     }
     // Own subscriptions here, not in the outgoing page while it is still animating.
-    LifecycleStartEffect(actions, feed) {
+    LifecycleStartEffect(actions, feed, state.session) {
         actions.observe(feed)
         onStopOrDispose { actions.observe(null) }
     }
@@ -84,7 +84,9 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                     }, actions = {
                         IconButton({ pairing = true }, enabled = !state.busy) { Glyph(R.drawable.ic_key, "密钥") }
                         FilledTonalIconButton({
-                            if (page == Page.HOME && state.trafficError != null) actions.observe(Feed.OVERVIEW)
+                            if (page == Page.HOME && (state.trafficError != null || state.resources.isEmpty())) {
+                                actions.observe(Feed.OVERVIEW)
+                            }
                             if (page == Page.LOGS && !paused && state.logError != null) actions.observe(Feed.LOGS)
                             actions.refresh()
                         }, enabled = !state.busy) {

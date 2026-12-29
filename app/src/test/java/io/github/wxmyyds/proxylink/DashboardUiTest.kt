@@ -100,6 +100,24 @@ class DashboardUiTest {
         assertNull(actions.update)
     }
 
+    @Test
+    @Config(qualifiers = "zh-rCN-w840dp-h900dp-port-mdpi")
+    fun wideDarkShortcutOpensAGroupAndSearchFiltersNodes() {
+        compose.setContent { ProxyLinkTheme(dark = true, dynamic = false) { DashboardScreen(sample, actions) } }
+        compose.onNodeWithText("默认线路").performScrollTo().performClick()
+        compose.onNodeWithText(nodes[1]).assertIsDisplayed()
+        val tab = compose.onNodeWithText("概览").getUnclippedBoundsInRoot()
+        val search = compose.onNode(hasSetTextAction())
+        assertTrue(tab.right <= search.getUnclippedBoundsInRoot().left)
+        preview("proxies-wide-dark")
+        search.performTextInput(nodes[1])
+        compose.onAllNodesWithText(nodes[1]).onFirst().assertIsDisplayed()
+        compose.onNodeWithText(nodes[3]).assertDoesNotExist()
+        compose.onNodeWithContentDescription("清空搜索").performClick()
+        compose.onNodeWithText(nodes[3]).assertIsDisplayed()
+        assertNull(actions.chosen)
+    }
+
     @Test fun authErrorOffersPairingInsteadOfFakeMetrics() {
         compose.setContent {
             ProxyLinkTheme(dark = true, dynamic = false) {

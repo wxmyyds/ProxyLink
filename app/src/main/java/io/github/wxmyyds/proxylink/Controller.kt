@@ -95,7 +95,7 @@ internal class Controller(private val secret: String, port: Int = 9090) {
 
     private fun node(proxy: JSONObject): Node {
         val history = proxy.optJSONArray("history")
-        val delay = history?.optJSONObject(history.length() - 1)?.optInt("delay")
+        val delay = history?.optJSONObject(history.length() - 1)?.optInt("delay", -1)
         return Node(
             proxy.optString("type"), delay?.takeIf { it > 0 },
             !proxy.optBoolean("alive", true) || delay == 0, proxy.optString("now"),
@@ -110,7 +110,8 @@ internal class Controller(private val secret: String, port: Int = 9090) {
             val metadata = node(proxy)
             nodes[name] = metadata
             if (proxy.optBoolean("hidden") || metadata.type !in groupTypes) return@mapNotNull null
-            val choices = proxy.getJSONArray("all")
+            val choices = if (metadata.type == "Selector") proxy.getJSONArray("all")
+                else proxy.optJSONArray("all") ?: return@mapNotNull null
             val current = if (metadata.type == "Selector") proxy.getString("now") else metadata.current
             Group(name, current, List(choices.length()) { choices.getString(it) }.distinct(), metadata.type)
         }.toList()

@@ -74,7 +74,7 @@ internal fun Overview(state: Dashboard, scroll: LazyListState, onGroup: (String?
                             Text(gauge?.connections?.toString() ?: "—", style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Light)
                             Sparkline(state.resources.map { it.connections.toLong() }, colors.primary, 12, 10L)
-                            Text("内存占用  "+bytes(gauge?.memory), style = MaterialTheme.typography.bodySmall,
+                            Text("内存占用  " + bytes(gauge?.memory), style = MaterialTheme.typography.bodySmall,
                                 color = colors.onSurfaceVariant)
                         }
                     }
@@ -137,7 +137,7 @@ private fun RateCard(modifier: Modifier, download: Boolean, samples: List<Long>,
 private fun Sparkline(samples: List<Long>, color: Color, intervals: Int, floor: Long) {
     val progress = remember { Animatable(1f) }
     LaunchedEffect(samples) {
-        if (samples.size > 1) {
+        if (samples.size > intervals) {
             progress.snapTo(0f)
             progress.animateTo(1f, tween(900, easing = LinearEasing))
         }
@@ -145,8 +145,10 @@ private fun Sparkline(samples: List<Long>, color: Color, intervals: Int, floor: 
     Canvas(Modifier.fillMaxWidth().height(56.dp).clipToBounds().padding(vertical = 3.dp)) {
         if (samples.size < 2) return@Canvas
         val ceiling = samples.max().coerceAtLeast(floor) * 1.05f
-        val step = size.width / intervals
-        val start = size.width - (samples.lastIndex - 1 + progress.value) * step
+        // Fill the card as data arrives; never draw a fictitious zero-valued history.
+        val window = minOf(samples.lastIndex, intervals)
+        val step = size.width / window
+        val start = if (window < intervals) 0f else (1f - progress.value) * step
         val line = Path()
         var previous = 0f
         samples.forEachIndexed { i, sample ->

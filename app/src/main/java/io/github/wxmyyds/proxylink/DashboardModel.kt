@@ -19,6 +19,7 @@ internal enum class Feed { OVERVIEW, LOGS }
 
 internal data class Dashboard(
     val version: String? = null,
+    val session: Long = 0,
     val groups: List<Group> = emptyList(),
     val nodes: Map<String, Node> = emptyMap(),
     val busy: Boolean = false,
@@ -58,7 +59,7 @@ internal class DashboardModel : ViewModel(), DashboardActions {
         }
         observe(null)
         metadata?.cancel()
-        mutable.value = Dashboard()
+        mutable.value = Dashboard(session = state.value.session + 1)
         controller = Controller(secret)
         refresh()
     }
@@ -89,7 +90,7 @@ internal class DashboardModel : ViewModel(), DashboardActions {
         // Optional enrichment must not block switching or change a confirmed selection.
         metadata = viewModelScope.launch {
             val extra = optional { controller.providerNodes() } ?: return@launch
-            mutable.update { it.copy(nodes = extra + proxies.nodes) }
+            mutable.update { it.copy(nodes = extra + it.nodes) }
         }
     }
 

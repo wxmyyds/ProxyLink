@@ -46,6 +46,7 @@ internal fun ProxyLinkTheme(
         dark -> darkColorScheme(
             primary = Color(0xFF79DACA), onPrimary = Color(0xFF003730),
             primaryContainer = Color(0xFF005048), onPrimaryContainer = Color(0xFF9AF2E1),
+            secondary = Color(0xFFAACDC5), onSecondary = Color(0xFF113731),
             secondaryContainer = Color(0xFF314B48), onSecondaryContainer = Color(0xFFCCE8E3),
             tertiary = Color(0xFFB1C7FF), tertiaryContainer = Color(0xFF253F73),
             onTertiaryContainer = Color(0xFFD9E2FF), surface = Color(0xFF0F1514),
@@ -57,6 +58,7 @@ internal fun ProxyLinkTheme(
         else -> expressiveLightColorScheme().copy(
             primary = Color(0xFF006B5E), onPrimary = Color.White,
             primaryContainer = Color(0xFFA2F2DF), onPrimaryContainer = Color(0xFF004D43),
+            secondary = Color(0xFF42655E), onSecondary = Color.White,
             secondaryContainer = Color(0xFFCFEBE4), onSecondaryContainer = Color(0xFF183A34),
             tertiary = Color(0xFF355DAB), tertiaryContainer = Color(0xFFD9E3FF),
             onTertiaryContainer = Color(0xFF153D87), surface = Color(0xFFF5FAF8),
