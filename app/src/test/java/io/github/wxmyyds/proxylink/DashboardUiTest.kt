@@ -1,0 +1,106 @@
+package io.github.wxmyyds.proxylink
+
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Render only synthetic data. No Activity model or local controller is used in these previews. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "zh-rCN-w393dp-h852dp-port-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class DashboardUiTest {
+    @get:Rule val compose = createComposeRule()
+
+    private class Actions : DashboardActions {
+        var feed: Feed? = null
+        var chosen: String? = null
+        var update: Update? = null
+        override fun observe(feed: Feed?) { this.feed = feed }
+        override fun choose(group: Group, node: String) { chosen = node }
+        override fun upgrade(target: Update) { update = target }
+        override fun refresh() = Unit
+        override fun connect(secret: String) = Unit
+        override fun clearLogs() = Unit
+    }
+
+    private val actions = Actions()
+    private val nodes = listOf("北岸 01", "北岸 02", "晴空 01", "晴空 02", "星港 01", "星港 02")
+    private val sample = Dashboard(
+        version = "v1.0.0",
+        groups = listOf(Group("默认线路", nodes[0], nodes), Group("影音", nodes[2], nodes),
+            Group("工作", nodes[1], nodes), Group("自动优选", nodes[0], nodes, "URLTest")),
+        nodes = nodes.mapIndexed { i, name -> name to Node("Example", 48 + i * 35, false, "") }.toMap(),
+        traffic = List(61) { i ->
+            Traffic(150000L + (i * i * 2117) % 340000, 2500000L + (i * i * 34711) % 6800000,
+                123456789L, 4567890123L)
+        },
+        resources = List(13) { Resources(35 + (it * 7) % 24, 56789012L) },
+        logs = listOf(LogEntry("info", "已读取示例配置", 1000), LogEntry("warning", "示例线路暂不可用", 2000),
+            LogEntry("info", "正在检查网络状态", 3000)),
+    )
+
+    private fun preview(name: String) {
+        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        val file = File("build/ui-previews/$name.png")
+        file.parentFile!!.mkdirs()
+        file.outputStream().use { assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+    }
+
+    @Test fun navigateFilterAndRequireConfirmation() {
+        compose.setContent { ProxyLinkTheme(dark = false, dynamic = false) { DashboardScreen(sample, actions) } }
+        compose.onNodeWithText("实时流量").assertIsDisplayed()
+        assertEquals(Feed.OVERVIEW, actions.feed)
+        preview("overview")
+        compose.onNodeWithText("代理").performClick()
+        compose.onNodeWithText("默认线路").performClick()
+        compose.onNodeWithText(nodes[1]).assertIsDisplayed()
+        assertNull(actions.feed)
+        preview("proxies")
+        compose.onNodeWithText(nodes[1]).performClick()
+        compose.waitForIdle()
+        assertEquals(nodes[1], actions.chosen)
+        compose.onNodeWithText(nodes[0]).assertIsSelected()
+        compose.onNodeWithText("自动策略").performClick()
+        compose.onNodeWithText("自动优选").performClick()
+        compose.onNodeWithText(nodes[1]).assertIsNotEnabled()
+        compose.onNodeWithText("日志").performClick()
+        compose.onNodeWithText("示例线路暂不可用").assertIsDisplayed()
+        assertEquals(Feed.LOGS, actions.feed)
+        preview("logs")
+        compose.onNodeWithText("警告").performClick()
+        compose.onNodeWithText("正在检查网络状态").assertDoesNotExist()
+        compose.onNodeWithContentDescription("暂停日志").performClick()
+        compose.onNodeWithContentDescription("继续日志").assertIsDisplayed()
+        assertNull(actions.feed)
+        compose.onNodeWithText("管理").performClick()
+        compose.onNodeWithText("更新核心").assertIsDisplayed()
+        preview("manage")
+        compose.onNodeWithText("更新核心").performClick()
+        compose.onNodeWithText("确认更新").assertIsDisplayed()
+        assertNull(actions.update)
+        compose.onNodeWithText("取消").performClick()
+        compose.waitForIdle()
+        assertNull(actions.update)
+    }
+
+    @Test fun authErrorOffersPairingInsteadOfFakeMetrics() {
+        compose.setContent {
+            ProxyLinkTheme(dark = true, dynamic = false) {
+                DashboardScreen(Dashboard(message = "鉴权失败，请设置控制器密钥"), actions)
+            }
+        }
+        compose.onNodeWithText("设置密钥").assertIsDisplayed()
+        compose.onNodeWithText("实时流量").assertDoesNotExist()
+        assertNull(actions.feed)
+        preview("connect-dark")
+    }
+}

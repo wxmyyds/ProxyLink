@@ -21,7 +21,21 @@ import okio.BufferedSource
 import org.json.JSONException
 import org.json.JSONObject
 
-internal data class Group(val name: String, val current: String, val choices: List<String>)
+internal data class Group(
+    val name: String,
+    val current: String,
+    val choices: List<String>,
+    val type: String = "Selector",
+) {
+    val manual get() = type == "Selector"
+}
+
+internal data class Node(val type: String, val delayMs: Int?, val unavailable: Boolean, val current: String)
+internal data class Proxies(val groups: List<Group>, val nodes: Map<String, Node>)
+internal data class Traffic(val up: Long, val down: Long, val upTotal: Long?, val downTotal: Long?)
+internal data class Resources(val connections: Int, val memory: Long?)
+internal data class LogEntry(val level: String, val message: String, val received: Long)
+
 internal enum class Update { PANEL, CORE }
 internal class ApiError(val code: Int) : IOException()
 
@@ -79,16 +93,54 @@ internal class Controller(private val secret: String, port: Int = 9090) {
 
     suspend fun version() = json(request("version").build()) { it.getString("version") }
 
-    suspend fun groups() = json(request("proxies").build()) { root ->
+    private fun node(proxy: JSONObject): Node {
+        val history = proxy.optJSONArray("history")
+        val delay = history?.optJSONObject(history.length() - 1)?.optInt("delay")
+        return Node(
+            proxy.optString("type"), delay?.takeIf { it > 0 },
+            !proxy.optBoolean("alive", true) || delay == 0, proxy.optString("now"),
+        )
+    }
+
+    suspend fun proxies() = json(request("proxies").build()) { root ->
         val proxies = root.getJSONObject("proxies")
-        proxies.keys().asSequence().mapNotNull { name ->
+        val nodes = mutableMapOf<String, Node>()
+        val groups = proxies.keys().asSequence().mapNotNull { name ->
             val proxy = proxies.getJSONObject(name)
-            if (proxy.getString("type") != "Selector" || proxy.optBoolean("hidden")) {
-                return@mapNotNull null
-            }
+            val metadata = node(proxy)
+            nodes[name] = metadata
+            if (proxy.optBoolean("hidden") || metadata.type !in groupTypes) return@mapNotNull null
             val choices = proxy.getJSONArray("all")
-            Group(name, proxy.getString("now"), List(choices.length()) { choices.getString(it) })
-        }.sortedBy { it.name }.toList()
+            val current = if (metadata.type == "Selector") proxy.getString("now") else metadata.current
+            Group(name, current, List(choices.length()) { choices.getString(it) }.distinct(), metadata.type)
+        }.toList()
+        // GLOBAL.all usually reflects the configuration order; JSON object keys do not.
+        val order = groups.find { it.name == "GLOBAL" }?.choices.orEmpty()
+            .withIndex().associate { it.value to it.index }
+        Proxies(groups.sortedWith(compareBy({ order[it.name] ?: Int.MAX_VALUE }, { it.name })), nodes)
+    }
+
+    // Subscription nodes may only be referenced by name in /proxies. Never keep provider URLs.
+    suspend fun providerNodes() = json(request("providers/proxies").build()) { root ->
+        val providers = root.getJSONObject("providers")
+        buildMap {
+            for (key in providers.keys()) {
+                val provider = providers.getJSONObject(key)
+                if (provider.optString("vehicleType") == "Compatible") continue
+                val nodes = provider.optJSONArray("proxies") ?: continue
+                for (i in 0 until nodes.length()) {
+                    val proxy = nodes.getJSONObject(i)
+                    put(proxy.getString("name"), node(proxy))
+                }
+            }
+        }
+    }
+
+    suspend fun resources() = json(request("connections").build()) {
+        // Only retain the count and memory gauge, never the connection records.
+        val count = if (it.has("connections") && it.isNull("connections")) 0
+            else it.getJSONArray("connections").length()
+        Resources(count, it.optLong("memory", -1).takeIf { bytes -> bytes >= 0 })
     }
 
     suspend fun select(group: String, node: String) {
@@ -105,17 +157,23 @@ internal class Controller(private val secret: String, port: Int = 9090) {
         }
     }
 
-    fun logs(): Flow<String> {
-        val get = request("logs").build()
-        return exchange<String>(stream, get, 200) { source, send ->
-            while (!source.exhausted()) {
-                val line = JSONObject(source.readUtf8LineStrict(65536))
-                send("${line.getString("type")}  ${line.getString("payload")}".take(2048))
-            }
+    private fun <T> lines(path: String, decode: (JSONObject) -> T): Flow<T> =
+        exchange<T>(if (path == "traffic") rates else stream, request(path).build(), 200) { source, send ->
+            while (!source.exhausted()) send(decode(JSONObject(source.readUtf8LineStrict(65536))))
         }.buffer(100, BufferOverflow.DROP_OLDEST)
+
+    fun logs() = lines("logs") {
+        LogEntry(it.getString("type").take(24), it.getString("payload").take(2048), System.currentTimeMillis())
+    }
+
+    fun traffic() = lines("traffic") {
+        Traffic(it.getLong("up"), it.getLong("down"),
+            it.optLong("upTotal", -1).takeIf { bytes -> bytes >= 0 },
+            it.optLong("downTotal", -1).takeIf { bytes -> bytes >= 0 })
     }
 
     private companion object {
+        val groupTypes = setOf("Selector", "URLTest", "Fallback", "LoadBalance")
         val jsonType = "application/json; charset=utf-8".toMediaType()
         val http = OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY)
@@ -129,5 +187,7 @@ internal class Controller(private val secret: String, port: Int = 9090) {
         // A quiet controller need not emit any events for a long time.
         val stream = http.newBuilder().readTimeout(0, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS).build()
+        // Unlike logs, the traffic endpoint emits every second even at zero throughput.
+        val rates = stream.newBuilder().readTimeout(8, TimeUnit.SECONDS).build()
     }
 }

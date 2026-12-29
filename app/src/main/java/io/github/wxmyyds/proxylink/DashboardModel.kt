@@ -6,82 +6,118 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONException
 
+internal enum class Feed { OVERVIEW, LOGS }
+
 internal data class Dashboard(
     val version: String? = null,
     val groups: List<Group> = emptyList(),
+    val nodes: Map<String, Node> = emptyMap(),
     val busy: Boolean = false,
+    val updating: Update? = null,
     val message: String = "",
-    val logs: List<String> = emptyList(),
-    val logStatus: String = "",
+    val traffic: List<Traffic> = emptyList(),
+    val resources: List<Resources> = emptyList(),
+    val trafficError: String? = null,
+    val logs: List<LogEntry> = emptyList(),
+    val logError: String? = null,
 )
 
-internal class DashboardModel : ViewModel() {
+internal interface DashboardActions {
+    fun connect(secret: String)
+    fun refresh()
+    fun choose(group: Group, node: String)
+    fun upgrade(target: Update)
+    fun observe(feed: Feed?)
+    fun clearLogs()
+}
+
+internal class DashboardModel : ViewModel(), DashboardActions {
     private val mutable = MutableStateFlow(Dashboard())
     val state = mutable.asStateFlow()
     private var controller = Controller("")
     private var stream: Job? = null
+    private var gauges: Job? = null
+    private var metadata: Job? = null
 
     init { refresh() }
 
-    fun connect(secret: String) {
+    override fun connect(secret: String) {
         if (state.value.busy) return
         if (secret.any { it !in '!'..'~' }) {
             mutable.update { it.copy(message = "密钥不能包含空格、换行或非 ASCII 字符") }
             return
         }
-        stopLogs()
+        observe(null)
+        metadata?.cancel()
         mutable.value = Dashboard()
         controller = Controller(secret)
         refresh()
     }
 
-    private fun perform(writing: Boolean = false, block: suspend () -> String) {
+    private fun perform(writing: Boolean = false, update: Update? = null, block: suspend () -> String) {
         if (state.value.busy) return
-        mutable.update { it.copy(busy = true, message = "") }
+        mutable.update { it.copy(busy = true, updating = update, message = "") }
         viewModelScope.launch {
             val result = try {
                 block()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutable.update { it.copy(version = null, groups = emptyList()) }
+                observe(null)
+                metadata?.cancel()
+                mutable.update { it.copy(version = null, groups = emptyList(), nodes = emptyMap()) }
                 describe(e) + if (writing) "。请刷新核实结果，勿重复提交。" else ""
             }
-            mutable.update { it.copy(busy = false, message = result) }
+            mutable.update { it.copy(busy = false, updating = null, message = result) }
         }
     }
 
-    fun refresh() = perform {
-        val version = controller.version()
-        val groups = controller.groups()
-        mutable.update { it.copy(version = version, groups = groups) }
+    private suspend fun loadGroups(version: String) {
+        metadata?.cancel()
+        val proxies = controller.proxies()
+        mutable.update { it.copy(version = version, groups = proxies.groups, nodes = proxies.nodes) }
+        if (proxies.groups.none { group -> group.choices.any { it !in proxies.nodes } }) return
+        // Optional enrichment must not block switching or change a confirmed selection.
+        metadata = viewModelScope.launch {
+            val extra = optional { controller.providerNodes() } ?: return@launch
+            mutable.update { it.copy(nodes = extra + proxies.nodes) }
+        }
+    }
+
+    override fun refresh() = perform {
+        loadGroups(controller.version())
         ""
     }
 
-    fun choose(group: Group, node: String) {
-        if (group !in state.value.groups || node !in group.choices || node == group.current) return
+    override fun choose(group: Group, node: String) {
+        if (!group.manual || group !in state.value.groups || node !in group.choices || node == group.current) return
         perform(writing = true) {
             controller.select(group.name, node)
-            val groups = controller.groups()
-            mutable.update { it.copy(groups = groups) }
-            if (groups.any { it.name == group.name && it.current == node }) "已切换节点"
+            val proxies = controller.proxies()
+            mutable.update { it.copy(groups = proxies.groups, nodes = it.nodes + proxies.nodes) }
+            if (proxies.groups.any { it.name == group.name && it.current == node }) "已切换节点"
             else "已提交，但控制器尚未确认选择，请刷新"
         }
     }
 
-    fun upgrade(target: Update) {
+    override fun upgrade(target: Update) {
         val previous = state.value.version ?: return
-        perform(writing = true) {
+        perform(writing = true, update = target) {
             controller.upgrade(target)
             if (target == Update.PANEL) return@perform "控制器已确认面板更新"
-            mutable.update { it.copy(message = "核心正在重启，等待新版本…", version = null, groups = emptyList()) }
+            observe(null)
+            metadata?.cancel()
+            mutable.update { it.copy(message = "核心正在重启，等待新版本…", version = null,
+                groups = emptyList(), nodes = emptyMap()) }
             // Only re-read the version. Never retry the upgrade after a disconnect.
             repeat(8) {
                 delay(1500)
@@ -93,8 +129,7 @@ internal class DashboardModel : ViewModel() {
                     return@repeat
                 }
                 if (current != previous) {
-                    val groups = controller.groups()
-                    mutable.update { it.copy(version = current, groups = groups) }
+                    loadGroups(current)
                     return@perform "核心已更新：$previous → $current"
                 }
             }
@@ -102,26 +137,56 @@ internal class DashboardModel : ViewModel() {
         }
     }
 
-    fun startLogs() {
-        if (stream?.isActive == true) return
-        stream = viewModelScope.launch {
-            mutable.update { it.copy(logStatus = "等待实时日志 · 最多保留 200 条") }
-            try {
-                controller.logs().collect { line ->
-                    mutable.update { it.copy(logs = (it.logs + line).takeLast(200), logStatus = "实时 · 最新在前") }
+    override fun observe(feed: Feed?) {
+        stream?.cancel()
+        gauges?.cancel()
+        if (feed == null || state.value.version == null) return
+        if (feed == Feed.OVERVIEW) {
+            mutable.update { it.copy(traffic = emptyList(), trafficError = null, resources = emptyList()) }
+            gauges = viewModelScope.launch {
+                while (true) {
+                    val resources = optional { controller.resources() }
+                    mutable.update { it.copy(resources = if (resources == null) emptyList()
+                        else (it.resources + resources).takeLast(13)) }
+                    if (resources == null) break
+                    delay(5000)
                 }
-                mutable.update { it.copy(logStatus = "日志流已结束，可重新连接") }
+            }
+        } else {
+            mutable.update { it.copy(logError = null) }
+        }
+        stream = viewModelScope.launch {
+            val error = try {
+                when (feed) {
+                    Feed.OVERVIEW -> controller.traffic().collect { sample ->
+                        mutable.update { it.copy(traffic = (it.traffic + sample).takeLast(61)) }
+                    }
+                    Feed.LOGS -> controller.logs().collect { entry ->
+                        mutable.update { it.copy(logs = (it.logs + entry).takeLast(200)) }
+                    }
+                }
+                "数据流已结束"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutable.update { it.copy(logStatus = describe(e)) }
+                describe(e)
+            }
+            currentCoroutineContext().ensureActive()
+            when (feed) {
+                Feed.OVERVIEW -> mutable.update { it.copy(trafficError = error, traffic = emptyList()) }
+                Feed.LOGS -> mutable.update { it.copy(logError = error) }
             }
         }
     }
 
-    fun stopLogs() {
-        stream?.cancel()
-        stream = null
+    override fun clearLogs() = mutable.update { it.copy(logs = emptyList()) }
+
+    private suspend fun <T> optional(read: suspend () -> T): T? = try {
+        read()
+    } catch (_: IOException) {
+        null
+    } catch (_: JSONException) {
+        null
     }
 
     private fun describe(e: Exception) = when (e) {
