@@ -17,7 +17,7 @@ mkdir -p "$mod/bin" "$other"
 touch "$other/start-mihomo.sh"
 cp module/config.yaml "$mod/"
 printf '#!/bin/sh\nexit 42\n' > "$mod/bin/mihomo"
-sed "s|/data/adb|$root/adb|g;s|/dev/net/tun|$root/no-tun|g" module/control.sh > "$mod/control.sh"
+sed "s|/data/adb|$root/adb|g;s|/dev/net/tun|$root/no-tun|g;s|/proc/|$root/proc/|g" module/control.sh > "$mod/control.sh"
 control() { dash "$mod/control.sh" "$@"; }
 expect_fail() {
     local match=$1
@@ -41,8 +41,15 @@ printf 'preserved\n' > "$data/bin/mihomo"
 expect_fail 'TUN device' start
 grep -Fx 'custom config' "$data/config.yaml"
 grep -Fx 'preserved' "$data/bin/mihomo"
-# A stale PID must not cause an unrelated process to be signalled.
+# Check both executable and exact arguments in a synthetic proc tree.
 echo $$ > "$data/mihomo.pid"
+mkdir -p "$root/proc/$$"
+ln -s "$data/bin/mihomo" "$root/proc/$$/exe"
+printf '%s\0' "$data/bin/mihomo" -d "$data" > "$root/proc/$$/cmdline"
+control status | grep -F "PID $$"
+# A stale PID must not cause an unrelated process to be signalled.
+printf '%s\0' "$data/bin/mihomo" -d "$root/other" > "$root/proc/$$/cmdline"
+control status | grep -F '已停止'
 control stop
 kill -0 $$
 [[ -e $data/config.yaml ]]

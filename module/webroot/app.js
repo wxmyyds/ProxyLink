@@ -1,11 +1,11 @@
 "use strict";
 const byId = id => document.getElementById(id);
 const info = window.ksu && JSON.parse(window.ksu.moduleInfo());
-let sequence = 0, busy = false, paused = false;
+let sequence = 0, busy = false, paused = false, coreVersion = "";
 
 function command(action) {
   return new Promise((resolve, reject) => {
-    if (!info || !/^\/data\/adb\/modules\/proxylink$/.test(info.moduleDir)) {
+    if (!info || info.moduleDir !== "/data/adb/modules/proxylink") {
       reject(new Error("请从 KernelSU 管理器打开本页面"));
       return;
     }
@@ -22,7 +22,13 @@ function command(action) {
     };
     // Only internal action constants enter this command, never log or HTML content.
     const shell = "/data/adb/ksu/bin/busybox sh -o standalone " + info.moduleDir + "/control.sh " + action;
-    window.ksu.exec(shell, "{}", callback);
+    try {
+      window.ksu.exec(shell, "{}", callback);
+    } catch (error) {
+      clearTimeout(timer);
+      delete window[callback];
+      reject(error);
+    }
   });
 }
 
@@ -36,7 +42,8 @@ async function refresh(action) {
       await command(action);
     }
     const state = await command("status");
-    byId("status").textContent = state;
+    if (!coreVersion || action === "toggle") coreVersion = await command("version");
+    byId("status").textContent = [state, coreVersion].filter(Boolean).join("\n");
     byId("toggle").textContent = state.startsWith("运行中") ? "停止服务" : "启动服务";
     byId("logs").textContent = await command("logs") || "暂无日志";
   } catch (e) {

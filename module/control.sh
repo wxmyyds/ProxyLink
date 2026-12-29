@@ -9,6 +9,13 @@ PIDFILE=$DATA/mihomo.pid
 LOG=$DATA/mihomo.log
 BB=/data/adb/ksu/bin/busybox
 
+describe() {
+    # Best effort: not every KernelSU version supports description overrides.
+    if [ -x /data/adb/ksud ]; then
+        KSU_MODULE=proxylink /data/adb/ksud module config set --temp override.description "$1" >/dev/null 2>&1 || :
+    fi
+}
+
 fail() {
     printf '%s\n' "$1" >&2
     exit 1
@@ -61,6 +68,7 @@ start() {
     local p i size entry
     [ ! -e "$MODDIR/disable" ] && [ ! -e "$MODDIR/remove" ] || fail 'Module disabled or pending removal'
     if p=$(find_pid); then printf 'Already running: %s\n' "$p"; return 0; fi
+    trap 'describe "启动未完成 · 请检查配置、服务冲突和日志"' EXIT
     prepare
     # Check enabled boot launchers before pidof: a competing service may still be starting.
     for entry in /data/adb/modules/*/start-mihomo.sh; do
@@ -80,6 +88,7 @@ start() {
         size=$(wc -c < "$LOG") || fail 'Cannot read log size'
         if [ "$size" -gt 5242880 ]; then mv -f "$LOG" "$LOG.1" || fail 'Cannot rotate log'; fi
     fi
+    describe '正在校验配置'
     note 'Validating configuration'
     "$CORE" -t -d "$DATA" >> "$LOG" 2>&1 || fail 'Config validation failed; check module log'
     # Do not let the daemon inherit the lock. Keep the executable in DATA for /upgrade.
@@ -90,6 +99,8 @@ start() {
         sleep 0.5
         if owned "$p"; then
             printf '%s\n' "$p" > "$PIDFILE" || fail 'Cannot record PID'
+            trap - EXIT
+            describe "运行中 · PID $p"
             note "Mihomo started: $p"
             return 0
         fi
@@ -114,6 +125,7 @@ stop() {
     fi
     if owned "$p"; then fail 'Process still active'; fi
     rm -f "$PIDFILE"
+    describe '已停止'
     note 'Mihomo stopped'
 }
 
@@ -128,9 +140,9 @@ case "$1" in
     toggle) if find_pid >/dev/null; then stop; else start; fi ;;
     status)
         if p=$(find_pid); then printf '运行中 · PID %s\n' "$p"; else printf '已停止\n'; fi
-        if [ -x "$CORE" ]; then "$CORE" -v 2>/dev/null | head -n 1; fi
         if [ -f "$CONFIG" ]; then awk '/^log-level:/ {print "日志级别：" $2; exit}' "$CONFIG"; fi
         ;;
+    version) if [ -x "$CORE" ]; then "$CORE" -v 2>/dev/null | head -n 1; fi ;;
     logs) if [ -f "$LOG" ]; then tail -n 100 "$LOG"; fi ;;
     clear) : > "$LOG" ;;
     *) fail 'Unknown command' ;;

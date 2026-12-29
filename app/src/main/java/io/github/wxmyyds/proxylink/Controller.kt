@@ -30,6 +30,7 @@ internal class Controller(private val secret: String, port: Int = 9090) {
 
     private fun request(path: String, group: String? = null): Request.Builder {
         val url = base.newBuilder().addPathSegments(path)
+        if (path == "logs") url.addQueryParameter("level", "info")
         if (group != null) {
             require(group.isNotEmpty() && group != "." && group != "..")
             url.addPathSegment(group)
@@ -105,8 +106,7 @@ internal class Controller(private val secret: String, port: Int = 9090) {
     }
 
     fun logs(): Flow<String> {
-        val url = base.newBuilder().addPathSegment("logs").addQueryParameter("level", "info").build()
-        val get = request("logs").url(url).build()
+        val get = request("logs").build()
         return exchange<String>(stream, get, 200) { source, send ->
             while (!source.exhausted()) {
                 val line = JSONObject(source.readUtf8LineStrict(65536))
