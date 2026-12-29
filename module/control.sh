@@ -49,11 +49,6 @@ prepare() {
     local key temp
     [ ! -L "$DATA/bin" ] && [ ! -L "$CORE" ] && [ ! -L "$CONFIG" ] || fail 'Unexpected symbolic link'
     mkdir -p "$DATA/bin" || fail 'Cannot prepare bin directory'
-    if [ ! -e "$CORE" ]; then
-        temp=$(mktemp "$DATA/bin/.core.XXXXXX") || fail 'Cannot stage core'
-        cp "$MODDIR/bin/mihomo" "$temp" && chmod 700 "$temp" && mv "$temp" "$CORE" || fail 'Cannot deploy core'
-    fi
-    [ -x "$CORE" ] || fail 'Core is not executable'
     if [ ! -e "$CONFIG" ]; then
         key=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
         [ "${#key}" -eq 32 ] || fail 'Cannot generate controller key'
@@ -64,12 +59,12 @@ prepare() {
     fi
 }
 
-start() {
-    local p i size entry
+check_enabled() {
     [ ! -e "$MODDIR/disable" ] && [ ! -e "$MODDIR/remove" ] || fail 'Module disabled or pending removal'
-    if p=$(find_pid); then printf 'Already running: %s\n' "$p"; return 0; fi
-    trap 'describe "启动未完成 · 请检查配置、服务冲突和日志"' EXIT
-    prepare
+}
+
+check_start() {
+    local entry
     # Check enabled boot launchers before pidof: a competing service may still be starting.
     for entry in /data/adb/modules/*/start-mihomo.sh; do
         if [ -f "$entry" ] && [ ! -e "${entry%/*}/disable" ]; then
@@ -84,10 +79,32 @@ start() {
         fail 'Set a subscription in /data/adb/proxylink/config.yaml first'
     fi
     [ -r /dev/net/tun ] || fail 'TUN device not available'
+}
+
+start() {
+    local p i size
+    check_enabled
+    if p=$(find_pid); then printf 'Already running: %s\n' "$p"; return 0; fi
+    trap 'describe "启动未完成 · 请检查配置、服务冲突和日志"' EXIT
+    prepare
+    check_start
     if [ -f "$LOG" ]; then
         size=$(wc -c < "$LOG") || fail 'Cannot read log size'
         if [ "$size" -gt 5242880 ]; then mv -f "$LOG" "$LOG.1" || fail 'Cannot rotate log'; fi
     fi
+    if [ ! -e "$CORE" ]; then
+        . "$MODDIR/core.sh" || fail 'Missing core installer'
+        if ! deploy_core; then
+            note 'Core installation failed; check network, storage and integrity before retrying'
+            trap - EXIT
+            describe '核心安装失败 · 检查网络和存储后重新启动'
+            return 1
+        fi
+        # Boot state or another service may have changed while waiting for the network.
+        check_enabled
+        check_start
+    fi
+    [ -f "$CORE" ] && [ -s "$CORE" ] && [ -x "$CORE" ] && [ ! -L "$CORE" ] || fail 'Invalid existing core; refusing to replace it'
     describe '正在校验配置'
     note 'Validating configuration'
     "$CORE" -t -d "$DATA" >> "$LOG" 2>&1 || fail 'Config validation failed; check module log'
@@ -140,9 +157,14 @@ case "$1" in
     toggle) if find_pid >/dev/null; then stop; else start; fi ;;
     status)
         if p=$(find_pid); then printf '运行中 · PID %s\n' "$p"; else printf '已停止\n'; fi
+        if [ ! -e "$CORE" ]; then printf '尚未下载核心 · 首次启动时联网获取\n'; fi
         if [ -f "$CONFIG" ]; then awk '/^log-level:/ {print "日志级别：" $2; exit}' "$CONFIG"; fi
         ;;
-    version) if [ -x "$CORE" ]; then "$CORE" -v 2>/dev/null | head -n 1; fi ;;
+    version)
+        if [ ! -L "$DATA/bin" ] && [ ! -L "$CORE" ] && [ -f "$CORE" ] && [ -x "$CORE" ]; then
+            "$CORE" -v 2>/dev/null | head -n 1
+        fi
+        ;;
     logs) if [ -f "$LOG" ]; then tail -n 100 "$LOG"; fi ;;
     clear) : > "$LOG" ;;
     *) fail 'Unknown command' ;;
