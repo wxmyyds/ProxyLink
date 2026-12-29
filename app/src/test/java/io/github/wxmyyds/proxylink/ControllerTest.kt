@@ -23,13 +23,19 @@ class ControllerTest {
 
     @After fun teardown() = server.shutdown()
 
-    @Test fun onlyVisibleSelectors() = runBlocking {
+    @Test fun groupsKeepConfiguredOrderAndAutomaticStrategiesReadOnly() = runBlocking {
         server.enqueue(MockResponse().setBody("""{"version":"v1"}"""))
         server.enqueue(MockResponse().setBody("""{"proxies":{
             "one":{"type":"Selector","now":"A","all":["A","B"]},
-            "two":{"type":"Selector","hidden":true},"auto":{"type":"URLTest"}}}"""))
+            "two":{"type":"Selector","hidden":true},"auto":{"type":"URLTest","all":["B"],"now":"B"},
+            "GLOBAL":{"type":"Selector","all":["one","auto"],"now":"one"},
+            "A":{"type":"Direct","history":[{"delay":37},{"delay":42}]}}}"""))
         assertEquals("v1", api.version())
-        assertEquals(listOf(Group("one", "A", listOf("A", "B"))), api.groups())
+        val snapshot = api.proxies()
+        assertEquals(listOf("one", "auto", "GLOBAL"), snapshot.groups.map { it.name })
+        assertEquals(Group("one", "A", listOf("A", "B")), snapshot.groups.first())
+        assertFalse(snapshot.groups[1].manual)
+        assertEquals(42, snapshot.nodes["A"]?.delayMs)
         val first = server.takeRequest()
         assertEquals("/version", first.path)
         assertEquals("Bearer test-only", first.getHeader("Authorization"))
@@ -48,8 +54,39 @@ class ControllerTest {
 
     @Test fun streamCanBeCancelledAfterFirstLine() = runBlocking {
         server.enqueue(MockResponse().setBody("{\"type\":\"info\",\"payload\":\"first\"}\n{\"type\":\"error\",\"payload\":\"next\"}\n"))
-        assertEquals("info  first", api.logs().first())
+        val entry = api.logs().first()
+        assertEquals("info", entry.level)
+        assertEquals("first", entry.message)
         assertEquals("/logs?level=info", server.takeRequest().path)
+    }
+
+    @Test fun oneTrafficSampleAndMinimalResourceSnapshot() = runBlocking {
+        server.enqueue(MockResponse().setBody("{\"up\":123,\"down\":99,\"downTotal\":9876543210}\n"))
+        assertEquals(Traffic(123, 99, null, 9876543210), api.traffic().first())
+        assertEquals("/traffic", server.takeRequest().path)
+        server.enqueue(MockResponse().setBody("""{"connections":[{},{}],"memory":456789}"""))
+        assertEquals(Resources(2, 456789), api.resources())
+        assertEquals("/connections", server.takeRequest().path)
+        server.enqueue(MockResponse().setBody("""{"connections":null}"""))
+        assertEquals(Resources(0, null), api.resources())
+        assertEquals("—", bytes(null))
+        assertEquals("1.5 KB", bytes(1536L))
+    }
+
+    @Test fun providerHistoryAndStableFiltering() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"providers":{
+            "source":{"vehicleType":"HTTP","proxies":[
+              {"name":"a","type":"Example","history":[{"delay":0}]},
+              {"name":"b","type":"Example","history":[{"delay":81}]},
+              {"name":"c","type":"Example","history":[]}]}}}"""))
+        val nodes = api.providerNodes()
+        assertEquals("/providers/proxies", server.takeRequest().path)
+        assertTrue(nodes.getValue("a").unavailable)
+        assertNull(nodes.getValue("c").delayMs)
+        val group = Group("Test", "a", listOf("a", "c", "b"))
+        assertEquals(listOf("b", "c", "a"), group.matching("TEST", true, nodes))
+        assertEquals(listOf("a"), group.matching("A", false, nodes))
+        assertEquals(group.choices, group.matching("", false, nodes))
     }
 
     @Test fun updatesUseSeparateRoutesAndCheckStatus() {
