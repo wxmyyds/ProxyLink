@@ -1,9 +1,10 @@
 package io.github.wxmyyds.proxylink
 
 import android.graphics.Bitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
+import android.graphics.Canvas
+import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Rule
@@ -18,7 +19,7 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "zh-rCN-w393dp-h852dp-port-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class DashboardUiTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private class Actions : DashboardActions {
         var feed: Feed? = null
@@ -49,7 +50,14 @@ class DashboardUiTest {
     )
 
     private fun preview(name: String) {
-        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        // Draw the laid-out test window directly: PixelCopy waits for a hardware frame
+        // that the headless Robolectric runner may never present.
+        val image = compose.runOnIdle {
+            val view = compose.activity.window.decorView
+            Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also {
+                view.draw(Canvas(it))
+            }
+        }
         val file = File("build/ui-previews/$name.png")
         file.parentFile!!.mkdirs()
         file.outputStream().use { assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }

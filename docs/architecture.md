@@ -8,7 +8,7 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 
 客户端不需要知道模块目录。客户端只连接 127.0.0.1:9090；不通过系统 HTTP 代理，不跟随重定向。密钥仅在当前会话中使用。没有启动中的控制器时，应用不能替代 KernelSU 启动服务。
 
-客户端将网络请求（Controller）、会话状态（DashboardModel）与 Compose 渲染分离。首版用 Material 3 Expressive 的主题、连接式按钮和加载指示器。MIUIX 留到后续阶段，复用同一模型和事件处理，不新增控制器。
+客户端将网络请求（Controller）、会话状态（DashboardModel）与 Compose 渲染分离。界面采用 Material 3 Expressive：手机使用 ShortNavigationBar，宽屏使用 NavigationRail，配合 HorizontalPager、连接式按钮及动态配色。页面只经 DashboardActions 提交操作。MIUIX 留到后续阶段，复用同一模型和事件处理，不新增控制器。
 
 ## 接口契约
 
@@ -16,11 +16,15 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 
 |功能|控制器交互|判定|
 |---|---|---|
-|连接与刷新|GET /version、GET /proxies|读取版本及可见 Selector 的 all、now，不硬编码组名，不修改自动组|
+|连接与刷新|GET /version、GET /proxies|按 GLOBAL.all 中的顺序优先排列可见代理组，只有 Selector 可写，自动策略只读|
+|概览|GET /traffic、GET /connections|前者按行读取速率和累计流量，后者每 5 秒只提取连接数和内存占用，不保留连接记录|
+|节点信息|GET /providers/proxies|仅当 /proxies 缺少候选节点时补充类型、当前选择、最近延迟与可用性；不保存订阅地址，不触发测速|
 |选择|PUT /proxies/{单个编码路径段}，JSON name|204 后重读代理组；失败不乐观改选项|
-|日志|GET /logs?level=info|按行读取 type、payload，仅前台订阅，不写文件|
+|日志|GET /logs?level=info|按行读取 type、payload，显示本机接收时间，搜索和级别过滤都在内存中进行|
 |面板|POST /upgrade/ui|确认 status=ok；更新的是 external-ui，不是 KernelSU 的 webroot|
 |核心|POST /upgrade|确认 status=ok 后重新查询版本；断连不代表成功，不自动重复 POST|
+
+概览和日志只在相应页面处于前台时订阅，切页、退后台或更换控制器时取消旧请求。概览曲线只展示当前订阅期间最近约一分钟的样本，缺失指标不补零。连接统计和节点资料是辅助信息，读取失败不阻止选择。日志流无消息不判为超时；正常结束或异常中断均需用户重连。
 
 ## 模块生命周期
 
