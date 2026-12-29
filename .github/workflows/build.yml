@@ -7,6 +7,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  # Use the source commit rather than GitHub's temporary PR merge commit.
+  BUILD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
   android:
@@ -16,6 +19,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          ref: ${{ env.BUILD_SHA }}
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
@@ -33,7 +37,7 @@ jobs:
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           "$tools/apksigner" verify "$apk"
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
-          grep -F "package: name='io.github.wxmyyds.proxylink' versionCode='1' versionName='test-${GITHUB_SHA:0:7}'" "$RUNNER_TEMP/badging.txt"
+          grep -F "package: name='io.github.wxmyyds.proxylink' versionCode='1' versionName='test-${BUILD_SHA:0:7}'" "$RUNNER_TEMP/badging.txt"
           if grep -q '^application-debuggable' "$RUNNER_TEMP/badging.txt"; then exit 1; fi
           sha256sum "$apk"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -53,6 +57,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          ref: ${{ env.BUILD_SHA }}
       - name: Check lifecycle in sandbox
         run: bash ci/check-module.sh
       - name: Package and verify script-only module

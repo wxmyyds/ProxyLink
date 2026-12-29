@@ -2,7 +2,7 @@
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true ]]
 version=$(sh ci/version.sh)
-[[ $version =~ ^test-[0-9a-f]{7}$ ]]
+[[ $version =~ ^test-[0-9a-f]{7}$ && $version == "test-${BUILD_SHA:0:7}" ]]
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/webroot" dist
@@ -24,3 +24,4 @@ diff -u <(printf '%s\n' "${files[@]}" | sort) <(unzip -Z1 "$archive" | sort)
 unzip -p "$archive" module.prop | grep -Fx 'id=proxylink'
 unzip -p "$archive" module.prop | grep -Fx "version=$version"
 unzip -p "$archive" module.prop | grep -Fx 'versionCode=1'
+sha256sum "$archive"

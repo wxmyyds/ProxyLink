@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # Sourced by KernelSU after extraction. Do not touch either live data directory.
 [ "$KSU" = true ] || abort 'ProxyLink requires KernelSU'
-[ "$ARCH" = arm64 ] || abort 'Only Android arm64 is packaged'
+[ "$ARCH" = arm64 ] || abort 'Only Android arm64 is supported'
 [ "$API" -ge 34 ] || abort 'This build targets Android 14 and later'
 [ -s "$MODPATH/core.sh" ] || abort 'Missing core installer'
 [ -s "$MODPATH/config.yaml" ] || abort 'Missing configuration template'

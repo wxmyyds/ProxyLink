@@ -44,10 +44,11 @@ while [ "$1" != -o ]; do shift; done
 case "$3" in https://github.com/MetaCubeX/mihomo/releases/download/*) ;; *) exit 2 ;; esac
 case "${MODE:-}" in
     offline) exit 28 ;;
-    corrupt) printf 'bad archive' > "$2" ;;
-    race) printf 'preserve' > "$FIXTURE_DIR/adb/proxylink/bin/mihomo"; cp "$FIXTURE_DIR/fixture.gz" "$2" ;;
-    *) cp "$FIXTURE_DIR/fixture.gz" "$2" ;;
+    corrupt) printf 'bad archive' > "$2"; exit 0 ;;
+    race) printf 'preserve' > "$FIXTURE_DIR/adb/proxylink/bin/mihomo" ;;
+    disable) touch "$FIXTURE_DIR/module/disable" ;;
 esac
+cp "$FIXTURE_DIR/fixture.gz" "$2"
 SH
 cat > "$root/adb/ksu/bin/busybox" <<'SH'
 #!/bin/sh
@@ -71,6 +72,12 @@ printf 'custom config\n' > "$data/config.yaml"
 expect_fail 'TUN device' start
 [[ ! -e $data/bin/mihomo && ! -e $root/requests ]]
 touch "$root/tun"
+control status | grep -F '尚未下载核心'
+control version
+ln -s "$root/stub" "$data/bin/mihomo"
+expect_fail 'symbolic link' start
+rm "$data/bin/mihomo"
+[[ ! -e $root/requests ]]
 MODE=offline expect_fail 'download failed' start
 MODE=corrupt expect_fail 'archive checksum mismatch' start
 installer "$(sha "$root/fixture.gz")" incorrect
@@ -81,13 +88,17 @@ MODE=race expect_fail 'Cannot install verified core' start
 grep -Fx 'preserve' "$data/bin/mihomo"
 expect_fail 'Invalid existing core' start
 rm "$data/bin/mihomo"
-expect_fail 'Config validation failed' start
+# A completed download must not bypass a disable request made while the transfer was running.
+MODE=disable expect_fail 'disabled' start
+rm "$mod/disable"
 cmp "$root/stub" "$data/bin/mihomo"
+expect_fail 'Config validation failed' start
 [[ $(stat -c %a "$data/bin/mihomo") == 700 ]]
 rm "$root/curl" "$data/bin/mihomo"
 expect_fail 'Config validation failed' toggle
 cmp "$root/stub" "$data/bin/mihomo"
 [[ $(tail -1 "$root/requests") == wget ]]
+[[ $(wc -l < "$root/requests") == 6 ]]
 # Simulate an upgraded executable. Starting again must not download or downgrade it.
 printf '#!/bin/sh\nexit 44\n' > "$data/bin/mihomo"
 expect_fail 'Config validation failed' start

@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -83,6 +85,8 @@ internal fun Group.matching(query: String, sortByDelay: Boolean, nodes: Map<Stri
 @Composable
 internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, choose: (Group, String) -> Unit) {
     val query = browser.query.trim()
+    // Searching temporarily expands matches without changing the user's normal expansion state.
+    var collapsedMatches by remember(query, browser.manual) { mutableStateOf(emptySet<String>()) }
     val visible = remember(state.groups, state.nodes, browser.manual, query, browser.sortByDelay) {
         state.groups.filter { it.manual == browser.manual }.mapNotNull { group ->
             val choices = group.matching(query, browser.sortByDelay, state.nodes)
@@ -108,9 +112,12 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, choose: (Group, 
                 Glyph(R.drawable.ic_sort, "按延迟排序")
             }
             IconButton({
-                browser.expanded = emptySet()
+                if (query.isEmpty()) browser.expanded = emptySet()
+                else collapsedMatches = visible.map { it.first.name }.toSet()
                 browser.grid.requestScrollToItem(0)
-            }, enabled = browser.expanded.isNotEmpty() && query.isEmpty()) {
+            }, enabled = visible.any { (group, _) ->
+                if (query.isEmpty()) group.name in browser.expanded else group.name !in collapsedMatches
+            }) {
                 Glyph(R.drawable.ic_collapse, "全部收起")
             }
         }
@@ -129,14 +136,12 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, choose: (Group, 
             contentPadding = PaddingValues(top = 10.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             visible.forEach { (group, choices) ->
-                val expanded = group.name in browser.expanded || query.isNotEmpty()
+                val expanded = if (query.isEmpty()) group.name in browser.expanded else group.name !in collapsedMatches
                 item(key = "group:${group.name}", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
                     GroupHeader(group, state.nodes[group.current], expanded, quick = false,
                         shape = RoundedCornerShape(22.dp), modifier = Modifier.animateItem()) {
                         if (query.isNotEmpty()) {
-                            browser.query = ""
-                            browser.open(group.name)
-                            browser.manual = group.manual
+                            collapsedMatches = if (expanded) collapsedMatches + group.name else collapsedMatches - group.name
                         } else {
                             browser.expanded = if (expanded) browser.expanded - group.name else browser.expanded + group.name
                         }
@@ -159,7 +164,9 @@ internal fun GroupHeader(group: Group, node: Node?, expanded: Boolean, quick: Bo
     val colors = MaterialTheme.colorScheme
     val angle by animateFloatAsState(if (quick) 0f else if (expanded) -90f else 90f,
         MaterialTheme.motionScheme.defaultSpatialSpec(), label = "expand")
-    Surface(onClick, modifier.fillMaxWidth(), shape = shape,
+    Surface(onClick, modifier.fillMaxWidth().semantics {
+        if (!quick) stateDescription = if (expanded) "已展开" else "已收起"
+    }, shape = shape,
         color = if (expanded) colors.secondaryContainer else colors.surfaceContainer) {
         Row(Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -187,9 +194,10 @@ private fun NodeTile(name: String, node: Node?, selected: Boolean, enabled: Bool
     val motion = MaterialTheme.motionScheme
     val container by animateColorAsState(if (selected) colors.primary else colors.surfaceContainerLow,
         motion.fastEffectsSpec(), label = "selection")
+    val content by animateColorAsState(if (selected) colors.onPrimary else colors.onSurface,
+        motion.fastEffectsSpec(), label = "selectionContent")
     val radius by animateDpAsState(if (selected) 22.dp else 14.dp, motion.fastSpatialSpec(), label = "corner")
-    Surface(modifier, shape = RoundedCornerShape(radius), color = container,
-        contentColor = if (selected) colors.onPrimary else colors.onSurface) {
+    Surface(modifier, shape = RoundedCornerShape(radius), color = container, contentColor = content) {
         Column(Modifier.selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
             .heightIn(min = 88.dp).padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
