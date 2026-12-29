@@ -36,22 +36,12 @@ internal class ProxyBrowser(val grid: LazyGridState) {
     var query by mutableStateOf("")
     var sortByDelay by mutableStateOf(false)
     var expanded by mutableStateOf(emptySet<String>())
-    var target by mutableStateOf<String?>(null)
 
     fun reset() {
         manual = true
         query = ""
         expanded = emptySet()
-        target = null
         grid.requestScrollToItem(0)
-    }
-
-    fun open(name: String?) {
-        reset()
-        if (name != null) {
-            expanded = setOf(name)
-            target = name
-        }
     }
 }
 
@@ -93,13 +83,6 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, choose: (Group, 
             if (choices.isEmpty() && !group.name.contains(query, true)) null else group to choices
         }
     }
-    LaunchedEffect(browser.target) {
-        val target = browser.target ?: return@LaunchedEffect
-        // Entering from a shortcut opens only this group, so preceding items are headers.
-        val index = visible.indexOfFirst { it.first.name == target }
-        if (index >= 0) browser.grid.scrollToItem(index)
-        browser.target = null
-    }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Box(Modifier.weight(1f)) {
@@ -138,8 +121,7 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, choose: (Group, 
             visible.forEach { (group, choices) ->
                 val expanded = if (query.isEmpty()) group.name in browser.expanded else group.name !in collapsedMatches
                 item(key = "group:${group.name}", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
-                    GroupHeader(group, state.nodes[group.current], expanded, quick = false,
-                        shape = RoundedCornerShape(22.dp), modifier = Modifier.animateItem()) {
+                    GroupHeader(group, state.nodes[group.current], expanded, Modifier.animateItem()) {
                         if (query.isNotEmpty()) {
                             collapsedMatches = if (expanded) collapsedMatches + group.name else collapsedMatches - group.name
                         } else {
@@ -159,14 +141,13 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, choose: (Group, 
 }
 
 @Composable
-internal fun GroupHeader(group: Group, node: Node?, expanded: Boolean, quick: Boolean,
-                         shape: Shape, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun GroupHeader(group: Group, node: Node?, expanded: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val angle by animateFloatAsState(if (quick) 0f else if (expanded) -90f else 90f,
+    val angle by animateFloatAsState(if (expanded) -90f else 90f,
         MaterialTheme.motionScheme.defaultSpatialSpec(), label = "expand")
     Surface(onClick, modifier.fillMaxWidth().semantics {
-        if (!quick) stateDescription = if (expanded) "已展开" else "已收起"
-    }, shape = shape,
+        stateDescription = if (expanded) "已展开" else "已收起"
+    }, shape = RoundedCornerShape(22.dp),
         color = if (expanded) colors.secondaryContainer else colors.surfaceContainer) {
         Row(Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -174,11 +155,11 @@ internal fun GroupHeader(group: Group, node: Node?, expanded: Boolean, quick: Bo
                 Text(group.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 val current = group.current.ifBlank { "未选择" }
-                Text(if (quick) current else "${group.label} · $current", style = MaterialTheme.typography.bodySmall,
+                Text("${group.label} · $current", style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (node?.delayMs != null || node?.unavailable == true) Delay(node, false)
-            if (!quick) Surface(shape = CircleShape, color = colors.surface) {
+            Surface(shape = CircleShape, color = colors.surface) {
                 Text(group.choices.size.toString(), Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.labelMedium)
             }

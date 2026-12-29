@@ -1,6 +1,7 @@
 package io.github.wxmyyds.proxylink
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -27,6 +28,12 @@ internal data class Dashboard(
     val message: String = "",
     val traffic: List<Traffic> = emptyList(),
     val resources: List<Resources> = emptyList(),
+    val resourcesError: String? = null,
+    val paths: Map<Route, Int> = emptyMap(),
+    val history: Map<Route, Totals> = emptyMap(),
+    val subscriptions: List<SubscriptionUsage>? = null,
+    val subscriptionError: String? = null,
+    val network: LocalNetwork? = null,
     val trafficError: String? = null,
     val logs: List<LogEntry> = emptyList(),
     val logError: String? = null,
@@ -41,7 +48,7 @@ internal interface DashboardActions {
     fun clearLogs()
 }
 
-internal class DashboardModel : ViewModel(), DashboardActions {
+internal class DashboardModel(application: Application) : AndroidViewModel(application), DashboardActions {
     private val mutable = MutableStateFlow(Dashboard())
     val state = mutable.asStateFlow()
     private var controller = Controller("")
@@ -85,12 +92,16 @@ internal class DashboardModel : ViewModel(), DashboardActions {
     private suspend fun loadGroups(version: String) {
         metadata?.cancel()
         val proxies = controller.proxies()
-        mutable.update { it.copy(version = version, groups = proxies.groups, nodes = proxies.nodes) }
-        if (proxies.groups.none { group -> group.choices.any { it !in proxies.nodes } }) return
-        // Optional enrichment must not block switching or change a confirmed selection.
+        mutable.update { it.copy(version = version, groups = proxies.groups, nodes = proxies.nodes,
+            subscriptions = null, subscriptionError = null) }
+        // Providers can report a quota even when /proxies already includes every node.
         metadata = viewModelScope.launch {
-            val extra = optional { controller.providerNodes() } ?: return@launch
-            mutable.update { it.copy(nodes = extra + it.nodes) }
+            val snapshot = optional { controller.providers() }
+            currentCoroutineContext().ensureActive()
+            mutable.update {
+                if (snapshot == null) it.copy(subscriptionError = "订阅用量读取失败，请刷新")
+                else it.copy(nodes = snapshot.nodes + it.nodes, subscriptions = snapshot.usage)
+            }
         }
     }
 
@@ -141,15 +152,29 @@ internal class DashboardModel : ViewModel(), DashboardActions {
     override fun observe(feed: Feed?) {
         stream?.cancel()
         gauges?.cancel()
+        if (feed != Feed.OVERVIEW) mutable.update { it.copy(network = null, paths = emptyMap(), history = emptyMap()) }
         if (feed == null || state.value.version == null) return
         if (feed == Feed.OVERVIEW) {
-            mutable.update { it.copy(traffic = emptyList(), trafficError = null, resources = emptyList()) }
+            mutable.update { it.copy(traffic = emptyList(), trafficError = null,
+                resources = emptyList(), resourcesError = null, paths = emptyMap(), history = emptyMap()) }
             gauges = viewModelScope.launch {
+                launch {
+                    while (true) {
+                        val network = localNetwork(getApplication<Application>())
+                        mutable.update { it.copy(network = network) }
+                        delay(5000)
+                    }
+                }
+                val history = ConnectionHistory()
                 while (true) {
-                    val resources = optional { controller.resources() }
-                    mutable.update { it.copy(resources = if (resources == null) emptyList()
-                        else (it.resources + resources).takeLast(13)) }
-                    if (resources == null) break
+                    val snapshot = optional { controller.connections(history, state.value.nodes) }
+                    currentCoroutineContext().ensureActive()
+                    if (snapshot == null) {
+                        mutable.update { it.copy(resources = emptyList(), paths = emptyMap(), resourcesError = "连接数据读取失败") }
+                        break
+                    }
+                    mutable.update { it.copy(resources = (it.resources + snapshot.resources).takeLast(13),
+                        paths = snapshot.paths, history = snapshot.history) }
                     delay(5000)
                 }
             }

@@ -121,28 +121,31 @@ internal class Controller(private val secret: String, port: Int = 9090) {
         Proxies(groups.sortedWith(compareBy({ order[it.name] ?: Int.MAX_VALUE }, { it.name })), nodes)
     }
 
-    // Subscription nodes may only be referenced by name in /proxies. Never keep provider URLs.
-    suspend fun providerNodes() = json(request("providers/proxies").build()) { root ->
+    // One snapshot supplies both the read-only quota cards and optional proxy metadata.
+    suspend fun providers() = json(request("providers/proxies").build()) { root ->
         val providers = root.getJSONObject("providers")
-        buildMap {
-            for (key in providers.keys()) {
-                val provider = providers.getJSONObject(key)
-                if (provider.optString("vehicleType") == "Compatible") continue
-                val nodes = provider.optJSONArray("proxies") ?: continue
-                for (i in 0 until nodes.length()) {
-                    val proxy = nodes.getJSONObject(i)
-                    put(proxy.getString("name"), node(proxy))
-                }
+        val nodes = mutableMapOf<String, Node>()
+        val usage = mutableListOf<SubscriptionUsage>()
+        for (key in providers.keys().asSequence().sorted()) {
+            val provider = providers.optJSONObject(key) ?: continue
+            val vehicle = provider.optString("vehicleType")
+            if (vehicle == "Compatible") continue
+            val info = provider.optJSONObject("subscriptionInfo")
+            if (vehicle == "HTTP" || info != null) {
+                usage += subscriptionUsage(key, info, usage.size + 1)
+            }
+            val proxies = provider.optJSONArray("proxies") ?: continue
+            for (i in 0 until proxies.length()) {
+                val proxy = proxies.optJSONObject(i) ?: continue
+                val name = proxy.optString("name")
+                if (name.isNotEmpty()) nodes[name] = node(proxy)
             }
         }
+        Providers(nodes, usage)
     }
 
-    suspend fun resources() = json(request("connections").build()) {
-        // Only retain the count and memory gauge, never the connection records.
-        val count = if (it.has("connections") && it.isNull("connections")) 0
-            else it.getJSONArray("connections").length()
-        Resources(count, it.optLong("memory", -1).takeIf { bytes -> bytes >= 0 })
-    }
+    suspend fun connections(history: ConnectionHistory, nodes: Map<String, Node>) =
+        json(request("connections").build()) { history.snapshot(it, nodes) }
 
     suspend fun select(group: String, node: String) {
         val body = JSONObject().put("name", node).toString().toRequestBody(jsonType)
