@@ -1,0 +1,345 @@
+mode: rule
+mixed-port: 7890
+allow-lan: false
+ipv6: false
+unified-delay: true
+log-level: error
+tcp-concurrent: true
+
+keep-alive-interval: 30
+keep-alive-idle: 15
+
+external-controller: 127.0.0.1:9090
+external-ui: /data/adb/proxylink/ui
+external-ui-url: "https://github.com/Zephyruso/zashboard/releases/latest/download/dist-no-fonts.zip"
+
+geox-url:
+  geoip: https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat
+  geosite: https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat
+  mmdb: https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/country.mmdb
+  asn: https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/GeoLite2-ASN.mmdb
+geo-auto-update: true
+geo-update-interval: 6
+
+sniffer:
+  enable: true
+  override-destination: true
+  parse-pure-ip: true
+  force-dns-mapping: true
+  sniff:
+    HTTP:
+      ports: [80, 8080]
+      override-destination: true
+    TLS:
+      ports: [443, 8443]
+    QUIC:
+      ports: [443, 8443]
+  skip-domain:
+    - Mijia Cloud
+    - "+.push.apple.com"
+
+profile:
+  store-selected: true
+  store-fake-ip: true
+
+ntp:
+  enable: true
+  write-to-system: false
+  server: time.apple.com
+  port: 123
+  interval: 3600
+
+tun:
+  enable: true
+  device: mihomo
+  stack: mixed
+  mtu: 1400
+  auto-route: true
+  strict-route: true
+  endpoint-independent-nat: true
+  auto-redirect: true
+  auto-detect-interface: true
+
+hosts:
+  doh.pub: [1.12.12.21, 120.53.53.53, 1.12.12.12]
+  dot.pub: [1.12.12.21, 120.53.53.53, 1.12.12.12]
+  "*.alidns.com": [223.5.5.5, 223.6.6.6]
+  dns.google: [8.8.8.8, 8.8.4.4]
+  cloudflare-dns.com: [1.1.1.1, 1.0.0.1]
+  "*.cloudflare-gateway.com": [162.159.36.20, 162.159.36.5]
+  fastly.jsdelivr.net: [151.101.1.229, 151.101.65.229, 151.101.129.229, 151.101.193.229]
+
+dns:
+  enable: true
+  listen: 127.0.0.1:1053
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  cache-algorithm: arc
+  nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  fallback:
+    - 8.8.8.8
+    - 1.1.1.1
+  fallback-filter:
+    geoip: false
+  proxy-server-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+
+pr: &pr
+  type: select
+  include-all: true
+
+autotest: &autotest
+  type: url-test
+  interval: 600
+  tolerance: 100
+  health-check:
+    enable: true
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    timeout: 3000
+  include-all: true
+
+proxy-providers:
+  订阅:
+    type: http
+    url: "https://example.com/your-subscription-link"
+    interval: 3600
+    health-check:
+      enable: true
+      url: https://www.gstatic.com/generate_204
+      timeout: 1500
+      interval: 600
+      lazy: true
+    path: ./proxy_providers/jichang.yaml
+    client-fingerprint: chrome
+
+proxy-groups:
+  - name: 代理设置
+    type: select
+    proxies:
+      - 国内分流
+      - 🇨🇳 中国
+      - 🇭🇰 香港
+      - 🇹🇼 台湾
+      - 🇯🇵 日本
+      - 🇸🇬 新加坡
+      - 🇺🇸 美国
+      - 🇬🇧 英国
+      - 🇨🇦 加拿大
+      - 🇹🇷 土耳其
+      - 🇲🇾 马来西亚
+      - 🇮🇸 冰岛
+      - 🇷🇺 俄罗斯
+      - 🇰🇷 韩国
+      - 🌐 全部节点
+
+  - name: 国内分流
+    type: select
+    proxies:
+      - DIRECT
+      - 🇨🇳 中国
+
+  - name: 屏蔽
+    type: select
+    proxies:
+      - REJECT-DROP
+      - REJECT
+      - DIRECT
+
+  - name: 🇨🇳 中国
+    <<: *pr
+    proxies: [🇨🇳 中国自动选择]
+    filter: "(?i)(🇨🇳|中国|cn|china)"
+    exclude-filter: "(?i)(台湾|tw|taiwan|剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇭🇰 香港
+    <<: *pr
+    proxies: [🇭🇰 香港自动选择]
+    filter: "(?i)(🇭🇰|香港|hk|hongkong|hong kong)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇹🇼 台湾
+    <<: *pr
+    proxies: [🇹🇼 台湾自动选择]
+    filter: "(?i)(台湾|tw|taiwan)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇯🇵 日本
+    <<: *pr
+    proxies: [🇯🇵 日本自动选择]
+    filter: "(?i)(🇯🇵|日|jp|japan)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇸🇬 新加坡
+    <<: *pr
+    proxies: [🇸🇬 新加坡自动选择]
+    filter: "(?i)(🇸🇬|新加坡|sg|singapore)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇺🇸 美国
+    <<: *pr
+    proxies: [🇺🇸 美国自动选择]
+    filter: "(?i)(🇺🇸|美|us|unitedstates|united states)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇬🇧 英国
+    <<: *pr
+    proxies: [🇬🇧 英国自动选择]
+    filter: "(?i)(🇬🇧|英国|uk|england)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇨🇦 加拿大
+    <<: *pr
+    proxies: [🇨🇦 加拿大自动选择]
+    filter: "(?i)(🇨🇦|加拿大|ca|canada)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇹🇷 土耳其
+    <<: *pr
+    proxies: [🇹🇷 土耳其自动选择]
+    filter: "(?i)(🇹🇷|土耳其|turkey)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇲🇾 马来西亚
+    <<: *pr
+    proxies: [🇲🇾 马来西亚自动选择]
+    filter: "(?i)(🇲🇾|马来西亚|my|malaysia)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇮🇸 冰岛
+    <<: *pr
+    proxies: [🇮🇸 冰岛自动选择]
+    filter: "(?i)(🇮🇸|冰岛|is|iceland)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇷🇺 俄罗斯
+    <<: *pr
+    proxies: [🇷🇺 俄罗斯自动选择]
+    filter: "(?i)(🇷🇺|俄罗斯|ru|russia)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇰🇷 韩国
+    <<: *pr
+    proxies: [🇰🇷 韩国自动选择]
+    filter: "(?i)(🇰🇷|韩国|kr|korea)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🌐 全部节点
+    <<: *pr
+    proxies: [🌐 自动选择]
+
+  - name: 🇨🇳 中国自动选择
+    <<: *autotest
+    hidden: true
+    filter: "(?i)(🇨🇳|中国|cn|china)"
+    exclude-filter: "(?i)(台湾|tw|taiwan|剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇭🇰 香港自动选择
+    <<: *autotest
+    hidden: true
+    filter: "(?i)(🇭🇰|香港|hk|hongkong|hong kong)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇹🇼 台湾自动选择
+    <<: *autotest
+    hidden: true
+    filter: "(?i)(台湾|tw|taiwan)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇯🇵 日本自动选择
+    <<: *autotest
+    hidden: true
+    filter: "(?i)(🇯🇵|日|jp|japan)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇸🇬 新加坡自动选择
+    <<: *autotest
+    hidden: true
+    filter: "(?i)(🇸🇬|新加坡|sg|singapore)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇺🇸 美国自动选择
+    <<: *autotest
+    hidden: true
+    filter: "(?i)(🇺🇸|美|us|unitedstates|united states)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇬🇧 英国自动选择
+    <<: *autotest
+    hidden: true
+    filter: "(?i)(🇬🇧|英国|uk|england)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇨🇦 加拿大自动选择
+    <<: *autotest
+    hidden: true
+    filter: "(?i)(🇨🇦|加拿大|ca|canada)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇹🇷 土耳其自动选择
+    <<: *autotest
+    hidden: true
+    filter: "(?i)(🇹🇷|土耳其|turkey)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇲🇾 马来西亚自动选择
+    <<: *autotest
+    hidden: true
+    filter: "(?i)(🇲🇾|马来西亚|my|malaysia)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇮🇸 冰岛自动选择
+    <<: *autotest
+    hidden: true
+    filter: "(?i)(🇮🇸|冰岛|is|iceland)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇷🇺 俄罗斯自动选择
+    <<: *autotest
+    hidden: true
+    filter: "(?i)(🇷🇺|俄罗斯|ru|russia)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🇰🇷 韩国自动选择
+    <<: *autotest
+    hidden: true
+    filter: "(?i)(🇰🇷|韩国|kr|korea)"
+    exclude-filter: "(?i)(剩余流量|套餐到期|下次重置|请每月更-新|ipv6免流|官网|重置)"
+
+  - name: 🌐 自动选择
+    <<: *autotest
+    hidden: true
+
+rules:
+  - IP-CIDR,127.0.0.1/32,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+
+  - DOMAIN-KEYWORD,stun,REJECT
+  - DST-PORT,853,REJECT
+  - GEOSITE,category-httpdns-cn,REJECT
+  - IP-CIDR,203.107.1.0/24,REJECT,no-resolve
+
+  - GEOSITE,private,国内分流
+  - GEOSITE,googlefcm,国内分流
+  - GEOSITE,category-games@cn,国内分流
+  - IP-ASN,AS4134,国内分流
+  - IP-ASN,AS4837,国内分流
+  - IP-ASN,AS9808,国内分流
+  - IP-ASN,AS45090,国内分流
+  - IP-ASN,AS37963,国内分流
+
+  - GEOIP,cn,国内分流,no-resolve
+  - GEOSITE,cn,国内分流
+
+  - DOMAIN-SUFFIX,htyoudao.com,国内分流
+  - DOMAIN-SUFFIX,dxtxl.com,国内分流
+  - DOMAIN-SUFFIX,zizhutong.net,国内分流
+  - DOMAIN,sdk.api.oaid.wocloud.cn,DIRECT,no-resolve
+
+  - MATCH,代理设置

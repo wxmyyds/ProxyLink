@@ -1,0 +1,137 @@
+#!/system/bin/sh
+# Invoked by all three KernelSU lifecycle entries and the module WebUI.
+umask 077
+MODDIR=${0%/*}
+DATA=/data/adb/proxylink
+CORE=$DATA/bin/mihomo
+CONFIG=$DATA/config.yaml
+PIDFILE=$DATA/mihomo.pid
+LOG=$DATA/mihomo.log
+BB=/data/adb/ksu/bin/busybox
+
+fail() {
+    printf '%s\n' "$1" >&2
+    exit 1
+}
+
+note() {
+    printf '%s\n' "$1"
+    printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOG"
+}
+
+# PID files may survive reboot, and other modules use the same process name.
+owned() {
+    case "$1" in ''|*[!0-9]*|0|1) return 1 ;; esac
+    [ "$(readlink "/proc/$1/exe" 2>/dev/null)" = "$CORE" ] || return 1
+    [ "$(tr '\000' '\n' < "/proc/$1/cmdline" 2>/dev/null)" = "$(printf '%s\n-d\n%s' "$CORE" "$DATA")" ]
+}
+
+find_pid() {
+    local p
+    if [ -r "$PIDFILE" ]; then
+        read -r p < "$PIDFILE"
+        if owned "$p"; then printf '%s\n' "$p"; return; fi
+    fi
+    for p in $(pidof mihomo 2>/dev/null); do
+        if owned "$p"; then printf '%s\n' "$p"; return; fi
+    done
+    return 1
+}
+
+prepare() {
+    local key temp
+    [ ! -L "$DATA/bin" ] && [ ! -L "$CORE" ] && [ ! -L "$CONFIG" ] || fail 'Unexpected symbolic link'
+    mkdir -p "$DATA/bin" || fail 'Cannot prepare bin directory'
+    if [ ! -e "$CORE" ]; then
+        temp=$(mktemp "$DATA/bin/.core.XXXXXX") || fail 'Cannot stage core'
+        cp "$MODDIR/bin/mihomo" "$temp" && chmod 700 "$temp" && mv "$temp" "$CORE" || fail 'Cannot deploy core'
+    fi
+    [ -x "$CORE" ] || fail 'Core is not executable'
+    if [ ! -e "$CONFIG" ]; then
+        key=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+        [ "${#key}" -eq 32 ] || fail 'Cannot generate controller key'
+        temp=$(mktemp "$DATA/.config.XXXXXX") || fail 'Cannot stage config'
+        printf 'secret: "%s"\n' "$key" > "$temp" &&
+            cat "$MODDIR/config.yaml" >> "$temp" && mv "$temp" "$CONFIG" || fail 'Cannot deploy configuration'
+        unset key
+    fi
+}
+
+start() {
+    local p i size entry
+    [ ! -e "$MODDIR/disable" ] && [ ! -e "$MODDIR/remove" ] || fail 'Module disabled or pending removal'
+    if p=$(find_pid); then printf 'Already running: %s\n' "$p"; return 0; fi
+    prepare
+    # Check enabled boot launchers before pidof: a competing service may still be starting.
+    for entry in /data/adb/modules/*/start-mihomo.sh; do
+        if [ -f "$entry" ] && [ ! -e "${entry%/*}/disable" ]; then
+            fail 'Disable the conflicting service and reboot first'
+        fi
+    done
+    if [ -n "$(pidof mihomo 2>/dev/null)" ]; then
+        fail 'Another Mihomo process is active; refusing to start'
+    fi
+    [ -s "$CONFIG" ] || fail 'Empty configuration'
+    if grep -Fq 'https://example.com/your-subscription-link' "$CONFIG"; then
+        fail 'Set a subscription in /data/adb/proxylink/config.yaml first'
+    fi
+    [ -r /dev/net/tun ] || fail 'TUN device not available'
+    if [ -f "$LOG" ]; then
+        size=$(wc -c < "$LOG") || fail 'Cannot read log size'
+        if [ "$size" -gt 5242880 ]; then mv -f "$LOG" "$LOG.1" || fail 'Cannot rotate log'; fi
+    fi
+    note 'Validating configuration'
+    "$CORE" -t -d "$DATA" >> "$LOG" 2>&1 || fail 'Config validation failed; check module log'
+    # Do not let the daemon inherit the lock. Keep the executable in DATA for /upgrade.
+    nohup "$BB" setuidgid root:3004 "$CORE" -d "$DATA" 9>&- </dev/null >> "$LOG" 2>&1 &
+    p=$!
+    i=0
+    while [ "$i" -lt 12 ]; do
+        sleep 0.5
+        if owned "$p"; then
+            printf '%s\n' "$p" > "$PIDFILE" || fail 'Cannot record PID'
+            note "Mihomo started: $p"
+            return 0
+        fi
+        kill -0 "$p" 2>/dev/null || break
+        i=$((i + 1))
+    done
+    fail 'Startup not confirmed; check module log'
+}
+
+stop() {
+    local p i
+    if ! p=$(find_pid); then printf 'Not running\n'; return 0; fi
+    owned "$p" && kill -TERM "$p" || fail 'Cannot stop process'
+    i=0
+    while owned "$p" && [ "$i" -lt 10 ]; do
+        sleep 0.5
+        i=$((i + 1))
+    done
+    if owned "$p"; then
+        kill -KILL "$p" || fail 'Cannot terminate process'
+        sleep 0.5
+    fi
+    if owned "$p"; then fail 'Process still active'; fi
+    rm -f "$PIDFILE"
+    note 'Mihomo stopped'
+}
+
+[ ! -L "$DATA" ] || fail 'Refusing linked data directory'
+if [ "$1" = stop ] && [ ! -d "$DATA" ]; then exit 0; fi
+mkdir -p "$DATA" && chmod 700 "$DATA" || fail 'Cannot secure data directory'
+exec 9> "$DATA/.lock"
+flock -n 9 || fail 'Service operation in progress'
+case "$1" in
+    start) start ;;
+    stop) stop ;;
+    toggle) if find_pid >/dev/null; then stop; else start; fi ;;
+    status)
+        if p=$(find_pid); then printf '运行中 · PID %s\n' "$p"; else printf '已停止\n'; fi
+        if [ -x "$CORE" ]; then "$CORE" -v 2>/dev/null | head -n 1; fi
+        if [ -f "$CONFIG" ]; then awk '/^log-level:/ {print "日志级别：" $2; exit}' "$CONFIG"; fi
+        ;;
+    logs) if [ -f "$LOG" ]; then tail -n 100 "$LOG"; fi ;;
+    clear) : > "$LOG" ;;
+    *) fail 'Unknown command' ;;
+esac
