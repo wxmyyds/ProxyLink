@@ -147,6 +147,16 @@ class ControllerTest {
         assertEquals(1, server.requestCount)
     }
 
+    @Test fun onlyCompleteAndRepresentableQuotasCanBeCombined() {
+        val first = SubscriptionUsage("one", 2, 8, 20, null)
+        val second = SubscriptionUsage("two", 4, 10, 30, null)
+        assertEquals(QuotaSummary(24, 50), listOf(first, second).quotaSummary())
+        assertNull(listOf(first, second.copy(total = null)).quotaSummary())
+        assertNull(listOf(first, second.copy(download = null)).quotaSummary())
+        assertNull(listOf(first, second.copy(total = Long.MAX_VALUE)).quotaSummary())
+        assertNull(second.copy(upload = Long.MAX_VALUE).used)
+    }
+
     @Test fun updatesUseSeparateRoutesAndCheckStatus() {
         for (target in listOf(Update.PANEL, Update.CORE)) {
             server.enqueue(MockResponse().setBody("""{"status":"ok"}"""))

@@ -16,7 +16,12 @@ import java.util.Locale
 
 @Composable
 internal fun SubscriptionCard(subscriptions: List<SubscriptionUsage>?, error: String?) {
-    OverviewCard("机场订阅用量", R.drawable.ic_usage) {
+    val count = subscriptions?.size?.takeIf { it > 1 }
+    OverviewCard("机场订阅用量", R.drawable.ic_usage, count?.let { "$it 个订阅" }) {
+        subscriptions?.quotaSummary()?.let { summary ->
+            Text("合计已用 ${bytes(summary.used)} / ${bytes(summary.total)}",
+                style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        }
         when {
             error != null -> Hint(error)
             subscriptions == null -> Hint("正在读取订阅用量…")

@@ -61,12 +61,14 @@ internal class ConnectionHistory {
             else -> "其他"
         }
         val rule = when (item.optString("rule")) {
-            "GeoIP" -> "GeoIP"
+            "GeoIP", "SrcGeoIP" -> "GeoIP"
             "GeoSite" -> "GeoSite"
             "RuleSet" -> "规则集"
             "Domain", "DomainSuffix", "DomainKeyword", "DomainRegex", "DomainWildcard" -> "域名"
-            "IPCIDR", "IPASN", "IPSuffix" -> "IP"
-            "Process", "ProcessPath", "ProcessName" -> "进程"
+            "IPCIDR", "IPASN", "IPSuffix", "SrcIPCIDR", "SrcIPASN", "SrcIPSuffix" -> "IP"
+            "ProcessPath", "ProcessName", "ProcessPathRegex", "ProcessNameRegex",
+            "ProcessPathWildcard", "ProcessNameWildcard" -> "进程"
+            "SrcPort", "DstPort", "InPort" -> "端口"
             "Match" -> "兜底"
             "" -> "无规则"
             else -> "其他"
@@ -77,8 +79,8 @@ internal class ConnectionHistory {
             exit.isNullOrBlank() -> "未知"
             type == "Direct" || exit == "DIRECT" -> "直连"
             type == "Reject" || type == "RejectDrop" || exit == "REJECT" || exit == "REJECT-DROP" -> "拒绝"
-            type == "Pass" || type == "PassRule" || exit == "PASS" -> "其他"
-            !type.isNullOrBlank() || !item.optJSONArray("providerChains")?.optString(0).isNullOrBlank() -> "代理"
+            type == "Compatible" || type == "Pass" || type == "PassRule" || exit == "PASS" -> "其他"
+            !type.isNullOrBlank() || !(item.optJSONArray("providerChains")?.opt(0) as? String).isNullOrBlank() -> "代理"
             else -> "未知"
         }
         return Route(protocol, rule, outbound)
