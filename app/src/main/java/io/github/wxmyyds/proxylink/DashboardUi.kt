@@ -115,10 +115,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                         val current = Page.entries[index]
                         when {
                             state.version == null && current != Page.MANAGE -> ConnectionPrompt(state, actions) { pairing = true }
-                            current == Page.HOME -> Overview(state, overviewScroll, onGroup = { name ->
-                                proxies.open(name)
-                                navigate(Page.PROXIES)
-                            }, onRetry = { actions.observe(Feed.OVERVIEW) })
+                            current == Page.HOME -> Overview(state, overviewScroll) { actions.observe(Feed.OVERVIEW) }
                             current == Page.PROXIES -> ProxyPage(state, proxies, actions::choose)
                             current == Page.LOGS -> LogsPage(state, actions, logScroll, paused) { paused = !paused }
                             else -> ManagePage(state, actions) { pairing = true }

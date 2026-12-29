@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,70 +40,103 @@ internal fun bytes(value: Long?): String {
 }
 
 @Composable
-internal fun Overview(state: Dashboard, scroll: LazyListState, onGroup: (String?) -> Unit, onRetry: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val latest = state.traffic.lastOrNull()
-    val gauge = state.resources.lastOrNull()
-    val groups = state.groups.filter { it.manual }
-    LazyColumn(state = scroll, contentPadding = PaddingValues(16.dp, 6.dp, 16.dp, 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Surface(shape = RoundedCornerShape(30.dp), color = colors.surfaceContainerLow) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Dot(if (state.trafficError != null) colors.error else colors.primary)
-                        Spacer(Modifier.width(8.dp))
-                        SectionTitle(when {
-                            state.trafficError != null -> "流量已中断"
-                            latest == null -> "等待流量数据"
-                            else -> "实时流量"
-                        }, Modifier.weight(1f))
-                        Text(state.version.orEmpty(), color = colors.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RateCard(Modifier.weight(1f), false, state.traffic.map { it.up }, latest?.upTotal)
-                        RateCard(Modifier.weight(1f), true, state.traffic.map { it.down }, latest?.downTotal)
-                    }
-                    Surface(shape = RoundedCornerShape(20.dp), color = colors.surfaceContainer) {
-                        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Glyph(R.drawable.ic_connections, size = 17.dp)
-                                Text("  活动连接", style = MaterialTheme.typography.labelLarge)
-                            }
-                            Text(gauge?.connections?.toString() ?: "—", style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Light)
-                            Sparkline(state.resources.map { it.connections.toLong() }, colors.primary, 12, 10L)
-                            Text("内存占用  " + bytes(gauge?.memory), style = MaterialTheme.typography.bodySmall,
-                                color = colors.onSurfaceVariant)
-                        }
-                    }
-                    if (state.trafficError != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(state.trafficError, Modifier.weight(1f), color = colors.error)
-                            TextButton(onClick = onRetry) { Text("重连") }
-                        }
-                    }
+internal fun Overview(state: Dashboard, scroll: LazyListState, onRetry: () -> Unit) {
+    val count = state.resources.lastOrNull()?.connections
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 700.dp
+        LazyColumn(Modifier.fillMaxSize().testTag("overview"), state = scroll,
+            contentPadding = PaddingValues(16.dp, 6.dp, 16.dp, 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item("connections") { ConnectionsCard(state, wide, onRetry) }
+            if (wide) {
+                item("usage-row") {
+                    CardPair({ TopologyCard(state.paths, count) }, { SubscriptionCard(state.subscriptions, state.subscriptionError) })
                 }
+                item("stats-row") { CardPair({ StatisticsCard(state.history) }, { NetworkCard(state.network) }) }
+            } else {
+                item("topology") { TopologyCard(state.paths, count) }
+                item("usage") { SubscriptionCard(state.subscriptions, state.subscriptionError) }
+                item("stats") { StatisticsCard(state.history) }
+                item("network") { NetworkCard(state.network) }
             }
         }
-        item {
-            Row(Modifier.padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                SectionTitle("快捷切换", Modifier.weight(1f))
-                TextButton({ onGroup(null) }) {
-                    Text("全部代理")
-                    Glyph(R.drawable.ic_right, size = 16.dp)
-                }
+    }
+}
+
+@Composable
+private fun CardPair(first: @Composable () -> Unit, second: @Composable () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.weight(1f)) { first() }
+        Box(Modifier.weight(1f)) { second() }
+    }
+}
+
+@Composable
+internal fun OverviewCard(title: String, icon: Int, detail: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = colors.surfaceContainerLow) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Glyph(icon, color = colors.primary, size = 20.dp)
+                SectionTitle(title, Modifier.weight(1f))
+                if (detail != null) Hint(detail)
             }
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                val shortcuts = groups.filter { it.choices.size > 1 }.take(4)
-                if (shortcuts.isEmpty()) EmptyState(R.drawable.ic_proxy, "暂无可切换的代理组")
-                shortcuts.forEachIndexed { index, group ->
-                    GroupHeader(group, state.nodes[group.current], expanded = false, quick = true,
-                        shape = groupedShape(index, shortcuts.size), onClick = { onGroup(group.name) })
-                }
+            content()
+        }
+    }
+}
+
+@Composable
+internal fun Hint(text: String) {
+    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun ConnectionsCard(state: Dashboard, wide: Boolean, onRetry: () -> Unit) {
+    val latest = state.traffic.lastOrNull()
+    val gauge = state.resources.lastOrNull()
+    val status = when {
+        state.trafficError != null -> "流量已中断"
+        latest == null -> "等待流量数据"
+        else -> "实时流量"
+    }
+    OverviewCard("连接", R.drawable.ic_activity, status) {
+        val rates: @Composable RowScope.() -> Unit = {
+            RateCard(Modifier.weight(1f), false, state.traffic.map { it.up }, latest?.upTotal)
+            RateCard(Modifier.weight(1f), true, state.traffic.map { it.down }, latest?.downTotal)
+        }
+        val gauges: @Composable RowScope.() -> Unit = {
+            Gauge(Modifier.weight(1f), R.drawable.ic_connections, "活动连接", gauge?.connections?.toString() ?: "—",
+                state.resources.map { it.connections.toLong() })
+            Gauge(Modifier.weight(1f), R.drawable.ic_chip, "内存占用", bytes(gauge?.memory),
+                state.resources.takeLastWhile { it.memory != null }.mapNotNull { it.memory })
+        }
+        if (wide) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { rates(); gauges() }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), content = rates)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), content = gauges)
+        }
+        val error = state.trafficError ?: state.resourcesError
+        if (error != null) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(error, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = onRetry) { Text("重连") }
+        }
+    }
+}
+
+@Composable
+private fun Gauge(modifier: Modifier, icon: Int, label: String, value: String, samples: List<Long>) {
+    Surface(modifier, shape = RoundedCornerShape(21.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Glyph(icon, size = 17.dp)
+                Text(label, style = MaterialTheme.typography.labelLarge)
             }
+            Text(value, style = MaterialTheme.typography.headlineSmall, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Light)
+            Sparkline(samples, MaterialTheme.colorScheme.primary, 12, 10L)
         }
     }
 }
@@ -142,7 +176,7 @@ private fun Sparkline(samples: List<Long>, color: Color, intervals: Int, floor: 
             progress.animateTo(1f, tween(900, easing = LinearEasing))
         }
     }
-    Canvas(Modifier.fillMaxWidth().height(56.dp).clipToBounds().padding(vertical = 3.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(40.dp).clipToBounds().padding(vertical = 3.dp)) {
         if (samples.size < 2) return@Canvas
         val ceiling = samples.max().coerceAtLeast(floor) * 1.05f
         // Fill the card as data arrives; never draw a fictitious zero-valued history.
