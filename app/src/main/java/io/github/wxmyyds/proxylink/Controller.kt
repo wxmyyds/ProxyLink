@@ -9,6 +9,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.single
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.timeout
+import kotlin.time.Duration.Companion.seconds
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -33,7 +38,7 @@ internal data class Group(
 internal data class Node(val type: String, val delayMs: Int?, val unavailable: Boolean, val current: String)
 internal data class Proxies(val groups: List<Group>, val nodes: Map<String, Node>)
 internal data class Traffic(val up: Long, val down: Long, val upTotal: Long?, val downTotal: Long?)
-internal data class Resources(val connections: Int, val memory: Long?)
+internal data class Resources(val connections: Int, val upload: Long?, val download: Long?)
 internal data class LogEntry(val level: String, val message: String, val received: Long)
 
 internal enum class Update { PANEL, CORE }
@@ -129,11 +134,9 @@ internal class Controller(private val secret: String, port: Int = 9090) {
         for (key in providers.keys().asSequence().sorted()) {
             val provider = providers.optJSONObject(key) ?: continue
             val vehicle = provider.optString("vehicleType")
-            if (vehicle == "Compatible") continue
-            val info = provider.optJSONObject("subscriptionInfo")
-            if (vehicle == "HTTP" || info != null) {
-                usage += subscriptionUsage(key, info, usage.size + 1)
-            }
+            val label = (provider.opt("name") as? String) ?: key
+            if (vehicle == "Compatible" || label == "default") continue
+            subscriptionUsage(label, provider.optJSONObject("subscriptionInfo"), usage.size + 1)?.let(usage::add)
             val proxies = provider.optJSONArray("proxies") ?: continue
             for (i in 0 until proxies.length()) {
                 val proxy = proxies.optJSONObject(i) ?: continue
@@ -144,8 +147,30 @@ internal class Controller(private val secret: String, port: Int = 9090) {
         Providers(nodes, usage)
     }
 
-    suspend fun connections(history: ConnectionHistory, nodes: Map<String, Node>) =
-        json(request("connections").build()) { history.snapshot(it, nodes) }
+    // The controller accepts Authorization during the upgrade. Never put a key in the URL.
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    fun connections(): Flow<ConnectionFrame> = callbackFlow<ConnectionFrame> {
+        val socket = http.newWebSocket(request("connections").build(), object : WebSocketListener() {
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (text.length > 8 * 1024 * 1024) {
+                    close(IOException("Connection frame too large"))
+                    return
+                }
+                try {
+                    trySend(connectionFrame(JSONObject(text)))
+                } catch (e: JSONException) {
+                    close(e)
+                }
+            }
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                close()
+            }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                close(response?.let { ApiError(it.code) } ?: IOException("Connection stream interrupted"))
+            }
+        })
+        awaitClose { socket.cancel() }
+    }.buffer(2, BufferOverflow.DROP_OLDEST).timeout(8.seconds)
 
     suspend fun select(group: String, node: String) {
         val body = JSONObject().put("name", node).toString().toRequestBody(jsonType)
@@ -162,13 +187,16 @@ internal class Controller(private val secret: String, port: Int = 9090) {
     }
 
     private fun <T> lines(path: String, decode: (JSONObject) -> T): Flow<T> =
-        exchange<T>(if (path == "traffic") rates else stream, request(path).build(), 200) { source, send ->
+        exchange<T>(if (path == "logs") stream else rates, request(path).build(), 200) { source, send ->
             while (!source.exhausted()) send(decode(JSONObject(source.readUtf8LineStrict(65536))))
         }.buffer(100, BufferOverflow.DROP_OLDEST)
 
     fun logs() = lines("logs") {
         LogEntry(it.getString("type").take(24), it.getString("payload").take(2048), System.currentTimeMillis())
     }
+
+    // The controller deliberately sends an initial zero for chart initialization.
+    fun memory() = lines("memory") { it.getLong("inuse") }.filter { it > 0 }
 
     fun traffic() = lines("traffic") {
         Traffic(it.getLong("up"), it.getLong("down"),
@@ -191,7 +219,7 @@ internal class Controller(private val secret: String, port: Int = 9090) {
         // A quiet controller need not emit any events for a long time.
         val stream = http.newBuilder().readTimeout(0, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS).build()
-        // Unlike logs, the traffic endpoint emits every second even at zero throughput.
+        // Unlike logs, traffic and memory both emit every second.
         val rates = stream.newBuilder().readTimeout(8, TimeUnit.SECONDS).build()
     }
 }

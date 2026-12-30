@@ -1,0 +1,72 @@
+package io.github.wxmyyds.proxylink
+
+import android.util.AtomicFile
+import java.io.File
+import java.io.FileNotFoundException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+// Store closed aggregates only. Neither live IDs and paths nor controller credentials are serialized.
+internal class HistoryStore(directory: File) {
+    private val file = AtomicFile(File(directory, "connection-history-v1.json"))
+
+    suspend fun load(): HistoryArchive = lock.withLock {
+        withContext(Dispatchers.IO) {
+            try {
+                decodeHistory(file.readFully().decodeToString())
+            } catch (_: FileNotFoundException) {
+                HistoryArchive()
+            }
+        }
+    }
+
+    suspend fun save(archive: HistoryArchive) = lock.withLock {
+        withContext(Dispatchers.IO) {
+            val content = encodeHistory(archive).encodeToByteArray()
+            val output = file.startWrite()
+            try {
+                output.write(content)
+                file.finishWrite(output)
+            } catch (e: Exception) {
+                file.failWrite(output)
+                throw e
+            }
+        }
+    }
+
+    private companion object { val lock = Mutex() }
+}
+
+internal fun encodeHistory(archive: HistoryArchive): String {
+    val root = JSONObject().put("since", archive.since).put("group", archive.dimension.name)
+        .put("cleanup", archive.cleanup.name)
+    for ((group, rows) in archive.closed) {
+        val array = JSONArray()
+        for ((key, value) in rows) {
+            array.put(JSONArray().put(key).put(value.count).put(value.up ?: JSONObject.NULL)
+                .put(value.down ?: JSONObject.NULL))
+        }
+        root.put(group.name, array)
+    }
+    return root.toString()
+}
+
+internal fun decodeHistory(json: String): HistoryArchive {
+    val root = JSONObject(json)
+    val groups = Dimension.entries.associateWith { group ->
+        val array = root.optJSONArray(group.name) ?: JSONArray()
+        buildMap {
+            for (i in 0 until array.length()) {
+                val row = array.getJSONArray(i)
+                put(row.getString(0), Totals(row.getLong(1), row.optLong(2, -1).takeIf { it >= 0 },
+                    row.optLong(3, -1).takeIf { it >= 0 }))
+            }
+        }
+    }
+    return HistoryArchive(root.getLong("since"), Dimension.valueOf(root.getString("group")),
+        Cleanup.valueOf(root.getString("cleanup")), groups)
+}

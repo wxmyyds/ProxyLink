@@ -1,43 +1,40 @@
 package io.github.wxmyyds.proxylink
 
+import java.math.BigDecimal
+import java.math.RoundingMode
 import org.json.JSONObject
 
 internal data class Providers(val nodes: Map<String, Node>, val usage: List<SubscriptionUsage>)
 
-internal data class SubscriptionUsage(
-    val name: String,
-    val upload: Long?,
-    val download: Long?,
-    val total: Long?,
-    val expiresAt: Long?,
-) {
-    val used: Long? = if (upload != null && download != null && upload <= Long.MAX_VALUE - download)
-        upload + download else null
-    val remaining: Long? = if (used != null && total != null) (total - used).coerceAtLeast(0) else null
+// ProviderTrafficOverview uses a positive quota, not HTTP as a proxy for a subscription.
+internal data class SubscriptionUsage(val name: String, val used: Long, val total: Long,
+                                      val remaining: Long = (total - used).coerceAtLeast(0)) {
+    val percentage: BigDecimal = BigDecimal.valueOf(used).movePointRight(2)
+        .divide(BigDecimal.valueOf(total), 2, RoundingMode.HALF_UP).stripTrailingZeros()
 }
 
-internal data class QuotaSummary(val used: Long, val total: Long)
-
-// A partial sum would understate usage or invent a limit for an unmetered subscription.
-internal fun List<SubscriptionUsage>.quotaSummary(): QuotaSummary? {
+internal fun List<SubscriptionUsage>.quotaSummary(): SubscriptionUsage? {
     if (size < 2) return null
     var used = 0L
     var total = 0L
-    for (subscription in this) {
-        val amount = subscription.used ?: return null
-        val limit = subscription.total ?: return null
-        if (amount > Long.MAX_VALUE - used || limit > Long.MAX_VALUE - total) return null
-        used += amount
-        total += limit
+    var remaining = 0L
+    for (item in this) {
+        if (item.used > Long.MAX_VALUE - used || item.total > Long.MAX_VALUE - total) return null
+        used += item.used
+        total += item.total
+        // An overrun cannot consume another provider's remaining quota.
+        remaining += item.remaining
     }
-    return QuotaSummary(used, total)
+    return SubscriptionUsage("总流量", used, total, remaining)
 }
 
-// Only keep the display label and the four counters. Some configurations use a URL as the key.
-internal fun subscriptionUsage(key: String, info: JSONObject?, index: Int): SubscriptionUsage {
+internal fun subscriptionUsage(key: String, info: JSONObject?, index: Int): SubscriptionUsage? {
+    val total = info?.optLong("Total", 0)?.takeIf { it > 0 } ?: return null
+    fun field(name: String) = if (!info.has(name)) 0L else info.optLong(name, -1)
+    val upload = field("Upload")
+    val download = field("Download")
+    if (upload < 0 || download < 0 || upload > Long.MAX_VALUE - download) return null
     val name = key.takeUnless { it.isBlank() || "://" in it || '?' in it || '\n' in it }
         ?.take(80) ?: "订阅 $index"
-    fun field(key: String) = info?.optLong(key, -1)?.takeIf { it >= 0 }
-    return SubscriptionUsage(name, field("Upload"), field("Download"),
-        field("Total")?.takeIf { it > 0 }, field("Expire")?.takeIf { it in 1..253402300799L })
+    return SubscriptionUsage(name, upload + download, total)
 }

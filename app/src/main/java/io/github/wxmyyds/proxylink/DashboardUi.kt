@@ -10,7 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -18,6 +17,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,6 +55,12 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
         page == Page.LOGS && !paused -> Feed.LOGS
         else -> null
     }
+    val barStates = Page.entries.map { key(it) { rememberTopAppBarState() } }
+    val behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(barStates[page.ordinal])
+    LifecycleStartEffect(actions, state.version != null, state.session) {
+        if (state.version != null) actions.trackConnections(true)
+        onStopOrDispose { actions.trackConnections(false) }
+    }
     // Own subscriptions here, not in the outgoing page while it is still animating.
     LifecycleStartEffect(actions, feed, state.session) {
         actions.observe(feed)
@@ -61,10 +70,10 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
         if (state.message.isNotEmpty() && state.version != null) messages.showSnackbar(state.message)
     }
     BackHandler(page != Page.HOME) { navigate(Page.HOME) }
-    BoxWithConstraints(Modifier.fillMaxSize().background(colors.surface).imePadding()) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(colors.background).imePadding()) {
         val wide = maxWidth >= 680.dp
         Row {
-            if (wide) NavigationRail(containerColor = colors.surface) {
+            if (wide) NavigationRail(containerColor = colors.background) {
                 Spacer(Modifier.weight(1f))
                 Page.entries.forEach { item ->
                     NavigationRailItem(page == item, { navigate(item) },
@@ -73,33 +82,21 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                 Spacer(Modifier.weight(1f))
             }
             Scaffold(
-                modifier = Modifier.weight(1f), containerColor = colors.surface,
+                modifier = Modifier.weight(1f).nestedScroll(behavior.nestedScrollConnection),
+                containerColor = colors.background,
                 snackbarHost = { SnackbarHost(messages) },
                 topBar = {
-                    TopAppBar(title = {
-                        Text(if (page == Page.HOME) "ProxyLink" else page.title,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
-                    }, navigationIcon = {
-                        Surface(shape = RoundedCornerShape(15.dp), color = colors.primary,
-                            modifier = Modifier.padding(start = 10.dp).size(40.dp)) {
-                            Box(contentAlignment = Alignment.Center) { Glyph(R.drawable.ic_link, size = 28.dp) }
-                        }
-                    }, actions = {
-                        IconButton({ pairing = true }, enabled = !state.busy) { Glyph(R.drawable.ic_key, "密钥") }
-                        FilledTonalIconButton({
-                            if (page == Page.HOME && (state.trafficError != null || state.resources.isEmpty())) {
-                                actions.observe(Feed.OVERVIEW)
-                            }
-                            if (page == Page.LOGS && !paused && state.logError != null) actions.observe(Feed.LOGS)
-                            actions.refresh()
-                        }, enabled = !state.busy) {
-                            if (state.busy) LoadingIndicator(Modifier.size(26.dp))
-                            else Glyph(R.drawable.ic_refresh, "刷新")
-                        }
-                    })
+                    LargeFlexibleTopAppBar(
+                        modifier = Modifier.testTag("page-title"),
+                        title = { Text(if (page == Page.HOME) "ProxyLink" else page.title,
+                            Modifier.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background,
+                            scrolledContainerColor = colors.background),
+                        scrollBehavior = behavior,
+                    )
                 },
                 bottomBar = {
-                    if (!wide) ShortNavigationBar {
+                    if (!wide) ShortNavigationBar(containerColor = colors.background) {
                         Page.entries.forEach { item ->
                             ShortNavigationBarItem(selected = pager.currentPage == item.ordinal,
                                 onClick = { navigate(item) }, icon = { Glyph(item.icon) },
@@ -115,7 +112,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                         val current = Page.entries[index]
                         when {
                             state.version == null && current != Page.MANAGE -> ConnectionPrompt(state, actions) { pairing = true }
-                            current == Page.HOME -> Overview(state, overviewScroll) { actions.observe(Feed.OVERVIEW) }
+                            current == Page.HOME -> Overview(state, overviewScroll, actions)
                             current == Page.PROXIES -> ProxyPage(state, proxies, actions::choose)
                             current == Page.LOGS -> LogsPage(state, actions, logScroll, paused) { paused = !paused }
                             else -> ManagePage(state, actions) { pairing = true }
@@ -156,7 +153,7 @@ internal fun SearchField(value: String, placeholder: String, onChange: (String) 
             IconButton({ onChange("") }) { Glyph(R.drawable.ic_close, "清空搜索") }
         }),
         colors = TextFieldDefaults.colors(
-            focusedContainerColor = colors.surfaceContainerHigh, unfocusedContainerColor = colors.surfaceContainer,
+            focusedContainerColor = colors.surfaceContainerHigh, unfocusedContainerColor = colors.surfaceBright,
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
         ),
     )

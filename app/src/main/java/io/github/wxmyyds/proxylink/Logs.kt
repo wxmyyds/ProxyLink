@@ -83,7 +83,7 @@ internal fun LogsPage(state: Dashboard, actions: DashboardActions, scroll: LazyL
             verticalArrangement = Arrangement.spacedBy(3.dp)) {
             itemsIndexed(results) { index, entry ->
                 Surface(Modifier.fillMaxWidth(), shape = groupedShape(index, results.size),
-                    color = colors.surfaceContainerLow) {
+                    color = colors.surfaceBright) {
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {

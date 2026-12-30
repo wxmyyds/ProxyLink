@@ -6,9 +6,9 @@ Android（普通应用） → 回环 HTTP / Bearer → Mihomo（运行时状态�
 
 KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日志和启动环境
 
-客户端不需要知道模块目录。客户端只连接 127.0.0.1:9090；不通过系统 HTTP 代理，不跟随重定向。密钥仅在当前会话中使用。没有启动中的控制器时，应用不能替代 KernelSU 启动服务。
+客户端不需要知道模块目录。控制器客户端只连接 127.0.0.1:9090；不通过系统 HTTP 代理，不跟随重定向。网络信息卡的可选 HTTPS 检测使用另一个无鉴权客户端，与控制器请求隔离。密钥仅在当前会话中使用。没有启动中的控制器时，应用不能替代 KernelSU 启动服务。
 
-客户端将网络请求（Controller）、会话状态（DashboardModel）与 Compose 渲染分离。界面采用 Material 3 Expressive：手机使用 ShortNavigationBar，宽屏使用 NavigationRail，配合 HorizontalPager、连接式按钮及动态配色。页面只经 DashboardActions 提交操作。MIUIX 留到后续阶段，复用同一模型和事件处理，不新增控制器。
+客户端将网络请求（Controller）、会话状态（DashboardModel）与 Compose 渲染分离。界面采用 Material 3 Expressive：手机使用 ShortNavigationBar，宽屏使用 NavigationRail，配合 HorizontalPager 和连接式按钮。参考 ColdFront：以 #595A9E、TonalSpot、SPEC_2025、标准对比度生成明暗色板，页面用 surfaceContainer，卡片用 surfaceBright。四个页面各有 LargeFlexibleTopAppBar 的折叠状态，不设导航图标或操作按钮。页面只经 DashboardActions 提交操作。MIUIX 留到后续阶段，复用同一模型和事件处理，不新增控制器。
 
 ## 接口契约
 
@@ -17,22 +17,25 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 |功能|控制器交互|判定|
 |---|---|---|
 |连接与刷新|GET /version、GET /proxies|按 GLOBAL.all 中的顺序优先排列可见代理组，只有 Selector 可写，自动策略只读|
-|连接|GET /traffic、GET /connections|前者按行读取速率和累计流量；后者每 5 秒取活动连接数、内存和流向汇总，同时更新本次采样统计|
+|实时图表|GET /traffic、GET /memory|按行读取每秒速率和累计流量、内存 inuse；过滤核心初始化输出的 0|
+|连接|WebSocket /connections|Bearer 请求头鉴权，不把密钥放在 URL。按核心默认间隔每秒接收快照，8 秒无数据视为中断；同时更新连接数、流向、统计及累计流量|
 |订阅和节点信息|GET /providers/proxies|连接或刷新后读取一次，用同一响应补齐节点信息和 subscriptionInfo，不保存订阅地址、不触发测速或订阅更新|
 |选择|PUT /proxies/{单个编码路径段}，JSON name|204 后重读代理组；失败不乐观改选项|
 |日志|GET /logs?level=info|按行读取 type、payload，显示本机接收时间，搜索和级别过滤都在内存中进行|
 |面板|POST /upgrade/ui|确认 status=ok；更新的是 external-ui，不是 KernelSU 的 webroot|
 |核心|POST /upgrade|确认 status=ok 后重新查询版本；断连不代表成功，不自动重复 POST|
 
-概览和日志只在相应页面处于前台时订阅，切页、退后台或更换控制器时取消旧请求。概览曲线只展示当前订阅期间最近约一分钟的样本，缺失指标不补零。连接统计和节点资料是辅助信息，读取失败不阻止选择。日志流无消息不判为超时；正常结束或异常中断均需用户重连。
+连接快照在应用前台持续订阅，以免切页丢失结束事件。流量、内存只在概览前台收取，日志只在日志页未暂停时收取，取消时关闭相应请求。日志流无消息不判为超时；正常结束或异常中断均需用户重连。代理操作不依赖统计和节点补充数据的可用性。
 
-## 概览的五块只读信息
+## 概览移植契约
 
-- **连接**：上传和下载各保留 61 个速率样本；活动连接和内存各保留 13 个快照。流量和连接快照独立处理失败。概览不提供节点选择或代理组跳转。
-- **网络布局**：按最新活动连接的 metadata.network、rule 类型、chains 出口类别聚合，展示协议 → 规则 → 出站的流向。图上不展示域名、IP、进程、节点名或规则内容。
-- **机场订阅用量**：忽略 Compatible 虚拟提供商。读取 Upload、Download、Total（字节）和 Expire（Unix 秒）；已用为上传加下载。缺失用量不补零，非正配额不计算百分比，过量时进度条封顶但保留实际百分比。多个订阅只有在用量和总额度都可用时才合计。
-- **连接统计**：只在一次前台采样期间累计。首次看见一条连接时计入其已有字节，后续只累加计数差；只为仍活动的连接在内存保留上次 ID、分类和计数，已结束连接只留下分组汇总。不保存连接明细。两次采样间的短连接和末尾流量可能遗漏，不用于计费。
-- **网络信息**：通过 Android ConnectivityManager 和 ACCESS_NETWORK_STATE 在前台读取系统默认链路。网络验证状态来自系统，不额外发起探测；本机地址与 DNS 默认隐藏，退出概览清除，不代表公网出口。
+参考 [zashboard v3.30.0](https://github.com/Zephyruso/zashboard/tree/bf4f00bb8d905f8a78f627af7cf84457c4db53c4/src) 的 assembly、store/conn-history.ts、components/overview 与 api。原生实现不加载 WebView、不读取面板存储、不提供节点切换。
+
+- **连接**：上传、下载和活动连接数保留 60 秒曲线及两点缓冲，内存列在连接数下。速率和累计流量为十进制，内存为二进制。保留缺失样本的空白，不伪造历史。速率流和连接快照均可提供累计值。
+- **网络布局**：metadata.sourceIP → rule 与 rulePayload → chains 末项 → chains 首项。空链不绘制，入口等于出口时从规则直连出口。节点按层和名称区分，相邻边按条数聚合，权重为 10 × log10(条数 + 1)。本地按四层标签过滤；点选时冻结拓扑，高亮相关路径并列出邻接流量条数，不暂停其他统计。
+- **机场订阅用量**：排除 default 与 Compatible，只处理 subscriptionInfo.Total > 0。按上游约定，省略的 Upload 或 Download 计为 0，异常值或加法溢出不使用。用量为上下行之和，剩余逐个截断至非负再合计。按二进制显示容量，百分比最多两位小数，70% 警告、90% 报错色，超额仍显示真实百分比。
+- **连接统计**：按 ID 比较连续快照，消失的连接用最后一次观测值记入五份分组；活动项每次重新聚合与已结束项合并，不重复累加。目标依次取 host、sniffHost、destinationIP，域名用 OkHttp 内置公共后缀表归到可注册域，含私有后缀。进程缺失时取路径末段。仅持久化分组键、计数、清理时间与偏好，不写入密钥、连接 ID、规则内容或原始响应。已结束分组超过 2000 条时保留下载量前 1500 条；变动每 30 秒和退后台时写入 noBackupFilesDir，手动清空和设置变更立即写。清理间隔为 7/30/90 天或从不。前后台间隙的短连接、关闭前最后一段流量和未保存的变化可能遗漏。
+- **网络信息**：与 Web 版自动检测不同，ProxyLink 仅在用户主动确认后请求预设 HTTPS 站点。Baidu、Cloudflare、GitHub、YouTube 并发，各串行取 10 次图标，按成功样本算最小、平均、最大耗时；非节点延迟测试。公网查询默认 IPIP.net 和 IP.SB，可换 IPWhois、ipapi.is，换源只重查对应槽位。独立客户端限制超时和响应大小，禁止重定向，不传入连接数据。切页、退后台或撤销授权时取消任务，丢弃旧结果。
 
 ## 模块生命周期
 

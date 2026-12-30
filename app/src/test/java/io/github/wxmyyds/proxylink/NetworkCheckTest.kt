@@ -1,0 +1,216 @@
+package io.github.wxmyyds.proxylink
+
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import okio.ByteString.Companion.decodeHex
+import okio.ByteString.Companion.encodeUtf8
+import org.junit.Assert.*
+import org.junit.Test
+
+class NetworkCheckTest {
+    // Every check below supplies an in-memory transport. No DNS, sockets or controller fixture.
+    private fun synthetic(block: suspend CoroutineScope.() -> Unit) = runBlocking { withTimeout(5000L, block) }
+
+    private fun CoroutineScope.approve(checks: NetworkChecks) {
+        checks.start(this, NetworkRequest.Confirm(checkNotNull(checks.state.value.pending)))
+    }
+
+    @Test fun statisticsIgnoreFailuresAndRoundPositiveAverage() {
+        assertNull(latencyStats(emptyList()))
+        assertNull(latencyStats(listOf(0, -1)))
+        assertEquals(LatencyStats(100, 101, 101), latencyStats(listOf(101, 0, -2, 100)))
+    }
+
+    @Test fun fourSchemasUseDistinctLabelsAndDefaultMasks() {
+        val ipip = checkNotNull(parseExit(ExitApi.IPIP,
+            """{"ret":"ok","data":{"ip":"192.0.2.2","location":["国家","城市","城市","","机构"]}}"""))
+        assertEquals("国家 ** ** ** (***.***.***.***)", ipip.display(false))
+        assertEquals("国家 城市 机构 (192.0.2.2)", ipip.display(true))
+        val ipsb = checkNotNull(parseExit(ExitApi.IPSB,
+            """{"ip":"2001:0db8::5","country":"XX","organization":null,"asn_organization":"Example"}"""))
+        assertEquals("XX Example (2001:db8:****:****)", ipsb.display(false))
+        assertEquals("XX Example (2001:0db8::5)", ipsb.display(true))
+        val whois = checkNotNull(parseExit(ExitApi.IPWHOIS,
+            """{"success":true,"ip":"2001::5","country":"YY","connection":{"org":"Example"}}"""))
+        assertEquals("YY Example (2001:0:****:****)", whois.display(false))
+        val ipapi = checkNotNull(parseExit(ExitApi.IPAPI,
+            """{"ip":"203.0.113.8","cc":"ZZ","asn_org":null,"company_name":"Example"}"""))
+        assertEquals("ZZ Example (203.0.113.8)", ipapi.display(true))
+        val bare = checkNotNull(parseExit(ExitApi.IPSB, """{"ip":"192.0.2.1","organization":"192.0.2.1"}"""))
+        assertEquals("***.***.***.***", bare.display(false))
+        assertEquals("192.0.2.1", bare.display(true))
+    }
+
+    @Test fun invalidResponsesDoNotBecomeExitAddresses() {
+        assertNull(parseExit(ExitApi.IPSB, "not json"))
+        assertNull(parseExit(ExitApi.IPIP, """{"ret":"error","data":{"ip":"192.0.2.1"}}"""))
+        assertNull(parseExit(ExitApi.IPWHOIS, """{"success":false,"ip":"192.0.2.1"}"""))
+        assertNull(parseExit(ExitApi.IPAPI, """{"error":"failed","ip":"192.0.2.1"}"""))
+        for (bad in listOf("example.invalid", "256.0.2.1", "192.0.2.1:80", "192.0.2", ":::", "2001::1::1", "fe80::1%wlan0")) {
+            assertNull(parseExit(ExitApi.IPSB, """{"ip":"$bad"}"""))
+        }
+    }
+
+    @Test fun bodyLimitCoversUnknownLengthAndUnsuccessfulStatuses() {
+        fun read(body: ResponseBody, status: Int = 200) = Response.Builder()
+            .request(Request.Builder().url("https://example.invalid/").build())
+            .code(status).protocol(Protocol.HTTP_1_1).message("synthetic").body(body).build()
+            .use { it.networkBody(4)?.utf8() }
+        assertEquals("1234", read("1234".toResponseBody()))
+        assertNull(read("".toResponseBody()))
+        assertNull(read("12345".toResponseBody()))
+        assertNull(read(Buffer().writeUtf8("12345").asResponseBody()))
+        assertNull(read("1234".toResponseBody(), 302))
+        assertNull(read("1234".toResponseBody(), 503))
+    }
+
+    @Test fun confirmationIsBoundToOneActionAndOneSession() = synthetic {
+        val requests = ConcurrentLinkedQueue<Request>()
+        val checks = NetworkChecks { request, _ -> requests.add(request); null }
+        assertEquals(NetworkState(), checks.state.value)
+        checks.start(this, NetworkRequest.Lookup)
+        val stale = NetworkRequest.Confirm(checkNotNull(checks.state.value.pending))
+        checks.start(this, NetworkRequest.Dismiss)
+        checks.start(this, stale)
+        assertEquals(NetworkState(), checks.state.value)
+        checks.start(this, NetworkRequest.Select(1, ExitApi.IPAPI))
+        checks.start(this, stale)
+        assertFalse(checks.state.value.authorized)
+        assertTrue(requests.isEmpty())
+        approve(checks)
+        coroutineContext.job.children.toList().joinAll()
+        assertEquals("https://api.ipapi.is/", requests.single().url.toString())
+        assertEquals(ExitSlot(ExitApi.IPIP), checks.state.value.exits[0])
+        assertEquals(ExitSlot(ExitApi.IPAPI, ExitResult.Failed), checks.state.value.exits[1])
+        checks.stop()
+        checks.start(this, NetworkRequest.Lookup)
+        val closed = NetworkRequest.Confirm(checkNotNull(checks.state.value.pending))
+        checks.stop()
+        checks.start(this, NetworkRequest.Lookup)
+        checks.start(this, closed)
+        assertFalse(checks.state.value.authorized)
+        assertEquals(1, requests.size)
+    }
+
+    @Test fun fourParallelWorkersEachFinishTenSequentialSamples() = synthetic {
+        val requests = ConcurrentLinkedQueue<Request>()
+        val started = Channel<String>(4)
+        val release = CompletableDeferred<Unit>()
+        val checks = NetworkChecks { request, limit ->
+            requests.add(request)
+            assertEquals(256 * 1024, limit)
+            if (!release.isCompleted) {
+                started.send(request.url.host)
+                release.await()
+            }
+            when (request.url.host) {
+                "apps.bdimg.com" -> null
+                "yt3.ggpht.com" -> "<html>".encodeUtf8()
+                else -> "000001000100".decodeHex()
+            }
+        }
+        checks.start(this, NetworkRequest.Measure)
+        assertTrue(requests.isEmpty())
+        approve(checks)
+        val hosts = setOf("apps.bdimg.com", "www.cloudflare.com", "github.githubassets.com", "yt3.ggpht.com")
+        assertEquals(hosts, List(4) { started.receive() }.toSet())
+        assertTrue(checks.state.value.measuring)
+        checks.start(this, NetworkRequest.Measure)
+        release.complete(Unit)
+        coroutineContext.job.children.toList().joinAll()
+        assertEquals(hosts.associateWith { 10 }, requests.groupingBy { it.url.host }.eachCount())
+        for (request in requests) {
+            assertTrue(request.url.isHttps)
+            assertEquals("/favicon.ico", request.url.encodedPath)
+            assertEquals(setOf("_"), request.url.queryParameterNames)
+            assertNotNull(request.url.queryParameter("_")?.toLongOrNull())
+            assertEquals("GET", request.method)
+            assertEquals(setOf("Cache-Control"), request.headers.names())
+            assertEquals("no-store", request.header("Cache-Control"))
+        }
+        val state = checks.state.value
+        assertFalse(state.measuring)
+        assertEquals(4, state.samples.size)
+        for ((target, samples) in state.samples) {
+            assertEquals(10, samples.size)
+            val failed = target == LatencyTarget.BAIDU || target == LatencyTarget.YOUTUBE
+            assertTrue(samples.all { if (failed) it == 0 else it > 0 })
+        }
+    }
+
+    @Test fun selectingReplacesOnlyOneSlotAndIgnoresItsLateResult() = synthetic {
+        val old = CompletableDeferred<Job>()
+        val release = CompletableDeferred<Unit>()
+        val requests = ConcurrentLinkedQueue<String>()
+        val checks = NetworkChecks { request, limit ->
+            assertEquals(32 * 1024, limit)
+            assertEquals(setOf("Cache-Control"), request.headers.names())
+            requests.add(request.url.toString())
+            when (request.url.host) {
+                "myip.ipip.net" -> {
+                    old.complete(currentCoroutineContext().job)
+                    withContext(NonCancellable) { release.await() }
+                    """{"ret":"ok","data":{"ip":"192.0.2.1"}}"""
+                }
+                "api.ip.sb" -> """{"ip":"192.0.2.2"}"""
+                else -> """{"success":true,"ip":"192.0.2.3"}"""
+            }.encodeUtf8()
+        }
+        try {
+            checks.start(this, NetworkRequest.Lookup)
+            approve(checks)
+            val job = old.await()
+            val partial = checks.state.first { it.exits[1].result is ExitResult.Success }
+            assertEquals(ExitResult.Loading, partial.exits[0].result)
+            assertFalse(partial.reveal)
+            checks.start(this, NetworkRequest.ToggleVisibility)
+            assertTrue(checks.state.value.reveal)
+            checks.start(this, NetworkRequest.Select(0, ExitApi.IPWHOIS))
+            assertTrue(job.isCancelled)
+            assertFalse(checks.state.value.reveal)
+            val updated = checks.state.first { it.exits[0].result is ExitResult.Success }
+            assertSame(partial.exits[1], updated.exits[1])
+            assertEquals("192.0.2.3", (updated.exits[0].result as ExitResult.Success).display(true))
+            release.complete(Unit)
+            job.join()
+            assertEquals(updated, checks.state.value)
+            assertEquals(listOf("https://api.ip.sb/geoip", "https://ipwho.is/", "https://myip.ipip.net/json"),
+                requests.sorted())
+            checks.start(this, NetworkRequest.Revoke)
+            assertEquals(NetworkState(), checks.state.value)
+        } finally {
+            release.complete(Unit)
+        }
+    }
+
+    @Test fun stopCancelsAllSixInFlightRequestsAndClearsTheSession() = synthetic {
+        val started = Channel<Unit>(6)
+        val cancelled = AtomicInteger()
+        val checks = NetworkChecks { _, _ ->
+            try {
+                started.send(Unit)
+                awaitCancellation()
+            } finally {
+                cancelled.incrementAndGet()
+            }
+        }
+        checks.start(this, NetworkRequest.Measure)
+        approve(checks)
+        checks.start(this, NetworkRequest.Lookup)
+        repeat(6) { started.receive() }
+        checks.stop()
+        coroutineContext.job.children.toList().joinAll()
+        assertEquals(6, cancelled.get())
+        assertEquals(NetworkState(), checks.state.value)
+    }
+}

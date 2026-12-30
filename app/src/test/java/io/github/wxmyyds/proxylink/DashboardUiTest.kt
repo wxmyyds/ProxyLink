@@ -3,10 +3,12 @@ package io.github.wxmyyds.proxylink
 import android.content.ComponentName
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.compose.ui.graphics.luminance
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -32,6 +34,14 @@ class DashboardUiTest {
 
     private class Actions : DashboardActions {
         var feed: Feed? = null
+        var tracking = false
+        var clearCount = 0
+        var dimension = Dimension.SOURCE
+        var probe: NetworkRequest? = null
+        override fun trackConnections(enabled: Boolean) { tracking = enabled }
+        override fun configureHistory(group: Dimension, interval: Cleanup) { dimension = group }
+        override fun clearHistory() { clearCount++ }
+        override fun network(request: NetworkRequest) { probe = request }
         var chosen: String? = null
         var update: Update? = null
         override fun observe(feed: Feed?) { this.feed = feed }
@@ -53,19 +63,47 @@ class DashboardUiTest {
             Traffic(150000L + (i * i * 2117) % 340000, 2500000L + (i * i * 34711) % 6800000,
                 123456789L, 4567890123L)
         },
-        resources = List(13) { Resources(35 + (it * 7) % 24, 56789012L + it * 120000L) },
-        paths = mapOf(Route("TCP", "GeoIP", "直连") to 31, Route("TCP", "规则集", "代理") to 11,
-            Route("UDP", "兜底", "代理") to 5),
-        history = mapOf(Route("TCP", "GeoIP", "直连") to Totals(65, 2843601L, 35710032L),
-            Route("TCP", "规则集", "代理") to Totals(21, 981020L, 28359292L),
-            Route("UDP", "兜底", "代理") to Totals(12, 103244L, 120300L)),
-        subscriptions = listOf(SubscriptionUsage("示例订阅", 4L shl 30, 38L shl 30, 100L shl 30, 2000000000L)),
-        network = LocalNetwork("Wi-Fi", true, false, "wlan0", "192.0.2.7", null, listOf("192.0.2.1")),
+        resources = List(62) { Resources(35 + (it * 7) % 24, 123456789L, 4567890123L) },
+        memory = 56789012L,
+        paths = mapOf(Route("192.0.2.7", "GeoIP: CN", "DIRECT", "DIRECT") to 31,
+            Route("192.0.2.7", "RuleSet: 影音", "媒体", "北岸 03") to 11,
+            Route("192.0.2.8", "Match", "其他流量", "星港 03") to 5),
+        history = HistoryView(since = 1800000000000L, rows = mapOf("192.0.2.7" to Totals(65, 2843601L, 35710032L),
+            "192.0.2.8" to Totals(33, 981020L, 28359292L))),
+        subscriptions = listOf(SubscriptionUsage("示例订阅", 42L shl 30, 100L shl 30)),
         logs = listOf(LogEntry("info", "已读取示例配置", 1000), LogEntry("warning", "示例线路暂不可用", 2000),
             LogEntry("info", "正在检查网络状态", 3000)),
     )
 
+    @Test fun closedHistorySurvivesReopeningAndClearRewritesTheFile() = runBlocking {
+        val folder = compose.activity.noBackupFilesDir
+        val store = HistoryStore(folder)
+        val book = ConnectionHistory(store.load())
+        val snapshot = Connection(Route("192.0.2.10", "Match", "DIRECT", "DIRECT"),
+            "example.invalid", "demo", Totals(1, 17, 41))
+        book.update(ConnectionFrame(mapOf("live" to snapshot), null, null))
+        book.update(ConnectionFrame(emptyMap(), null, null))
+        store.save(book.archive())
+        val reopened = ConnectionHistory(HistoryStore(folder).load())
+        assertEquals(book.view(), reopened.view())
+        reopened.clear()
+        store.save(reopened.archive())
+        assertTrue(ConnectionHistory(store.load()).view().rows.isEmpty())
+    }
+
+    @Test fun brandPaletteUsesBrightCardsOnTintedPage() {
+        for (dark in listOf(false, true)) {
+            val colors = proxyLinkColors(dark)
+            assertEquals(colors.surfaceContainer, colors.background)
+            assertTrue(colors.surfaceBright.luminance() > colors.background.luminance())
+        }
+    }
+
     private fun preview(name: String) {
+        compose.onNodeWithTag("page-title").assertIsDisplayed()
+        compose.onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag("page-title"))).assertCountEquals(0)
+        compose.onNodeWithContentDescription("密钥").assertDoesNotExist()
+        compose.onNodeWithContentDescription("刷新").assertDoesNotExist()
         // Draw the laid-out test window directly: PixelCopy waits for a hardware frame
         // that the headless Robolectric runner may never present.
         val image = compose.runOnIdle {
@@ -80,7 +118,7 @@ class DashboardUiTest {
     }
 
     @Test fun navigateFilterAndRequireConfirmation() {
-        compose.setContent { ProxyLinkTheme(dark = false, dynamic = false) { DashboardScreen(sample, actions) } }
+        compose.setContent { ProxyLinkTheme(dark = false) { DashboardScreen(sample, actions) } }
         compose.onNodeWithText("实时流量").assertIsDisplayed()
         assertEquals(Feed.OVERVIEW, actions.feed)
         preview("overview")
@@ -88,6 +126,7 @@ class DashboardUiTest {
         compose.onNodeWithText("默认线路").performClick()
         compose.onNodeWithText(nodes[1]).assertIsDisplayed()
         assertNull(actions.feed)
+        assertTrue(actions.tracking)
         preview("proxies")
         compose.onNodeWithText(nodes[1]).performClick()
         compose.waitForIdle()
@@ -106,7 +145,9 @@ class DashboardUiTest {
         compose.onNodeWithContentDescription("继续日志").assertIsDisplayed()
         assertNull(actions.feed)
         compose.onNodeWithText("管理").performClick()
-        compose.onNodeWithText("更新核心").assertIsDisplayed()
+        compose.onNodeWithText("刷新").assertIsDisplayed()
+        compose.onNodeWithText("设置密钥").assertIsDisplayed()
+        compose.onNodeWithText("更新核心").performScrollTo().assertIsDisplayed()
         preview("manage")
         assertEquals(1, BuildConfig.VERSION_CODE)
         assertTrue(BuildConfig.VERSION_NAME.matches(Regex("test-[0-9a-f]{7}")))
@@ -122,11 +163,12 @@ class DashboardUiTest {
     @Test
     @Config(qualifiers = "zh-rCN-w840dp-h900dp-port-mdpi")
     fun wideDarkOverviewAndProxySearchAreIndependent() {
-        compose.setContent { ProxyLinkTheme(dark = true, dynamic = false) { DashboardScreen(sample, actions) } }
+        compose.setContent { ProxyLinkTheme(dark = true) { DashboardScreen(sample, actions) } }
         compose.onNodeWithText("默认线路").assertDoesNotExist()
         compose.onNodeWithText("网络布局").assertIsDisplayed()
-        compose.onNodeWithText("机场订阅用量").assertIsDisplayed()
         preview("overview-wide-dark")
+        compose.onNodeWithTag("overview").performScrollToIndex(2)
+        compose.onNodeWithText("机场订阅用量").assertIsDisplayed()
         compose.onNode(hasText("代理") and hasClickAction()).performClick()
         compose.onNodeWithText("默认线路").performClick()
         compose.onNodeWithText(nodes[1]).assertIsDisplayed()
@@ -151,50 +193,94 @@ class DashboardUiTest {
     }
 
     @Test fun overviewIsReadOnlyAndShowsRealSectionsInsteadOfShortcuts() {
-        compose.setContent { ProxyLinkTheme(dark = false, dynamic = false) { DashboardScreen(sample, actions) } }
+        compose.setContent { ProxyLinkTheme(dark = false) { DashboardScreen(sample, actions) } }
         val list = compose.onNodeWithTag("overview")
         compose.onNodeWithText("连接").assertIsDisplayed()
         compose.onNodeWithText("快捷切换").assertDoesNotExist()
         compose.onNodeWithText("全部代理").assertDoesNotExist()
         compose.onNodeWithText("默认线路").assertDoesNotExist()
         list.performScrollToIndex(1)
-        compose.onNodeWithText("TCP 42").assertIsDisplayed()
-        compose.onNodeWithText("代理 16").assertIsDisplayed()
-        compose.onNodeWithText("42.0%").assertIsDisplayed()
-        compose.onNodeWithText("58.0 GB").assertIsDisplayed()
+        compose.onNodeWithText("链路入口").assertIsDisplayed()
+        compose.onNodeWithText("GeoIP: CN").performClick()
+        compose.onNodeWithText("匹配规则 · GeoIP: CN · 31 条连接").assertIsDisplayed()
+        compose.onNodeWithText("192.0.2.7 → GeoIP: CN · 31").assertIsDisplayed()
+        compose.onNodeWithText("继续").performClick()
+        compose.onNodeWithText("暂停").performClick()
+        compose.onNodeWithText("继续").performClick()
+        preview("overview-topology")
+        compose.onNodeWithText("全屏").performClick()
+        compose.onNodeWithText("收起").performClick()
+        compose.onNodeWithText("筛选").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("北岸")
+        compose.onNodeWithText("11 条连接").assertIsDisplayed()
+        compose.onNodeWithText("DIRECT").assertDoesNotExist()
+        compose.onNodeWithText("筛选").performClick()
+        list.performScrollToIndex(2)
+        compose.onNodeWithText("42%").assertIsDisplayed()
+        compose.onNodeWithText("剩余流量：58 GiB").assertIsDisplayed()
         preview("overview-usage")
         list.performScrollToIndex(3)
         compose.onNodeWithText("连接统计").assertIsDisplayed()
         compose.onNodeWithText("98").assertIsDisplayed()
-        compose.onNodeWithText("协议").performClick()
-        compose.onNodeWithText("UDP").assertIsDisplayed()
-        compose.onNodeWithText("网络信息").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("192.0.2.7").assertDoesNotExist()
+        preview("overview-history")
+        compose.onAllNodes(hasText("来源 IP") and hasClickAction()).onFirst().performClick()
+        compose.onNodeWithText("策略组").performClick()
+        compose.waitForIdle()
+        assertEquals(Dimension.GROUP, actions.dimension)
+        compose.onNodeWithText("清空").performClick()
+        compose.onNodeWithText("确认清空").performClick()
+        compose.waitForIdle()
+        assertEquals(1, actions.clearCount)
+        list.performScrollToIndex(4)
+        compose.onNodeWithText("网络信息").assertIsDisplayed()
+        compose.onNodeWithText("查询出口").assertIsDisplayed()
+        compose.onNodeWithText("检测延迟").assertIsDisplayed()
+        assertNull(actions.probe)
         preview("overview-network")
-        compose.onNodeWithText("查看本机地址与 DNS").performScrollTo().performClick()
-        compose.onNodeWithText("192.0.2.7").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("隐藏地址").performScrollTo().performClick()
-        compose.onNodeWithText("192.0.2.7").assertDoesNotExist()
+        compose.onNodeWithText("查询出口").performClick()
+        compose.waitForIdle()
+        assertEquals(NetworkRequest.Lookup, actions.probe)
         assertNull(actions.chosen)
         assertEquals(Feed.OVERVIEW, actions.feed)
     }
 
+    @Test fun multiProviderSummaryAndPublicNetworkResults() {
+        val network = NetworkState(authorized = true,
+            samples = LatencyTarget.entries.associateWith { site -> List(10) { 47 + site.ordinal * 53 + (it * 97) % 180 } },
+            exits = listOf(ExitSlot(ExitApi.IPIP, parseExit(ExitApi.IPIP,
+                """{"ret":"ok","data":{"ip":"192.0.2.1","location":["示例","示例城市"]}}""")),
+                ExitSlot(ExitApi.IPSB, parseExit(ExitApi.IPSB, """{"ip":"2001:db8::10","country":"示例"}"""))))
+        val data = sample.copy(network = network, subscriptions = sample.subscriptions.orEmpty() +
+            SubscriptionUsage("示例订阅 2", 75L shl 30, 100L shl 30))
+        compose.setContent { ProxyLinkTheme(dark = true) { DashboardScreen(data, actions) } }
+        val list = compose.onNodeWithTag("overview")
+        list.performScrollToIndex(2)
+        compose.onNodeWithText("58.5%").assertIsDisplayed()
+        compose.onNodeWithText("剩余流量：83 GiB").assertIsDisplayed()
+        preview("overview-quotas-dark")
+        list.performScrollToIndex(4)
+        compose.onNodeWithText("192.0.2.1", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("2001:db8:****:****", substring = true).assertExists()
+        preview("overview-network-dark")
+        assertNull(actions.probe)
+    }
+
     @Test fun missingMetricsAndZeroConnectionsAreDistinct() {
-        compose.setContent { ProxyLinkTheme(dark = true, dynamic = false) {
-            DashboardScreen(Dashboard(version = "v1", resources = listOf(Resources(0, null)),
+        compose.setContent { ProxyLinkTheme(dark = true) {
+            DashboardScreen(Dashboard(version = "v1", resources = listOf(Resources(0, null, null)),
                 subscriptions = emptyList()), actions)
         } }
         compose.onNodeWithTag("overview").performScrollToIndex(1)
         compose.onNodeWithText("当前没有活动连接").assertIsDisplayed()
-        compose.onNodeWithText("暂无机场订阅").assertIsDisplayed()
+        compose.onNodeWithText("机场订阅用量").assertDoesNotExist()
         compose.onNodeWithText("暂无连接统计数据").assertIsDisplayed()
-        compose.onNodeWithText("暂无可用的默认网络信息").assertIsDisplayed()
+        compose.onNodeWithText("按需检测").assertIsDisplayed()
         compose.onNodeWithText("0 B").assertDoesNotExist()
     }
 
     @Test fun authErrorOffersPairingInsteadOfFakeMetrics() {
         compose.setContent {
-            ProxyLinkTheme(dark = true, dynamic = false) {
+            ProxyLinkTheme(dark = true) {
                 DashboardScreen(Dashboard(message = "鉴权失败，请设置控制器密钥"), actions)
             }
         }

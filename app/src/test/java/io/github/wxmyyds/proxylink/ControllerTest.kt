@@ -3,6 +3,9 @@ package io.github.wxmyyds.proxylink
 import java.net.InetAddress
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONException
@@ -64,43 +67,26 @@ class ControllerTest {
         server.enqueue(MockResponse().setBody("{\"up\":123,\"down\":99,\"downTotal\":9876543210}\n"))
         assertEquals(Traffic(123, 99, null, 9876543210), api.traffic().first())
         assertEquals("/traffic", server.takeRequest().path)
-        server.enqueue(MockResponse().setBody("""{"connections":[{},{}],"memory":456789}"""))
-        val history = ConnectionHistory()
-        assertEquals(Resources(2, 456789), api.connections(history, emptyMap()).resources)
-        assertEquals("/connections", server.takeRequest().path)
-        server.enqueue(MockResponse().setBody("""{"connections":null}"""))
-        assertEquals(Resources(0, null), api.connections(history, emptyMap()).resources)
+        server.enqueue(MockResponse().setBody("{\"inuse\":0}\n{\"inuse\":456789}\n"))
+        assertEquals(456789L, api.memory().first())
+        assertEquals("/memory", server.takeRequest().path)
         assertEquals("—", bytes(null))
-        assertEquals("1.5 KB", bytes(1536L))
+        assertEquals("1.54 kB", bytes(1536L))
+        assertEquals("1.5 KiB", bytes(1536L, true))
     }
 
-    @Test fun topologyIsLiveButHistoryCountsOnlyDeltasAndDropsIdentifiers() = runBlocking {
-        val history = ConnectionHistory()
-        val nodes = mapOf("sample-name" to Node("Example", null, false, ""))
-        suspend fun poll(up: Int, down: Int): ConnectionSnapshot {
-            server.enqueue(MockResponse().setBody("""{"connections":[
-                {"id":"private-id","metadata":{"network":"tcp","host":"private-host"},
-                 "chains":["sample-name","sample-group"],"rule":"RuleSet","rulePayload":"private-rule",
-                 "upload":$up,"download":$down},
-                {"id":"b","metadata":{"network":"udp"},"chains":["DIRECT"],"rule":"GeoIP",
-                 "upload":0,"download":2}] }"""))
-            return api.connections(history, nodes)
-        }
-        val proxy = Route("TCP", "规则集", "代理")
-        val direct = Route("UDP", "GeoIP", "直连")
-        val first = poll(10, 20)
-        assertEquals(mapOf(proxy to 1, direct to 1), first.paths)
-        val next = poll(15, 25)
-        assertEquals(Totals(1, 15, 25), next.history[proxy])
-        assertEquals(Totals(1, 0, 2), next.history[direct])
-        assertFalse(next.toString().contains("private-"))
-        assertFalse(next.toString().contains("sample-"))
-        server.enqueue(MockResponse().setBody("""{"connections":null}"""))
-        val idle = api.connections(history, nodes)
-        assertTrue(idle.paths.isEmpty())
-        assertEquals(next.history, idle.history)
-        assertEquals(Totals(2, 17, 28), poll(2, 3).history[proxy])
-        assertEquals(Totals(1, 10, 20), first.history[proxy])
+    @Test fun connectionsUseAuthenticatedWebSocketWithoutUrlToken() = runBlocking {
+        server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                webSocket.send("""{"connections":null,"uploadTotal":321,"downloadTotal":987}""")
+                webSocket.close(1000, null)
+            }
+        }))
+        assertEquals(ConnectionFrame(emptyMap(), 321, 987), api.connections().first())
+        val request = server.takeRequest()
+        assertEquals("/connections", request.path)
+        assertEquals("websocket", request.getHeader("Upgrade"))
+        assertEquals("Bearer test-only", request.getHeader("Authorization"))
     }
 
     @Test fun providerHistoryAndStableFiltering() = runBlocking {
@@ -111,7 +97,7 @@ class ControllerTest {
               {"name":"c","type":"Example","history":[]}]}}}"""))
         val providers = api.providers()
         val nodes = providers.nodes
-        assertEquals(listOf(SubscriptionUsage("source", null, null, null, null)), providers.usage)
+        assertTrue(providers.usage.isEmpty())
         assertEquals("/providers/proxies", server.takeRequest().path)
         assertTrue(nodes.getValue("a").unavailable)
         assertNull(nodes.getValue("c").delayMs)
@@ -128,33 +114,29 @@ class ControllerTest {
                 "Total":10737418240,"Expire":2000000000}},
             "virtual":{"vehicleType":"Compatible","subscriptionInfo":{"Total":123}},
             "static":{"vehicleType":"File"},
+            "local":{"name":"default","subscriptionInfo":{"Total":10}},
             "https://example.invalid/feed":{"vehicleType":"HTTP","subscriptionInfo":{
                 "Upload":4,"Download":5,"Total":8,"Expire":9223372036854775807}}
         }}"""))
         val result = api.providers()
         val usage = result.usage
-        assertEquals(3, usage.size)
-        assertEquals("订阅 1", usage.first().name)
-        assertEquals(0L, usage.first().remaining)
-        assertNull(usage.first().expiresAt)
-        assertNull(usage[1].used)
-        assertNull(usage[1].total)
-        assertNull(usage[1].expiresAt)
+        assertEquals(2, usage.size)
+        assertEquals(SubscriptionUsage("订阅 1", 9, 8, 0), usage.first())
+        assertEquals("112.5", usage.first().percentage.toPlainString())
         assertEquals(5368709120L, usage.last().used)
         assertEquals(5368709120L, usage.last().remaining)
-        assertEquals(2000000000L, usage.last().expiresAt)
         assertFalse(result.toString().contains("example.invalid"))
         assertEquals(1, server.requestCount)
     }
 
-    @Test fun onlyCompleteAndRepresentableQuotasCanBeCombined() {
-        val first = SubscriptionUsage("one", 2, 8, 20, null)
-        val second = SubscriptionUsage("two", 4, 10, 30, null)
-        assertEquals(QuotaSummary(24, 50), listOf(first, second).quotaSummary())
-        assertNull(listOf(first, second.copy(total = null)).quotaSummary())
-        assertNull(listOf(first, second.copy(download = null)).quotaSummary())
+    @Test fun quotasUsePositiveLimitsAndIndependentRemainders() {
+        val first = subscriptionUsage("one", JSONObject("""{"Total":3,"Upload":1}"""), 1)!!
+        assertEquals("33.33", first.percentage.toPlainString())
+        val second = SubscriptionUsage("two", 15, 10)
+        assertEquals(SubscriptionUsage("总流量", 16, 13, 2), listOf(first, second).quotaSummary())
         assertNull(listOf(first, second.copy(total = Long.MAX_VALUE)).quotaSummary())
-        assertNull(second.copy(upload = Long.MAX_VALUE).used)
+        assertNull(subscriptionUsage("x", JSONObject("""{"Total":3,"Upload":9223372036854775807,"Download":1}"""), 1))
+        assertNull(subscriptionUsage("x", JSONObject("""{"Total":0}"""), 1))
     }
 
     @Test fun updatesUseSeparateRoutesAndCheckStatus() {

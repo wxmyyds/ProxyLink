@@ -148,7 +148,7 @@ private fun GroupHeader(group: Group, node: Node?, expanded: Boolean, modifier: 
     Surface(onClick, modifier.fillMaxWidth().semantics {
         stateDescription = if (expanded) "已展开" else "已收起"
     }, shape = RoundedCornerShape(22.dp),
-        color = if (expanded) colors.secondaryContainer else colors.surfaceContainer) {
+        color = if (expanded) colors.secondaryContainer else colors.surfaceBright) {
         Row(Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -173,7 +173,7 @@ private fun NodeTile(name: String, node: Node?, selected: Boolean, enabled: Bool
                      modifier: Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
-    val container by animateColorAsState(if (selected) colors.primary else colors.surfaceContainerLow,
+    val container by animateColorAsState(if (selected) colors.primary else colors.surfaceBright,
         motion.fastEffectsSpec(), label = "selection")
     val content by animateColorAsState(if (selected) colors.onPrimary else colors.onSurface,
         motion.fastEffectsSpec(), label = "selectionContent")
