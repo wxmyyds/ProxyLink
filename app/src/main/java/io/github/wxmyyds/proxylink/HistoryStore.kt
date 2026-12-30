@@ -45,7 +45,7 @@ internal class HistoryStore(directory: File, port: Int = DEFAULT_PORT) {
 
 internal fun encodeHistory(archive: HistoryArchive): String {
     val root = JSONObject().put("since", archive.since).put("group", archive.dimension.name)
-        .put("cleanup", archive.cleanup.name)
+        .put("cleanup", archive.cleanup.name).put("sort", archive.sort.name).put("descending", archive.descending)
     for ((group, rows) in archive.closed) {
         val array = JSONArray()
         for ((key, value) in rows) {
@@ -69,6 +69,9 @@ internal fun decodeHistory(json: String): HistoryArchive {
             }
         }
     }
+    // Earlier v1 archives have no ranking preferences. Unknown preferences must not hide the counters.
+    val sort = HistorySort.entries.firstOrNull { it.name == root.opt("sort") } ?: HistorySort.DOWNLOAD
+    val descending = root.opt("descending") as? Boolean ?: true
     return HistoryArchive(root.getLong("since"), Dimension.valueOf(root.getString("group")),
-        Cleanup.valueOf(root.getString("cleanup")), groups)
+        Cleanup.valueOf(root.getString("cleanup")), groups, sort, descending)
 }

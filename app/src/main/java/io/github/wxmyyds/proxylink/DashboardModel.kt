@@ -36,6 +36,8 @@ internal data class Dashboard(
     val resourcesError: String? = null,
     val history: HistoryView = HistoryView(),
     val historyError: String? = null,
+    val historyLoading: Boolean = false,
+    val historyUnreadable: Boolean = false,
     val memory: Long? = null,
     val memoryError: String? = null,
     val subscriptions: List<ProxyProvider>? = null,
@@ -44,7 +46,10 @@ internal data class Dashboard(
     val trafficError: String? = null,
     val logs: List<LogEntry> = emptyList(),
     val logError: String? = null,
-)
+) {
+    // A failed read is not an empty archive. Explicit clearing lets the user recover persistence.
+    val canClearHistory get() = history.rows.isNotEmpty() || historyUnreadable
+}
 
 internal interface DashboardActions {
     fun connect(port: Int, secret: String)
@@ -57,6 +62,7 @@ internal interface DashboardActions {
     fun trackConnections(enabled: Boolean)
     fun trackNetwork(enabled: Boolean)
     fun configureHistory(group: Dimension, interval: Cleanup)
+    fun sortHistory(sort: HistorySort, descending: Boolean)
     fun clearHistory()
     fun network(request: NetworkRequest)
 }
@@ -77,7 +83,6 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     private val historyDirectory = application.noBackupFilesDir
     private var historyStore = HistoryStore(historyDirectory, state.value.port)
     private var history: ConnectionHistory? = null
-    private var historyUnreadable = false
 
     init {
         viewModelScope.launch { checks.state.collect { value -> mutable.update { it.copy(network = value) } } }
@@ -199,13 +204,17 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         connections = null
         if (!enabled || state.value.version == null) {
             saveHistory()
-            mutable.update { it.copy(resources = emptyList(), history = HistoryView(), resourcesError = null) }
+            mutable.update { it.copy(resources = emptyList(), history = HistoryView(), historyLoading = false,
+                resourcesError = null) }
             return
         }
-        mutable.update { it.copy(resourcesError = null) }
+        mutable.update { it.copy(resourcesError = null, historyLoading = history == null) }
         connections = viewModelScope.launch {
-            val book = history ?: loadHistory().also { history = it }
+            val book = history ?: loadHistory()
             currentCoroutineContext().ensureActive()
+            history = book
+            // Persisted preferences and totals are available even before the first WebSocket frame.
+            mutable.update { it.copy(history = book.view(), historyLoading = false) }
             val flush = launch {
                 while (true) {
                     delay(30_000)
@@ -229,35 +238,42 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     }
 
     private suspend fun loadHistory(): ConnectionHistory {
-        historyUnreadable = false
         return try {
             ConnectionHistory(historyStore.load())
         } catch (e: Exception) {
             if (e !is IOException && e !is JSONException && e !is IllegalArgumentException) throw e
-            historyUnreadable = true
-            mutable.update { it.copy(historyError = "历史读取失败，仅在内存统计；清空后可恢复保存") }
+            currentCoroutineContext().ensureActive()
+            mutable.update { it.copy(historyUnreadable = true, historyError = "历史读取失败，仅在内存统计；清空后可恢复保存") }
             ConnectionHistory()
         }
     }
 
-    override fun configureHistory(group: Dimension, interval: Cleanup) {
+    override fun configureHistory(group: Dimension, interval: Cleanup) = changeHistory {
+        configure(group, interval)
+    }
+
+    override fun sortHistory(sort: HistorySort, descending: Boolean) = changeHistory {
+        sortBy(sort, descending)
+    }
+
+    private fun changeHistory(change: ConnectionHistory.() -> Unit) {
         val book = history ?: return
-        book.configure(group, interval)
+        book.change()
         mutable.update { it.copy(history = book.view()) }
         saveHistory()
     }
 
     override fun clearHistory() {
         val book = history ?: return
-        historyUnreadable = false
+        if (!state.value.canClearHistory) return
         book.clear()
-        mutable.update { it.copy(history = book.view()) }
+        mutable.update { it.copy(history = book.view(), historyUnreadable = false) }
         saveHistory()
     }
 
     private fun saveHistory() {
         val book = history ?: return
-        if (!book.dirty || historyUnreadable) return
+        if (!book.dirty || state.value.historyUnreadable) return
         val store = historyStore
         val archive = book.archive()
         book.markSaved()

@@ -130,26 +130,29 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
             ) { padding ->
                 Box(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize(),
                     contentAlignment = Alignment.TopCenter) {
-                    val contentSize = Modifier.widthIn(max = 960.dp).fillMaxSize()
-                    if (detail != null) Box(contentSize) {
+                    val contentSize = Modifier.widthIn(max = 1120.dp).fillMaxSize()
+                    if (detail != null) Box(Modifier.widthIn(max = 960.dp).fillMaxSize()) {
                         when (detail) {
                             SettingsDetail.OVERVIEW -> OverviewSettingsPage(state, actions, overviewSettingsScroll)
                             SettingsDetail.LOGS -> LogsPage(state, actions, logScroll, paused) { paused = !paused }
                         }
                     } else HorizontalPager(pager, contentSize, verticalAlignment = Alignment.Top) { index ->
                         val current = Page.entries[index]
-                        when {
-                            current == Page.SETTINGS || state.version == null -> SettingsPage(
-                                state, actions, connectionOnly = current != Page.SETTINGS, active = current == page,
-                                scroll = if (current == Page.SETTINGS) settingsScroll else rememberLazyListState(),
-                                openDetail = { selectedDetail = it },
-                            ) { port, secret ->
-                                proxies.reset()
-                                actions.connect(port, secret)
+                        val maxPageWidth = if (current == Page.HOME && state.version != null) 1120.dp else 960.dp
+                        Box(Modifier.fillMaxSize().wrapContentSize(Alignment.TopCenter).widthIn(max = maxPageWidth)) {
+                            when {
+                                current == Page.SETTINGS || state.version == null -> SettingsPage(
+                                    state, actions, connectionOnly = current != Page.SETTINGS, active = current == page,
+                                    scroll = if (current == Page.SETTINGS) settingsScroll else rememberLazyListState(),
+                                    openDetail = { selectedDetail = it },
+                                ) { port, secret ->
+                                    proxies.reset()
+                                    actions.connect(port, secret)
+                                }
+                                current == Page.HOME -> Overview(state, overviewScroll, actions)
+                                current == Page.PROXIES -> ProxyPage(state, proxies, actions::choose)
+                                else -> SubscriptionsPage(state, subscriptionScroll)
                             }
-                            current == Page.HOME -> Overview(state, overviewScroll, actions)
-                            current == Page.PROXIES -> ProxyPage(state, proxies, actions::choose)
-                            else -> SubscriptionsPage(state, subscriptionScroll)
                         }
                     }
                 }
@@ -174,13 +177,13 @@ internal fun IconHint(label: String, content: @Composable () -> Unit) {
 
 @Composable
 internal fun ActionIcon(icon: Int, label: String, enabled: Boolean = true, tonal: Boolean = false,
-                        onClick: () -> Unit) {
+                        tint: Color? = null, onClick: () -> Unit) {
     IconHint(label) {
         val shapes = IconButtonDefaults.shapes()
         if (tonal) FilledTonalIconButton(onClick = onClick, enabled = enabled, shapes = shapes) {
             Glyph(icon, label)
         } else IconButton(onClick = onClick, enabled = enabled, shapes = shapes) {
-            Glyph(icon, label)
+            Glyph(icon, label, color = if (enabled && tint != null) tint else LocalContentColor.current)
         }
     }
 }

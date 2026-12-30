@@ -28,6 +28,10 @@ internal enum class Cleanup(val label: String, val days: Int) {
     NEVER("从不", 0), WEEK("每周", 7), MONTH("每月", 30), QUARTER("每季度", 90),
 }
 
+internal enum class HistorySort(val label: String) {
+    NAME("名称"), DOWNLOAD("下载"), UPLOAD("上传"), TOTAL("总流量"), COUNT("连接数"),
+}
+
 internal data class Totals(val count: Long, val up: Long?, val down: Long?) {
     val total get() = sum(up, down)
     operator fun plus(other: Totals) = Totals(count + other.count, sum(up, other.up), sum(down, other.down))
@@ -39,13 +43,29 @@ internal data class HistoryView(
     val cleanup: Cleanup = Cleanup.MONTH,
     val since: Long = 0,
     val rows: Map<String, Totals> = emptyMap(),
-)
+    val sort: HistorySort = HistorySort.DOWNLOAD,
+    val descending: Boolean = true,
+) {
+    fun rankedRows(): List<Map.Entry<String, Totals>> {
+        val comparator: Comparator<Map.Entry<String, Totals>> = when (sort) {
+            HistorySort.NAME -> compareBy { it.key }
+            HistorySort.DOWNLOAD -> compareBy { it.value.down }
+            HistorySort.UPLOAD -> compareBy { it.value.up }
+            HistorySort.TOTAL -> compareBy { it.value.total }
+            HistorySort.COUNT -> compareBy { it.value.count }
+        }
+        val order = if (descending) comparator.reversed() else comparator
+        return rows.entries.sortedWith(order.thenBy { it.key })
+    }
+}
 
 internal data class HistoryArchive(
     val since: Long = System.currentTimeMillis(),
     val dimension: Dimension = Dimension.SOURCE,
     val cleanup: Cleanup = Cleanup.MONTH,
     val closed: Map<Dimension, Map<String, Totals>> = emptyMap(),
+    val sort: HistorySort = HistorySort.DOWNLOAD,
+    val descending: Boolean = true,
 )
 
 private fun JSONObject.field(key: String): String {
@@ -92,6 +112,8 @@ internal class ConnectionHistory(archive: HistoryArchive = HistoryArchive()) {
     private var since = archive.since
     private var dimension = archive.dimension
     private var cleanup = archive.cleanup
+    private var sort = archive.sort
+    private var descending = archive.descending
     private val closed = Dimension.entries.associateWith { archive.closed[it].orEmpty().toMutableMap() }
     private var active: Map<String, Connection> = emptyMap()
     var dirty = false
@@ -120,7 +142,7 @@ internal class ConnectionHistory(archive: HistoryArchive = HistoryArchive()) {
     fun view(): HistoryView {
         val rows = closed.getValue(dimension).toMutableMap()
         for (item in active.values) rows.add(dimension.key(item), item.bytes)
-        return HistoryView(dimension, cleanup, since, rows)
+        return HistoryView(dimension, cleanup, since, rows, sort, descending)
     }
 
     fun configure(group: Dimension, interval: Cleanup, now: Long = System.currentTimeMillis()) {
@@ -128,6 +150,14 @@ internal class ConnectionHistory(archive: HistoryArchive = HistoryArchive()) {
         cleanup = interval
         dirty = true
         expire(now)
+    }
+
+    // Ranking is a display preference, not a reason to expire closed records.
+    fun sortBy(field: HistorySort, descending: Boolean) {
+        if (sort == field && this.descending == descending) return
+        sort = field
+        this.descending = descending
+        dirty = true
     }
 
     private fun expire(now: Long) {
@@ -140,7 +170,8 @@ internal class ConnectionHistory(archive: HistoryArchive = HistoryArchive()) {
         dirty = true
     }
 
-    fun archive() = HistoryArchive(since, dimension, cleanup, closed.mapValues { it.value.toMap() })
+    fun archive() = HistoryArchive(since, dimension, cleanup, closed.mapValues { it.value.toMap() },
+        sort, descending)
     fun markSaved() { dirty = false }
     fun markFailed() { dirty = true }
 }

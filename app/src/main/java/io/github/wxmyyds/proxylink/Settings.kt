@@ -116,25 +116,48 @@ internal fun SettingsPage(state: Dashboard, actions: DashboardActions, connectio
 
 @Composable
 internal fun OverviewSettingsPage(state: Dashboard, actions: DashboardActions, scroll: LazyListState) {
-    val group = state.history.dimension
-    val interval = state.history.cleanup
+    // Don't offer edits to placeholder preferences while the current port's archive is loading.
+    if (state.historyLoading) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
+        return
+    }
+    val history = state.history
+    val canClear = state.canClearHistory
+    var confirming by remember(state.session, state.port, canClear) { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item("options") {
             Column {
                 SectionTitle("连接统计")
                 Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
-                    ChoiceRow("统计分组", 0, 2, Dimension.entries, group, Dimension::label) {
-                        actions.configureHistory(it, interval)
+                    ChoiceRow("统计分组", 0, 5, Dimension.entries, history.dimension, Dimension::label) {
+                        actions.configureHistory(it, history.cleanup)
                     }
-                    ChoiceRow("自动清理", 1, 2, Cleanup.entries, interval, Cleanup::label) {
-                        actions.configureHistory(group, it)
+                    ChoiceRow("排序方式", 1, 5, HistorySort.entries, history.sort, HistorySort::label) {
+                        actions.sortHistory(it, it != HistorySort.NAME)
                     }
+                    ChoiceRow("排序方向", 2, 5, listOf(false, true), history.descending,
+                        label = { if (it) "降序" else "升序" }) {
+                        actions.sortHistory(history.sort, it)
+                    }
+                    ChoiceRow("自动清理", 3, 5, Cleanup.entries, history.cleanup, Cleanup::label) {
+                        actions.configureHistory(history.dimension, it)
+                    }
+                    SegmentedRow("清空连接统计", 4, 5, onClick = { confirming = true }, enabled = canClear,
+                        trailing = { Glyph(R.drawable.ic_clear) })
                 }
             }
         }
         state.historyError?.let { error -> item("error") { Hint(error) } }
     }
+    if (confirming) AlertDialog(
+        onDismissRequest = { confirming = false }, title = { Text("清空连接统计？") },
+        text = { Text("清除本机已结束连接的全部分组统计。活动连接仍计入当前数据，不会断开连接。") },
+        confirmButton = {
+            TextButton(onClick = { confirming = false; actions.clearHistory() }, enabled = canClear) { Text("确认清空") }
+        },
+        dismissButton = { TextButton(onClick = { confirming = false }) { Text("取消") } },
+    )
 }
 
 @Composable

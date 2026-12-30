@@ -52,6 +52,57 @@ class ConnectionHistoryTest {
         assertEquals(Totals(1, 2, 3), next.view().rows["group"])
     }
 
+    @Test fun olderArchivesAndUnknownSortValuesKeepCountersAndUseDownloadDescending() {
+        val legacy = JSONObject("""{"since":1,"group":"GROUP","cleanup":"WEEK","GROUP":[["demo",2,3,9]]}""")
+        val expected = HistoryView(Dimension.GROUP, Cleanup.WEEK, 1, mapOf("demo" to Totals(2, 3, 9)))
+        assertEquals(HistorySort.DOWNLOAD, expected.sort)
+        assertTrue(expected.descending)
+        assertEquals(expected, ConnectionHistory(decodeHistory(legacy.toString())).view())
+        legacy.put("sort", "UNKNOWN").put("descending", 123)
+        assertEquals(expected, ConnectionHistory(decodeHistory(legacy.toString())).view())
+    }
+
+    @Test fun sortingPersistsWithoutExpiringHistoryOrChangingActiveCounters() {
+        val book = ConnectionHistory(HistoryArchive(since = 1, cleanup = Cleanup.WEEK))
+        book.update(frame(10, 20), 1)
+        book.update(idle, 2)
+        book.update(frame(1, 2), 3)
+        val before = book.view()
+        val archive = book.archive()
+        book.markSaved()
+        book.sortBy(HistorySort.UPLOAD, false)
+        assertTrue(book.dirty)
+        assertEquals(before.copy(sort = HistorySort.UPLOAD, descending = false), book.view())
+        val saved = decodeHistory(encodeHistory(book.archive()))
+        assertEquals(archive.copy(sort = HistorySort.UPLOAD, descending = false), saved)
+        val next = ConnectionHistory(saved)
+        assertEquals(HistorySort.UPLOAD, next.view().sort)
+        assertFalse(next.view().descending)
+        next.sortBy(HistorySort.UPLOAD, false)
+        assertFalse(next.dirty)
+        next.sortBy(HistorySort.UPLOAD, true)
+        assertTrue(next.dirty)
+        next.configure(Dimension.GROUP, Cleanup.MONTH, 4)
+        assertEquals(setOf("group", "DIRECT"), next.view().rows.keys)
+        next.clear(5)
+        val cleared = ConnectionHistory(decodeHistory(encodeHistory(next.archive()))).view()
+        assertEquals(HistoryView(Dimension.GROUP, Cleanup.MONTH, 5, sort = HistorySort.UPLOAD), cleared)
+    }
+
+    @Test fun rankingUsesTheSelectedCounterWithStableNameTies() {
+        val view = HistoryView(rows = mapOf("C" to Totals(2, 1, 9), "B" to Totals(3, 8, 5),
+            "A" to Totals(1, 4, 9)))
+        fun order(field: HistorySort, descending: Boolean = true) =
+            view.copy(sort = field, descending = descending).rankedRows().map { it.key }
+        assertEquals(listOf("A", "C", "B"), order(HistorySort.DOWNLOAD))
+        assertEquals(listOf("B", "A", "C"), order(HistorySort.DOWNLOAD, false))
+        assertEquals(listOf("C", "B", "A"), order(HistorySort.NAME))
+        assertEquals(listOf("A", "B", "C"), order(HistorySort.NAME, false))
+        assertEquals(listOf("B", "A", "C"), order(HistorySort.UPLOAD))
+        assertEquals(listOf("A", "B", "C"), order(HistorySort.TOTAL))
+        assertEquals(listOf("B", "C", "A"), order(HistorySort.COUNT))
+    }
+
     @Test fun automaticCleanupAndTrimmingApplyOnlyToClosedHistory() {
         val book = ConnectionHistory(HistoryArchive(since = 1, cleanup = Cleanup.WEEK))
         val item = frame(1, 2).active.values.first()

@@ -52,8 +52,10 @@ internal fun latencyStats(samples: List<Int>): LatencyStats? {
 internal sealed interface ExitResult {
     data object Loading : ExitResult
     data object Failed : ExitResult
-    class Success(private val masked: String, private val full: String) : ExitResult {
-        fun display(reveal: Boolean) = if (reveal) full else masked
+    class Success(private val masked: String, private val ip: String,
+                  private val publicLabel: String, private val fullLabel: String) : ExitResult {
+        fun address(reveal: Boolean) = if (reveal) ip else masked
+        fun label(reveal: Boolean) = if (reveal) fullLabel else publicLabel
     }
 }
 
@@ -265,7 +267,6 @@ internal fun parseExit(api: ExitApi, json: String): ExitResult.Success? {
     }
     val clean = labels.map { if (it.contains(ip, ignoreCase = true)) "" else it }
     val label = clean.filter { it.isNotBlank() }.distinct().joinToString(" ").take(160)
-    val privateLabel = if (api == ExitApi.IPIP) "${clean.firstOrNull().orEmpty().ifBlank { "**" }} ** ** **" else label
-    fun format(text: String, address: String) = if (text.isBlank()) address else "$text ($address)"
-    return ExitResult.Success(format(privateLabel, masked), format(label, ip))
+    val publicLabel = if (api == ExitApi.IPIP) clean.firstOrNull().orEmpty() else label
+    return ExitResult.Success(masked, ip, publicLabel, label)
 }

@@ -31,21 +31,28 @@ class NetworkCheckTest {
     @Test fun fourSchemasUseDistinctLabelsAndDefaultMasks() {
         val ipip = checkNotNull(parseExit(ExitApi.IPIP,
             """{"ret":"ok","data":{"ip":"192.0.2.2","location":["国家","城市","城市","","机构"]}}"""))
-        assertEquals("国家 ** ** ** (***.***.***.***)", ipip.display(false))
-        assertEquals("国家 城市 机构 (192.0.2.2)", ipip.display(true))
+        assertEquals("国家", ipip.label(false))
+        assertEquals("***.***.***.***", ipip.address(false))
+        assertEquals("国家 城市 机构", ipip.label(true))
+        assertEquals("192.0.2.2", ipip.address(true))
         val ipsb = checkNotNull(parseExit(ExitApi.IPSB,
             """{"ip":"2001:0db8::5","country":"XX","organization":null,"asn_organization":"Example"}"""))
-        assertEquals("XX Example (2001:db8:****:****)", ipsb.display(false))
-        assertEquals("XX Example (2001:0db8::5)", ipsb.display(true))
+        assertEquals("XX Example", ipsb.label(false))
+        assertEquals("2001:db8:****:****", ipsb.address(false))
+        assertEquals("2001:0db8::5", ipsb.address(true))
         val whois = checkNotNull(parseExit(ExitApi.IPWHOIS,
             """{"success":true,"ip":"2001::5","country":"YY","connection":{"org":"Example"}}"""))
-        assertEquals("YY Example (2001:0:****:****)", whois.display(false))
+        assertEquals("YY Example", whois.label(false))
+        assertEquals("2001:0:****:****", whois.address(false))
         val ipapi = checkNotNull(parseExit(ExitApi.IPAPI,
             """{"ip":"203.0.113.8","cc":"ZZ","asn_org":null,"company_name":"Example"}"""))
-        assertEquals("ZZ Example (203.0.113.8)", ipapi.display(true))
+        assertEquals("ZZ Example", ipapi.label(true))
+        assertEquals("203.0.113.8", ipapi.address(true))
         val bare = checkNotNull(parseExit(ExitApi.IPSB, """{"ip":"192.0.2.1","organization":"192.0.2.1"}"""))
-        assertEquals("***.***.***.***", bare.display(false))
-        assertEquals("192.0.2.1", bare.display(true))
+        assertEquals("", bare.label(false))
+        assertEquals("", bare.label(true))
+        assertEquals("***.***.***.***", bare.address(false))
+        assertEquals("192.0.2.1", bare.address(true))
     }
 
     @Test fun invalidResponsesDoNotBecomeExitAddresses() {
@@ -167,7 +174,7 @@ class NetworkCheckTest {
             assertFalse(checks.state.value.reveal)
             val updated = checks.state.first { it.exits[0].result is ExitResult.Success }
             assertSame(partial.exits[1], updated.exits[1])
-            assertEquals("192.0.2.3", (updated.exits[0].result as ExitResult.Success).display(true))
+            assertEquals("192.0.2.3", (updated.exits[0].result as ExitResult.Success).address(true))
             release.complete(Unit)
             job.join()
             assertEquals(updated, checks.state.value)
