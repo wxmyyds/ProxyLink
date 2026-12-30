@@ -56,7 +56,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     val settingsScroll = rememberLazyListState()
     val subscriptionScroll = rememberLazyListState()
     val logScroll = rememberLazyListState()
-    val historyScroll = rememberLazyListState()
+    val overviewSettingsScroll = rememberLazyListState()
     val messages = remember { SnackbarHostState() }
     val colors = MaterialTheme.colorScheme
     val feed = when {
@@ -133,7 +133,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                     val contentSize = Modifier.widthIn(max = 960.dp).fillMaxSize()
                     if (detail != null) Box(contentSize) {
                         when (detail) {
-                            SettingsDetail.OVERVIEW -> OverviewSettingsPage(state, actions, historyScroll)
+                            SettingsDetail.OVERVIEW -> OverviewSettingsPage(state, actions, overviewSettingsScroll)
                             SettingsDetail.LOGS -> LogsPage(state, actions, logScroll, paused) { paused = !paused }
                         }
                     } else HorizontalPager(pager, contentSize, verticalAlignment = Alignment.Top) { index ->

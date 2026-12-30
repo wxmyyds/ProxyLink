@@ -115,6 +115,29 @@ internal fun SettingsPage(state: Dashboard, actions: DashboardActions, connectio
 }
 
 @Composable
+internal fun OverviewSettingsPage(state: Dashboard, actions: DashboardActions, scroll: LazyListState) {
+    val group = state.history.dimension
+    val interval = state.history.cleanup
+    LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item("options") {
+            Column {
+                SectionTitle("连接统计")
+                Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
+                    ChoiceRow("统计分组", 0, 2, Dimension.entries, group, Dimension::label) {
+                        actions.configureHistory(it, interval)
+                    }
+                    ChoiceRow("自动清理", 1, 2, Cleanup.entries, interval, Cleanup::label) {
+                        actions.configureHistory(group, it)
+                    }
+                }
+            }
+        }
+        state.historyError?.let { error -> item("error") { Hint(error) } }
+    }
+}
+
+@Composable
 private fun AppearanceGroup(appearance: Appearance, change: (Appearance) -> Unit) {
     val supported = supportsDynamicColor
     Column {

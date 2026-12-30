@@ -37,13 +37,12 @@ internal fun NetworkCard(state: NetworkState, wide: Boolean, request: (NetworkRe
 
 @Composable
 private fun Latencies(state: NetworkState, request: (NetworkRequest) -> Unit) {
-    OverviewSection("HTTPS 延迟", trailing = {
+    OverviewSection("延迟", trailing = {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Hint(when {
-                state.measuring -> "检测中…"
-                state.samples.isEmpty() -> "未检测"
-                else -> "平均值"
-            })
+            when {
+                state.measuring -> Hint("检测中…")
+                state.samples.isEmpty() -> Hint("未检测")
+            }
             ActionIcon(R.drawable.ic_speed, "检测延迟", enabled = !state.measuring) {
                 request(NetworkRequest.Measure)
             }
@@ -117,7 +116,10 @@ private fun LatencyRow(target: LatencyTarget, index: Int, samples: List<Int>, co
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(target.title, style = MaterialTheme.typography.bodyLarge)
-                if (stats != null) Hint("最大 ${stats.max} ms · 最小 ${stats.min} ms")
+                if (stats != null) {
+                    Hint("Max ${stats.max} ms")
+                    Hint("Min ${stats.min} ms")
+                }
                 if (compact && samples.isNotEmpty()) LatencyBars(Modifier.fillMaxWidth(), samples, stats?.max ?: 1)
                 if (failures in 1 until NETWORK_ROUNDS) {
                     Text("$failures 次失败", style = MaterialTheme.typography.bodySmall, color = colors.error)

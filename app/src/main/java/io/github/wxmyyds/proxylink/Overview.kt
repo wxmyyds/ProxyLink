@@ -55,6 +55,7 @@ internal fun Overview(state: Dashboard, scroll: LazyListState, actions: Dashboar
                 LiveTraffic(state, wide, stackRates = usable < 296.dp) { actions.observe(Feed.OVERVIEW) }
             }
             item("network") { NetworkCard(state.network, wide, actions::network) }
+            item("stats") { StatisticsCard(state.history, state.historyError, actions::clearHistory) }
         }
     }
 }
