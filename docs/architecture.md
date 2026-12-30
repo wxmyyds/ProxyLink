@@ -22,7 +22,7 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 
 |功能|控制器交互|判定|
 |---|---|---|
-|连接与刷新|GET /version、GET /proxies|按 GLOBAL.all 中的顺序优先排列可见代理组，只有 Selector 可写，自动策略只读|
+|连接与刷新|GET /version、GET /proxies|全部可见代理组在同一列表中按 GLOBAL.all 顺序优先排列，只有 Selector 可写，自动策略只读|
 |实时图表|GET /traffic、GET /memory|按行读取每秒速率和累计流量、内存 inuse；过滤核心初始化输出的 0|
 |连接|WebSocket /connections|Bearer 请求头鉴权，不把密钥放在 URL。按核心默认间隔每秒接收快照，8 秒无数据视为中断；同时更新连接数、统计及累计流量|
 |订阅和节点信息|GET /providers/proxies|连接或刷新后读取一次，用同一响应补齐节点信息和 subscriptionInfo，不保存订阅地址、不触发测速或订阅更新|

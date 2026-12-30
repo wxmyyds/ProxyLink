@@ -125,9 +125,8 @@ class ControllerTest {
         assertTrue(nodes.getValue("a").unavailable)
         assertNull(nodes.getValue("c").delayMs)
         val group = Group("Test", "a", listOf("a", "c", "b"))
-        assertEquals(listOf("b", "c", "a"), group.matching("TEST", true, nodes))
-        assertEquals(listOf("a"), group.matching("A", false, nodes))
-        assertEquals(group.choices, group.matching("", false, nodes))
+        assertEquals(listOf("b", "c", "a"), group.orderedChoices(true, nodes))
+        assertEquals(group.choices, group.orderedChoices(false, nodes))
     }
 
     @Test fun quotasAreIndependentOfProxyListsAndNeverInventMissingLimits() = runBlocking {

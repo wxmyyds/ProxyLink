@@ -24,14 +24,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 internal class ProxyBrowser(val grid: LazyGridState) {
-    var manual by mutableStateOf(true)
-    var query by mutableStateOf("")
     var sortByDelay by mutableStateOf(false)
     var expanded by mutableStateOf(emptySet<String>())
 
     fun reset() {
-        manual = true
-        query = ""
         expanded = emptySet()
         grid.requestScrollToItem(0)
     }
@@ -51,10 +47,8 @@ private val Group.label: String get() = when (type) {
     else -> type
 }
 
-internal fun Group.matching(query: String, sortByDelay: Boolean, nodes: Map<String, Node>): List<String> {
-    val matches = if (name.contains(query, ignoreCase = true)) choices
-        else choices.filter { it.contains(query, ignoreCase = true) }
-    return if (!sortByDelay) matches else matches.sortedBy {
+internal fun Group.orderedChoices(sortByDelay: Boolean, nodes: Map<String, Node>): List<String> {
+    return if (!sortByDelay) choices else choices.sortedBy {
         val node = nodes[it]
         when {
             node?.unavailable == true -> Int.MAX_VALUE
@@ -66,67 +60,44 @@ internal fun Group.matching(query: String, sortByDelay: Boolean, nodes: Map<Stri
 
 @Composable
 internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, choose: (Group, String) -> Unit) {
-    val query = browser.query.trim()
-    // Searching temporarily expands matches without changing the user's normal expansion state.
-    var collapsedMatches by remember(query, browser.manual) { mutableStateOf(emptySet<String>()) }
-    val visible = remember(state.groups, state.nodes, browser.manual, query, browser.sortByDelay) {
-        state.groups.filter { it.manual == browser.manual }.mapNotNull { group ->
-            val choices = group.matching(query, browser.sortByDelay, state.nodes)
-            if (choices.isEmpty() && !group.name.contains(query, true)) null else group to choices
-        }
+    val groups = state.groups
+    if (groups.isEmpty()) {
+        EmptyState(R.drawable.ic_proxy, "暂无代理组")
+        return
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(Modifier.weight(1f)) {
-                SearchField(browser.query, "搜索代理组或节点") {
-                    browser.query = it
-                    browser.grid.requestScrollToItem(0)
-                }
-            }
+            SectionTitle("代理组 · ${groups.size}", Modifier.weight(1f).padding(top = 8.dp))
             IconHint("按延迟排序") {
                 FilledTonalIconToggleButton(browser.sortByDelay, { browser.sortByDelay = it },
                     shapes = IconButtonDefaults.toggleableShapes()) { Glyph(R.drawable.ic_sort, "按延迟排序") }
             }
-            ActionIcon(R.drawable.ic_collapse, "全部收起", enabled = visible.any { (group, _) ->
-                if (query.isEmpty()) group.name in browser.expanded else group.name !in collapsedMatches
-            }) {
-                if (query.isEmpty()) browser.expanded = emptySet()
-                else collapsedMatches = visible.map { it.first.name }.toSet()
-                browser.grid.requestScrollToItem(0)
-            }
+            ActionIcon(R.drawable.ic_collapse, "全部收起", enabled = groups.any { it.name in browser.expanded },
+                onClick = browser::reset)
         }
-        Spacer(Modifier.height(6.dp))
-        ConnectedOptions(listOf("手动选择", "自动策略"), if (browser.manual) 0 else 1) {
-            browser.manual = it == 0
-            browser.grid.requestScrollToItem(0)
-        }
-        if (visible.isEmpty()) EmptyState(R.drawable.ic_search, if (query.isBlank()) "暂无此类代理组" else "没有匹配的代理组或节点")
         LazyVerticalGrid(columns = GridCells.Adaptive(142.dp), state = browser.grid,
             contentPadding = PaddingValues(top = 10.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(RowGap), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             // A grid of nodes ends the current run of adjacent list rows.
             var start = 0
-            visible.forEachIndexed { end, (last, choices) ->
-                val expanded = if (query.isEmpty()) last.name in browser.expanded else last.name !in collapsedMatches
-                if (!expanded && end != visible.lastIndex) return@forEachIndexed
+            groups.forEachIndexed { end, last ->
+                val expanded = last.name in browser.expanded
+                if (!expanded && end != groups.lastIndex) return@forEachIndexed
                 val first = start
                 start = end + 1
                 for (index in first..end) {
-                    val group = visible[index].first
+                    val group = groups[index]
                     val open = index == end && expanded
                     item(key = "group:${group.name}", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
                         GroupHeader(group, state.nodes[group.current], open, index - first, end - first + 1,
                             Modifier.animateItem()) {
-                            if (query.isNotEmpty()) {
-                                collapsedMatches = if (open) collapsedMatches + group.name else collapsedMatches - group.name
-                            } else {
-                                browser.expanded = if (open) browser.expanded - group.name else browser.expanded + group.name
-                            }
+                            browser.expanded = if (open) browser.expanded - group.name else browser.expanded + group.name
                         }
                     }
                 }
-                val group = last
                 if (expanded) {
+                    val group = last
+                    val choices = group.orderedChoices(browser.sortByDelay, state.nodes)
                     items(choices, key = { "node:${group.name.length}:${group.name}:$it" }, contentType = { "node" }) { name ->
                         NodeTile(name, state.nodes[name], name == group.current, group.manual && !state.busy,
                             Modifier.animateItem().padding(vertical = 2.dp)) { choose(group, name) }
