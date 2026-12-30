@@ -388,26 +388,42 @@ class DashboardUiTest {
                 previous = animatedHeaderShapes(0, count, false).shape as HeaderCorners
                 next = animatedHeaderShapes(count - 1, count, false).shape as HeaderCorners
             } }
-            compose.mainClock.advanceTimeBy(64)
             val flat = HeaderCorners(4.dp, 4.dp)
             val round = HeaderCorners(16.dp, 16.dp)
+            fun frame() {
+                compose.mainClock.advanceTimeByFrame()
+                compose.waitForIdle()
+            }
+            // Snapshot delivery and the first frame of a spring can occur on separate frames.
+            // Stop at the first changed radius so a single-frame snap still fails the test.
+            fun untilChanged(read: () -> HeaderCorners) {
+                val before = read()
+                repeat(12) {
+                    frame()
+                    if (read() != before) return
+                }
+                fail("Corners did not leave $before; pressed=${pressed.value} open=${open.value}")
+            }
+            frame()
             assertEquals(flat, header)
-            pressed.value = true
-            compose.mainClock.advanceTimeBy(64)
-            assertTrue(header.top > flat.top && header.top < round.top)
+            compose.runOnIdle { pressed.value = true }
+            untilChanged { header }
+            assertTrue("Expected a partial press, got $header", header.top > flat.top && header.top < round.top)
             val midPress = header.top
-            pressed.value = false
-            open.value = true
-            compose.mainClock.advanceTimeByFrame()
-            assertTrue(header.top >= midPress && header.top < round.top)
-            compose.mainClock.advanceTimeBy(48)
-            assertTrue(previous.bottom > flat.bottom && previous.bottom < round.bottom)
+            compose.runOnIdle {
+                pressed.value = false
+                open.value = true
+            }
+            frame()
+            assertTrue("Release jumped to $header from $midPress", header.top >= midPress && header.top < round.top)
+            untilChanged { previous }
+            assertTrue("Expected a partial expansion, got $previous", previous.bottom > flat.bottom && previous.bottom < round.bottom)
             assertEquals(previous.bottom, next.top)
             compose.mainClock.advanceTimeBy(1000)
             assertEquals(listOf(round, round, round), listOf(previous, header, next))
-            open.value = false
-            compose.mainClock.advanceTimeBy(64)
-            assertTrue(header.bottom > flat.bottom && header.bottom < round.bottom)
+            compose.runOnIdle { open.value = false }
+            untilChanged { header }
+            assertTrue("Expected a partial collapse, got $header", header.bottom > flat.bottom && header.bottom < round.bottom)
             assertEquals(previous.bottom, header.top)
             assertEquals(next.top, header.bottom)
             compose.mainClock.advanceTimeBy(1000)
