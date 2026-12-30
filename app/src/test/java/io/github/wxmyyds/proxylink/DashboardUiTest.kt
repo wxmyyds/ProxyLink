@@ -90,7 +90,8 @@ class DashboardUiTest {
         memory = 56789012L,
         history = HistoryView(since = 1800000000000L, rows = mapOf("192.0.2.7" to Totals(65, 2843601L, 35710032L),
             "192.0.2.8" to Totals(33, 981020L, 28359292L))),
-        subscriptions = listOf(SubscriptionUsage("示例订阅", 42L shl 30, 100L shl 30)),
+        subscriptions = listOf(ProxyProvider("示例订阅", "HTTP", ProviderNodes(12, 9, 1),
+            SubscriptionUsage(42L shl 30, 100L shl 30), updatedAt = 1798761600L, expire = 1893456000L)),
         logs = listOf(LogEntry("info", "已读取示例配置", 1000), LogEntry("warning", "示例线路暂不可用", 2000),
             LogEntry("info", "正在检查网络状态", 3000)),
     )
@@ -236,6 +237,11 @@ class DashboardUiTest {
         compose.onNodeWithText("剩余流量：58 GiB").assertIsDisplayed()
         assertNull(actions.feed)
         compose.onNodeWithText("机场订阅用量").assertDoesNotExist()
+        compose.onNodeWithText("HTTP").assertIsDisplayed()
+        compose.onNodeWithText("可用节点 9/12").assertIsDisplayed()
+        compose.onNodeWithText("更新于：", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("到期时间：", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("添加订阅").assertIsDisplayed().assertIsNotEnabled()
         preview("subscriptions")
         compose.onNodeWithText("设置").performClick()
         compose.onNodeWithText("管理").assertDoesNotExist()
@@ -276,7 +282,8 @@ class DashboardUiTest {
         preview("settings-controller")
         assertEquals(1, BuildConfig.VERSION_CODE)
         assertTrue(BuildConfig.VERSION_NAME.matches(Regex("test-[0-9a-f]{7}")))
-        compose.onNodeWithText(BuildConfig.VERSION_NAME).performScrollTo().assertIsDisplayed()
+        settings.performScrollToIndex(4)
+        compose.onNodeWithText(BuildConfig.VERSION_NAME).assertIsDisplayed()
         compose.onNodeWithText("更新核心").performClick()
         compose.onNodeWithText("确认更新").assertIsDisplayed()
         assertNull(actions.update)
@@ -347,15 +354,15 @@ class DashboardUiTest {
         assertEquals(R.drawable.ic_subscriptions_outline, Page.SUBSCRIPTIONS.icon(false))
     }
 
-    @Test fun subscriptionPageDistinguishesLoadingFailureAndNoQuota() {
+    @Test fun subscriptionPageDistinguishesLoadingFailureAndNoProviders() {
         val data = mutableStateOf(sample.copy(subscriptions = null))
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
         compose.onNodeWithText("订阅").performClick()
-        compose.onNodeWithText("正在读取订阅用量…").assertIsDisplayed()
-        compose.runOnIdle { data.value = data.value.copy(subscriptionError = "订阅用量读取失败，请刷新") }
-        compose.onNodeWithText("订阅用量读取失败，请刷新").assertIsDisplayed()
+        compose.onNodeWithText("正在读取订阅…").assertIsDisplayed()
+        compose.runOnIdle { data.value = data.value.copy(subscriptionError = "订阅读取失败，请刷新") }
+        compose.onNodeWithText("订阅读取失败，请刷新").assertIsDisplayed()
         compose.runOnIdle { data.value = sample.copy(subscriptions = emptyList()) }
-        compose.onNodeWithText("暂无可用的订阅用量").assertIsDisplayed()
+        compose.onNodeWithText("暂无订阅").assertIsDisplayed()
         assertNull(actions.feed)
     }
 
@@ -521,7 +528,8 @@ class DashboardUiTest {
 
     @Test fun multiProviderSummaryIsOnlyOnSubscriptionsAndExitsRemainMasked() {
         val data = sample.copy(network = measured, subscriptions = sample.subscriptions.orEmpty() +
-            SubscriptionUsage("示例订阅 2", 75L shl 30, 100L shl 30))
+            ProxyProvider("示例订阅 2", "HTTP", ProviderNodes(8, 6, 2),
+                SubscriptionUsage(75L shl 30, 100L shl 30), expire = 0L))
         compose.setContent { ProxyLinkTheme(dark) { DashboardScreen(data, actions) } }
         val list = compose.onNodeWithTag("overview")
         list.performScrollToIndex(1)
@@ -541,10 +549,38 @@ class DashboardUiTest {
         compose.onNodeWithText("订阅").performClick()
         compose.onNodeWithText("示例订阅").assertIsDisplayed()
         compose.onNodeWithText("示例订阅 2").assertIsDisplayed()
+        compose.onNodeWithText("到期时间：不限时").assertIsDisplayed()
+        preview("subscriptions-dark")
+        compose.onNodeWithTag("subscriptions").performScrollToIndex(2)
         compose.onNodeWithText("58.5%").assertIsDisplayed()
         compose.onNodeWithText("剩余流量：83 GiB").assertIsDisplayed()
         compose.onNodeWithText("机场订阅用量").assertDoesNotExist()
-        preview("subscriptions-dark")
+    }
+
+    @Test fun subscriptionFabShrinksOnScrollAndReexpandsAtTheTop() {
+        val cards = List(8) { index ->
+            if (index == 0) ProxyProvider("本地示例", "File", ProviderNodes(0, 0, 0))
+            else sample.subscriptions!!.single().copy(name = "订阅 $index")
+        }
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample.copy(subscriptions = cards), actions) } }
+        compose.onNodeWithContentDescription("添加订阅").assertDoesNotExist()
+        compose.onNodeWithText("订阅").performClick()
+        compose.onNodeWithText("本地示例").assertIsDisplayed()
+        compose.onNodeWithText("可用节点 0/0").assertIsDisplayed()
+        val list = compose.onNodeWithTag("subscriptions")
+        val button = compose.onNodeWithContentDescription("添加订阅")
+        val expanded = button.assertIsNotEnabled().getUnclippedBoundsInRoot().width
+        list.performScrollToIndex(4)
+        compose.waitForIdle()
+        val collapsed = button.assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(collapsed.width < expanded)
+        assertEquals(collapsed.height, collapsed.width)
+        preview("subscriptions-scrolled")
+        list.performScrollToIndex(0)
+        compose.waitForIdle()
+        assertEquals(expanded, button.getUnclippedBoundsInRoot().width)
+        assertNull(actions.probe)
+        assertNull(actions.update)
     }
 
     @Test @Config(qualifiers = "zh-rCN-w320dp-h720dp-port-xhdpi")
@@ -569,11 +605,11 @@ class DashboardUiTest {
     }
 
     @Test fun subscriptionsKeepIndividualRowsWithoutATotalWhenAdditionOverflows() {
-        val huge = SubscriptionUsage("大额度", 0, Long.MAX_VALUE)
+        val huge = ProxyProvider("大额度", usage = SubscriptionUsage(0, Long.MAX_VALUE))
         val data = sample.copy(subscriptions = sample.subscriptions.orEmpty() + huge)
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data, actions) } }
         compose.onNodeWithText("订阅").performClick()
-        compose.onNodeWithText("总流量").assertDoesNotExist()
+        compose.onNodeWithText("已知额度合计").assertDoesNotExist()
         compose.onNodeWithText("大额度").assertIsDisplayed()
         compose.onNodeWithText("42%").assertIsDisplayed()
     }

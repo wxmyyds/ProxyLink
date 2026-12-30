@@ -120,7 +120,9 @@ class ControllerTest {
               {"name":"c","type":"Example","history":[]}]}}}"""))
         val providers = api.providers()
         val nodes = providers.nodes
-        assertTrue(providers.usage.isEmpty())
+        val source = providers.subscriptions.single()
+        assertEquals(ProxyProvider("source", "HTTP", ProviderNodes(3, 1, 1)), source)
+        assertEquals(1, source.nodes!!.untested)
         assertEquals("/providers/proxies", server.takeRequest().path)
         assertTrue(nodes.getValue("a").unavailable)
         assertNull(nodes.getValue("c").delayMs)
@@ -132,33 +134,46 @@ class ControllerTest {
     @Test fun quotasAreIndependentOfProxyListsAndNeverInventMissingLimits() = runBlocking {
         server.enqueue(MockResponse().setBody("""{"providers":{
             "missing":{"vehicleType":"HTTP","subscriptionInfo":{"Upload":3,"Total":0,"Expire":0}},
-            "sample":{"vehicleType":"HTTP","subscriptionInfo":{"Upload":1073741824,"Download":4294967296,
+            "sample":{"vehicleType":"HTTP","updatedAt":"2024-01-01T08:00:00.123456789+08:00",
+                "subscriptionInfo":{"Upload":1073741824,"Download":4294967296,
                 "Total":10737418240,"Expire":2000000000}},
             "virtual":{"vehicleType":"Compatible","subscriptionInfo":{"Total":123}},
-            "static":{"vehicleType":"File"},
+            "static":{"vehicleType":"File","proxies":[],"updatedAt":"0001-01-01T00:00:00Z"},
             "local":{"name":"default","subscriptionInfo":{"Total":10}},
-            "https://example.invalid/feed":{"vehicleType":"HTTP","subscriptionInfo":{
+            "https://example.invalid/feed":{"vehicleType":"HTTP","updatedAt":"not-a-date","subscriptionInfo":{
                 "Upload":4,"Download":5,"Total":8,"Expire":9223372036854775807}}
         }}"""))
         val result = api.providers()
-        val usage = result.usage
-        assertEquals(2, usage.size)
-        assertEquals(SubscriptionUsage("订阅 1", 9, 8, 0), usage.first())
-        assertEquals("112.5", usage.first().percentage.toPlainString())
-        assertEquals(5368709120L, usage.last().used)
-        assertEquals(5368709120L, usage.last().remaining)
+        val cards = result.subscriptions
+        assertEquals(listOf("订阅 1", "missing", "sample", "static"), cards.map { it.name })
+        assertEquals(SubscriptionUsage(9, 8, 0), cards.first().usage)
+        assertEquals("112.5", cards.first().usage?.percentage?.toPlainString())
+        assertNull(cards.first().expire)
+        assertNull(cards.first().updatedAt)
+        assertEquals(SubscriptionUsage(3, null), cards[1].usage)
+        assertNull(cards[1].usage?.percentage)
+        assertEquals(0L, cards[1].expire)
+        assertNull(cards[2].nodes)
+        assertEquals(1704067200L, cards[2].updatedAt)
+        assertEquals(2000000000L, cards[2].expire)
+        assertEquals(5368709120L, cards[2].usage?.used)
+        assertEquals(5368709120L, cards[2].usage?.remaining)
+        assertEquals(ProxyProvider("static", "File", ProviderNodes(0, 0, 0)), cards.last())
         assertFalse(result.toString().contains("example.invalid"))
         assertEquals(1, server.requestCount)
     }
 
     @Test fun quotasUsePositiveLimitsAndIndependentRemainders() {
-        val first = subscriptionUsage("one", JSONObject("""{"Total":3,"Upload":1}"""), 1)!!
-        assertEquals("33.33", first.percentage.toPlainString())
-        val second = SubscriptionUsage("two", 15, 10)
-        assertEquals(SubscriptionUsage("总流量", 16, 13, 2), listOf(first, second).quotaSummary())
+        val first = subscriptionUsage(JSONObject("""{"Total":3,"Upload":1}"""))!!
+        assertEquals("33.33", first.percentage?.toPlainString())
+        val second = SubscriptionUsage(15, 10)
+        val unknown = SubscriptionUsage(12, null)
+        assertEquals(SubscriptionUsage(16, 13, 2), listOf(first, second, unknown).quotaSummary())
+        assertNull(listOf(first, unknown).quotaSummary())
         assertNull(listOf(first, second.copy(total = Long.MAX_VALUE)).quotaSummary())
-        assertNull(subscriptionUsage("x", JSONObject("""{"Total":3,"Upload":9223372036854775807,"Download":1}"""), 1))
-        assertNull(subscriptionUsage("x", JSONObject("""{"Total":0}"""), 1))
+        assertNull(subscriptionUsage(JSONObject("""{"Total":3,"Upload":9223372036854775807,"Download":1}""")))
+        assertNull(subscriptionUsage(JSONObject("""{"Total":0}""")))
+        assertNull(subscriptionUsage(JSONObject("""{"Total":-1,"Download":42}""")))
     }
 
     @Test fun updatesUseSeparateRoutesAndCheckStatus() {

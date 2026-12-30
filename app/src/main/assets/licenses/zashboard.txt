@@ -5,6 +5,7 @@ Adapted for ProxyLink's native Android overview: src/assembly/{connections,overv
 src/assembly/driver/clash.ts, src/store/conn-history.ts, src/components/overview/
 (ChartsCard, ProviderTrafficOverview, ConnectionHistory,
 ConnectionStatus, LatencyChart and IPCheck), src/api/{geoip,latency}.ts.
+Provider card reference for the subscriptions page: src/components/proxies/ProxyProvider.vue.
 
 Copyright 2024 Zephyruso
 

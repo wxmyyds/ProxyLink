@@ -136,25 +136,35 @@ internal class Controller(private val secret: String, port: Int) {
         Proxies(groups.sortedWith(compareBy({ order[it.name] ?: Int.MAX_VALUE }, { it.name })), nodes)
     }
 
-    // One snapshot supplies both the read-only quota cards and optional proxy metadata.
+    // One snapshot supplies provider cards and optional proxy metadata. Never retain provider URLs.
     suspend fun providers() = json(request("providers/proxies").build()) { root ->
         val providers = root.getJSONObject("providers")
         val nodes = mutableMapOf<String, Node>()
-        val usage = mutableListOf<SubscriptionUsage>()
+        val subscriptions = mutableListOf<ProxyProvider>()
         for (key in providers.keys().asSequence().sorted()) {
             val provider = providers.optJSONObject(key) ?: continue
             val vehicle = provider.optString("vehicleType")
             val label = (provider.opt("name") as? String) ?: key
             if (vehicle == "Compatible" || label == "default") continue
-            subscriptionUsage(label, provider.optJSONObject("subscriptionInfo"), usage.size + 1)?.let(usage::add)
-            val proxies = provider.optJSONArray("proxies") ?: continue
-            for (i in 0 until proxies.length()) {
-                val proxy = proxies.optJSONObject(i) ?: continue
-                val name = proxy.optString("name")
-                if (name.isNotEmpty()) nodes[name] = node(proxy)
+            val proxies = provider.optJSONArray("proxies")
+            val counts = proxies?.let {
+                var available = 0
+                var failed = 0
+                for (i in 0 until it.length()) {
+                    val proxy = it.optJSONObject(i) ?: continue
+                    val metadata = node(proxy)
+                    when {
+                        metadata.unavailable -> failed++
+                        metadata.delayMs != null -> available++
+                    }
+                    val name = proxy.optString("name")
+                    if (name.isNotEmpty()) nodes[name] = metadata
+                }
+                ProviderNodes(it.length(), available, failed)
             }
+            subscriptions += proxyProvider(label, provider, counts, subscriptions.size + 1)
         }
-        Providers(nodes, usage)
+        Providers(nodes, subscriptions)
     }
 
     // The controller accepts Authorization during the upgrade. Never put a key in the URL.

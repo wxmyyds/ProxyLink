@@ -38,7 +38,7 @@ internal data class Dashboard(
     val historyError: String? = null,
     val memory: Long? = null,
     val memoryError: String? = null,
-    val subscriptions: List<SubscriptionUsage>? = null,
+    val subscriptions: List<ProxyProvider>? = null,
     val subscriptionError: String? = null,
     val network: NetworkState = NetworkState(),
     val trafficError: String? = null,
@@ -142,8 +142,8 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
             val snapshot = optional { controller.providers() }
             currentCoroutineContext().ensureActive()
             mutable.update {
-                if (snapshot == null) it.copy(subscriptionError = "订阅用量读取失败，请刷新")
-                else it.copy(nodes = snapshot.nodes + it.nodes, subscriptions = snapshot.usage)
+                if (snapshot == null) it.copy(subscriptionError = "订阅读取失败，请刷新")
+                else it.copy(nodes = snapshot.nodes + it.nodes, subscriptions = snapshot.subscriptions)
             }
         }
     }
