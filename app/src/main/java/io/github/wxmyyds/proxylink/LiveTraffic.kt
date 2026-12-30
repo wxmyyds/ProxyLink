@@ -28,8 +28,8 @@ internal fun LiveTraffic(
 ) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < .5f
-    val background = if (dark) lerp(colors.onPrimary, colors.primary, .10f)
-        else lerp(colors.primary, Color.Black, .09f)
+    val background = if (dark) lerp(colors.onPrimary, Color.Black, .035f)
+        else lerp(colors.primary, Color.Black, .06f)
     val foreground = if (dark) lerp(Color.White, colors.primary, .16f) else Color.White
     val upload = lerp(Color(0xFFFFCFE8), colors.tertiaryFixed, .35f)
     val subtle = lerp(foreground, background, .16f)

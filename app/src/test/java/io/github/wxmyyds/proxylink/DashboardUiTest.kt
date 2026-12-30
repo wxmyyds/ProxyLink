@@ -315,6 +315,12 @@ class DashboardUiTest {
         val history = compose.onNodeWithText("连接统计").getUnclippedBoundsInRoot()
         assertTrue(hero.right <= latency.left && history.right <= latency.left)
         assertTrue(latency.bottom <= exits.top && hero.bottom <= history.top)
+        // The right pane at the two-column breakpoint must still fit the longest site name.
+        val baidu = compose.onNodeWithText("Baidu").getUnclippedBoundsInRoot()
+        val cloudflare = compose.onNodeWithText("Cloudflare").getUnclippedBoundsInRoot()
+        assertEquals(baidu.bottom - baidu.top, cloudflare.bottom - cloudflare.top)
+        assertEquals(compose.onNodeWithText("Max 200 ms").getUnclippedBoundsInRoot().top,
+            compose.onNodeWithText("Max 253 ms").getUnclippedBoundsInRoot().top)
         compose.onNodeWithText("默认线路").assertDoesNotExist()
         compose.onNodeWithText("网络布局").assertDoesNotExist()
         preview("overview-wide-dark")

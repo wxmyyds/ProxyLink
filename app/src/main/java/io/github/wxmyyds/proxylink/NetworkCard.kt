@@ -17,9 +17,11 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+private val SingleColumnLimit = 320.dp
 
 @Composable
 internal fun NetworkCard(state: NetworkState, request: (NetworkRequest) -> Unit) {
@@ -45,14 +47,14 @@ private fun Latencies(state: NetworkState, request: (NetworkRequest) -> Unit) {
     }) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val width = maxWidth / LocalDensity.current.fontScale.coerceAtLeast(1f)
-            val single = width <= 320.dp
+            val single = width <= SingleColumnLimit
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LatencyTarget.entries.chunked(if (single) 1 else 2).forEach { pair ->
                     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         pair.forEach { site ->
                             key(site) {
                                 LatencyCard(Modifier.weight(1f).fillMaxHeight(), site.title,
-                                    state.samples[site].orEmpty(), single, width >= 416.dp)
+                                    state.samples[site].orEmpty(), width)
                             }
                         }
                     }
@@ -110,21 +112,33 @@ internal fun animatedLatencyBar(sample: Int, peak: Int): State<Float> {
 }
 
 @Composable
-private fun LatencyCard(modifier: Modifier, title: String, samples: List<Int>, single: Boolean, roomy: Boolean) {
+private fun LatencyCard(modifier: Modifier, title: String, samples: List<Int>, gridWidth: Dp) {
+    val single = gridWidth <= SingleColumnLimit
+    val tight = !single && gridWidth < 360.dp
+    val roomy = gridWidth >= 416.dp
     val stats = latencyStats(samples)
     val failures = samples.count { it <= 0 }
     val colors = MaterialTheme.colorScheme
     val text = MaterialTheme.typography
-    val inset = if (roomy || single) 16.dp else 14.dp
+    val inset = when {
+        single || roomy -> 16.dp
+        tight -> 12.dp
+        else -> 14.dp
+    }
     Surface(modifier, shape = MaterialTheme.shapes.large, color = colors.surfaceBright) {
         Column(Modifier.padding(start = inset, end = inset, top = if (single) 12.dp else inset, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(if (single) 4.dp else 12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, Modifier.weight(1f), style = text.titleMedium)
+                Text(title, Modifier.weight(1f), style = if (tight) text.titleSmall else text.titleMedium)
+                val size = when {
+                    roomy -> 24.sp
+                    tight -> 18.sp
+                    else -> 20.sp
+                }
                 when {
                     stats != null -> Text(metric("${stats.avg} ms", text.labelMedium), color = colors.primary,
-                        style = text.titleMedium, fontSize = if (roomy) 24.sp else 20.sp, letterSpacing = (-.4).sp)
+                        style = text.titleMedium, fontSize = size, letterSpacing = (-.4).sp)
                     failures == NETWORK_ROUNDS -> Text("全部失败", style = text.labelMedium, color = colors.error)
                     else -> Text("—", style = text.titleMedium, color = colors.primary)
                 }
