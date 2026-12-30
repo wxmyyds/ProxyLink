@@ -2,6 +2,7 @@
 
 package io.github.wxmyyds.proxylink
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
@@ -12,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -20,6 +22,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -67,6 +70,27 @@ internal fun SegmentedRow(
         if (groupTitle) SectionTitle(title, inset = 0.dp)
         else Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
+}
+
+@Composable
+internal fun ExpandableRow(
+    title: String, expanded: Boolean, onClick: () -> Unit,
+    modifier: Modifier = Modifier, index: Int = 0, count: Int = 1, groupTitle: Boolean = false,
+    supporting: (@Composable () -> Unit)? = null, trailing: @Composable RowScope.() -> Unit = {},
+) {
+    val angle by animateFloatAsState(if (expanded) -90f else 90f,
+        MaterialTheme.motionScheme.defaultSpatialSpec(), label = "expand")
+    SegmentedRow(
+        title, index, count, onClick, groupTitle = groupTitle,
+        modifier = modifier.semantics { stateDescription = if (expanded) "已展开" else "已收起" },
+        supporting = supporting,
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                trailing()
+                Glyph(R.drawable.ic_right, modifier = Modifier.rotate(angle))
+            }
+        },
+    )
 }
 
 @Composable

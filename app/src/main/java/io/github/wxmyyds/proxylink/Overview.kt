@@ -4,32 +4,28 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import kotlin.math.roundToInt
 
 internal fun bytes(value: Long?, binary: Boolean = false): String {
@@ -50,16 +46,26 @@ internal fun bytes(value: Long?, binary: Boolean = false): String {
 @Composable
 internal fun Overview(state: Dashboard, scroll: LazyListState, actions: DashboardActions) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 700.dp
+        val usable = (maxWidth - 32.dp) / LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val wide = usable >= 680.dp
         LazyColumn(Modifier.fillMaxSize().testTag("overview"), state = scroll,
             contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            item("connections") { ConnectionsCard(state, wide) { actions.observe(Feed.OVERVIEW) } }
-            item("network") { NetworkCard(state.network, actions::network) }
-            if (state.subscriptions?.isEmpty() != true) {
-                item("usage") { SubscriptionSection(state.subscriptions, state.subscriptionError) }
+            item("connections") {
+                LiveTraffic(state, wide, stackRates = usable < 296.dp) { actions.observe(Feed.OVERVIEW) }
             }
-            item("stats") { StatisticsCard(state.history, state.historyError, actions) }
+            item("network") { NetworkCard(state.network, wide, actions::network) }
+            if (state.subscriptions?.isEmpty() != true) {
+                item("usage") {
+                    SubscriptionSection(state.subscriptions, state.subscriptionError, summaryOnly = true)
+                }
+            }
+            item("stats") {
+                StatisticsCard(state.history, state.historyError, actions) {
+                    // Expanding the last row would otherwise leave all its controls below the fold.
+                    scroll.requestScrollToItem(scroll.layoutInfo.totalItemsCount - 1)
+                }
+            }
         }
     }
 }
@@ -70,7 +76,7 @@ internal fun OverviewSection(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             SectionTitle(title, Modifier.weight(1f))
             if (trailing != null) Box(Modifier.padding(bottom = 8.dp)) { trailing() }
         }
@@ -84,28 +90,26 @@ internal fun Hint(text: String) {
 }
 
 @Composable
-private fun ConnectionsCard(state: Dashboard, wide: Boolean, onRetry: () -> Unit) {
+private fun LiveTraffic(state: Dashboard, wide: Boolean, stackRates: Boolean, onRetry: () -> Unit) {
     val latest = state.traffic.lastOrNull()
     val gauge = state.resources.lastOrNull()
     val status = when {
         state.trafficError != null -> "流量已中断"
         latest == null -> "等待流量数据"
-        else -> "实时流量"
+        else -> "近 60 秒"
     }
-    OverviewSection("连接", trailing = { Hint(status) }) {
-        val rates: @Composable RowScope.() -> Unit = {
-            RateCard(Modifier.weight(1f), false, state.traffic.map { it.up }, latest?.upTotal ?: gauge?.upload)
-            RateCard(Modifier.weight(1f), true, state.traffic.map { it.down }, latest?.downTotal ?: gauge?.download)
+    OverviewSection("实时流量", trailing = { Box(Modifier.padding(end = 8.dp)) { Hint(status) } }) {
+        val rates: @Composable (Modifier) -> Unit = { modifier ->
+            RateCard(modifier, true, state.traffic.map { it.down }, latest?.downTotal ?: gauge?.download)
+            RateCard(modifier, false, state.traffic.map { it.up }, latest?.upTotal ?: gauge?.upload)
         }
-        if (wide) {
+        if (stackRates) rates(Modifier.fillMaxWidth()) else {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                rates()
-                ConnectionCount(Modifier.weight(1f), state)
+                rates(Modifier.weight(1f))
+                if (wide) ConnectionSummary(Modifier.weight(1f), state, vertical = true)
             }
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), content = rates)
-            ConnectionCount(Modifier.fillMaxWidth(), state)
         }
+        if (!wide) ConnectionSummary(Modifier.fillMaxWidth(), state, vertical = stackRates)
         val error = state.trafficError ?: state.resourcesError ?: state.memoryError
         if (error != null) Row(verticalAlignment = Alignment.CenterVertically) {
             Text(error, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
@@ -115,15 +119,33 @@ private fun ConnectionsCard(state: Dashboard, wide: Boolean, onRetry: () -> Unit
 }
 
 @Composable
-private fun ConnectionCount(modifier: Modifier, state: Dashboard) {
-    Surface(modifier, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceBright) {
-        Column(Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("活动连接", style = MaterialTheme.typography.labelLarge)
-            Text(state.resources.lastOrNull()?.connections?.toString() ?: "—",
-                style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Light)
-            Sparkline(state.resources.map { it.connections.toLong() }, MaterialTheme.colorScheme.primary, rate = false)
-            Text("内存占用 ${bytes(state.memory, true)}", style = MaterialTheme.typography.bodySmall)
+private fun ConnectionSummary(modifier: Modifier, state: Dashboard, vertical: Boolean) {
+    val count = state.resources.lastOrNull()?.connections?.toString() ?: "—"
+    val memory = bytes(state.memory, true)
+    val samples = state.resources.map { it.connections.toLong() }
+    val colors = MaterialTheme.colorScheme
+    Surface(modifier, shape = MaterialTheme.shapes.large, color = colors.surfaceBright) {
+        val padding = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+        if (vertical) {
+            Column(padding, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("活动连接", style = MaterialTheme.typography.labelLarge)
+                Text(count, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium)
+                Sparkline(Modifier.fillMaxWidth(), samples, colors.primary, rate = false)
+                Hint("内存占用 $memory")
+            }
+        } else {
+            Row(padding, verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column {
+                    Hint("活动连接")
+                    Text(count, style = MaterialTheme.typography.titleMedium)
+                }
+                Sparkline(Modifier.weight(1f), samples, colors.primary, rate = false)
+                Column(horizontalAlignment = Alignment.End) {
+                    Hint("内存占用")
+                    Text(memory, style = MaterialTheme.typography.titleMedium)
+                }
+            }
         }
     }
 }
@@ -131,31 +153,31 @@ private fun ConnectionCount(modifier: Modifier, state: Dashboard) {
 @Composable
 private fun RateCard(modifier: Modifier, download: Boolean, samples: List<Long>, total: Long?) {
     val colors = MaterialTheme.colorScheme
-    Surface(modifier, shape = MaterialTheme.shapes.large,
-        color = if (download) colors.primaryContainer else colors.tertiaryContainer) {
-        Column(Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+    val accent = if (download) colors.primary else colors.tertiary
+    Surface(modifier, shape = MaterialTheme.shapes.large, color = colors.surfaceBright) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Glyph(if (download) R.drawable.ic_down else R.drawable.ic_up, size = 17.dp)
+                Glyph(if (download) R.drawable.ic_down else R.drawable.ic_up, size = 18.dp, color = accent)
                 Spacer(Modifier.width(4.dp))
                 Text(if (download) "下载" else "上传", style = MaterialTheme.typography.labelLarge)
             }
             val rate = samples.lastOrNull()
             val display = bytes(rate)
-            Row(verticalAlignment = Alignment.Bottom) {
+            Row {
                 Text(display.substringBefore(' '), style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Light, modifier = Modifier.alignByBaseline())
+                    fontWeight = FontWeight.Medium, modifier = Modifier.alignByBaseline())
                 if (rate != null) Text(" ${display.substringAfter(' ')}/s", Modifier.alignByBaseline(),
-                    style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
             }
-            Sparkline(samples, LocalContentColor.current, rate = true)
-            Text("累计 ${bytes(total)}", style = MaterialTheme.typography.bodySmall)
+            Sparkline(Modifier.fillMaxWidth(), samples, accent, rate = true)
+            Hint("累计 ${bytes(total)}")
         }
     }
 }
 
 @Composable
-private fun Sparkline(samples: List<Long>, color: Color, rate: Boolean) {
+private fun Sparkline(modifier: Modifier, samples: List<Long>, color: Color, rate: Boolean) {
     val floor = if (rate) 60_000L else 10L
     val intervals = 60
     var pressed by remember { mutableStateOf<Float?>(null) }
@@ -166,7 +188,7 @@ private fun Sparkline(samples: List<Long>, color: Color, rate: Boolean) {
             progress.animateTo(1f, tween(900, easing = LinearEasing))
         } else progress.snapTo(1f)
     }
-    Box(Modifier.fillMaxWidth().height(56.dp).clipToBounds().pointerInput(Unit) {
+    Box(modifier.height(40.dp).clipToBounds().pointerInput(Unit) {
         detectTapGestures(onPress = { point ->
             pressed = (point.x / size.width).coerceIn(0f, 1f)
             try { tryAwaitRelease() } finally { pressed = null }
@@ -191,7 +213,7 @@ private fun Sparkline(samples: List<Long>, color: Color, rate: Boolean) {
             line.lineTo(start + samples.lastIndex * step, size.height)
             line.lineTo(start, size.height)
             line.close()
-            drawPath(line, Brush.verticalGradient(listOf(color.copy(alpha = .24f), Color.Transparent)))
+            drawPath(line, Brush.verticalGradient(listOf(color.copy(alpha = .18f), Color.Transparent)))
         }
         pressed?.let { position ->
             val seconds = ((1f - position) * intervals).roundToInt()

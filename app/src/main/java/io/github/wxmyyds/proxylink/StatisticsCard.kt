@@ -19,49 +19,46 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @Composable
-internal fun StatisticsCard(view: HistoryView, error: String?, actions: DashboardActions) {
+internal fun StatisticsCard(view: HistoryView, error: String?, actions: DashboardActions, onExpand: () -> Unit) {
     var confirming by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val group = view.dimension
     val interval = view.cleanup
     val sum = remember(view.rows) { view.rows.values.reduceOrNull { a, b -> a + b } }
-    OverviewSection("连接统计", trailing = {
-        TextButton({ confirming = true }, enabled = view.since != 0L) { Text("清空") }
-    }) {
+    OverviewSection("连接统计") {
         if (error != null) Hint(error)
-        Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
-            ChoiceRow("统计分组", 0, 2, Dimension.entries, group, Dimension::label) {
-                actions.configureHistory(it, interval)
-            }
-            ChoiceRow("自动清理", 1, 2, Cleanup.entries, interval, Cleanup::label) {
-                actions.configureHistory(group, it)
-            }
-        }
-        if (view.since != 0L) {
-            val start = remember(view.since) { Instant.ofEpochMilli(view.since).atZone(ZoneId.systemDefault())
-                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) }
-            Hint("自 $start 起")
-        }
-        if (sum == null) Hint("暂无连接统计数据") else {
-            val figures = listOf(group.label to view.rows.size.toString(), "总流量" to bytes(sum.total),
-                "下载" to bytes(sum.down), "上传" to bytes(sum.up), "连接数" to sum.count.toString())
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val wide = maxWidth >= 540.dp
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (chunk in figures.chunked(if (wide) 5 else 2)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for ((label, value) in chunk) Surface(Modifier.weight(1f),
-                                shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceBright) {
-                                Column(Modifier.padding(12.dp)) {
-                                    Hint(label)
-                                    Text(value, style = MaterialTheme.typography.titleLarge, maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                    }
+        ExpandableRow(
+            title = if (sum == null) "暂无连接统计数据" else "总流量 ${bytes(sum.total)}",
+            expanded = expanded,
+            onClick = {
+                expanded = !expanded
+                if (expanded) onExpand()
+            },
+            supporting = if (sum == null) null else ({
+                Column {
+                    Text("${sum.count} 次连接 · ${group.label} ${view.rows.size} 项")
+                    if (expanded) Text("下载 ${bytes(sum.down)} · 上传 ${bytes(sum.up)}")
+                }
+            }),
+        )
+        if (expanded) {
+            Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
+                ChoiceRow("统计分组", 0, 2, Dimension.entries, group, Dimension::label) {
+                    actions.configureHistory(it, interval)
+                }
+                ChoiceRow("自动清理", 1, 2, Cleanup.entries, interval, Cleanup::label) {
+                    actions.configureHistory(group, it)
                 }
             }
-            StatisticsTable(view)
+            if (view.since != 0L) {
+                val start = remember(view.since) { Instant.ofEpochMilli(view.since).atZone(ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) }
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { Hint("自 $start 起") }
+                    TextButton({ confirming = true }) { Text("清空") }
+                }
+            }
+            if (sum != null) StatisticsTable(view)
         }
     }
     if (confirming) AlertDialog(

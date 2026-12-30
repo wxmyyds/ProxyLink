@@ -26,11 +26,17 @@ internal fun SubscriptionsPage(state: Dashboard, scroll: LazyListState) {
 }
 
 @Composable
-internal fun SubscriptionSection(subscriptions: List<SubscriptionUsage>?, error: String?) {
+internal fun SubscriptionSection(
+    subscriptions: List<SubscriptionUsage>?, error: String?, summaryOnly: Boolean = false,
+) {
     OverviewSection("机场订阅用量") {
         when {
             error != null -> Hint(error)
             subscriptions == null -> Hint("正在读取订阅用量…")
+            summaryOnly -> {
+                val usage = subscriptions.singleOrNull() ?: subscriptions.quotaSummary()
+                if (usage != null) Quota(usage) else Hint("无法合计用量，请到订阅页查看明细")
+            }
             else -> {
                 subscriptions.quotaSummary()?.let { Quota(it) }
                 Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {

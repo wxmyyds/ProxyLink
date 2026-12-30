@@ -4,7 +4,6 @@ package io.github.wxmyyds.proxylink
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.selection.selectable
@@ -13,12 +12,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -111,21 +107,15 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, choose: (Group, 
 @Composable
 private fun GroupHeader(group: Group, node: Node?, expanded: Boolean, index: Int, count: Int,
                         modifier: Modifier, onClick: () -> Unit) {
-    val angle by animateFloatAsState(if (expanded) -90f else 90f,
-        MaterialTheme.motionScheme.defaultSpatialSpec(), label = "expand")
-    SegmentedRow(
-        group.name, index, count, onClick, groupTitle = true,
-        modifier = modifier.semantics { stateDescription = if (expanded) "已展开" else "已收起" },
+    ExpandableRow(
+        group.name, expanded, onClick, modifier, index, count, groupTitle = true,
         supporting = {
             val current = group.current.ifBlank { "未选择" }
             Text("${group.label} · $current", maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
         trailing = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (node?.delayMs != null || node?.unavailable == true) Delay(node, false)
-                Text(group.choices.size.toString(), style = MaterialTheme.typography.bodySmall)
-                Glyph(R.drawable.ic_right, modifier = Modifier.rotate(angle))
-            }
+            if (node?.delayMs != null || node?.unavailable == true) Delay(node, false)
+            Text(group.choices.size.toString(), style = MaterialTheme.typography.bodySmall)
         },
     )
 }
