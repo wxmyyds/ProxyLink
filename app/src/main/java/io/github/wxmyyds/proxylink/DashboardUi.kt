@@ -29,33 +29,47 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import kotlinx.coroutines.launch
 
-private enum class Page(val title: String, val icon: Int) {
-    HOME("概览", R.drawable.ic_overview), PROXIES("代理", R.drawable.ic_proxy),
-    LOGS("日志", R.drawable.ic_logs), SETTINGS("设置", R.drawable.ic_settings),
+internal enum class Page(val title: String, private val filled: Int, private val outline: Int) {
+    HOME("概览", R.drawable.ic_overview, R.drawable.ic_overview_outline),
+    PROXIES("代理", R.drawable.ic_proxy, R.drawable.ic_proxy_outline),
+    SUBSCRIPTIONS("订阅", R.drawable.ic_subscriptions, R.drawable.ic_subscriptions_outline),
+    SETTINGS("设置", R.drawable.ic_settings, R.drawable.ic_settings_outline);
+
+    fun icon(selected: Boolean): Int = if (selected) filled else outline
 }
 
 @Composable
 internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     val pager = rememberPagerState { Page.entries.size }
     val page = Page.entries[pager.settledPage]
+    var logsOpen by rememberSaveable(page, state.session) { mutableStateOf(false) }
+    val showingLogs = logsOpen && page == Page.SETTINGS && state.version != null
     val focus = LocalFocusManager.current
-    LaunchedEffect(page) { focus.clearFocus() }
+    LaunchedEffect(page, showingLogs) { focus.clearFocus() }
     val scope = rememberCoroutineScope()
     val navigate: (Page) -> Unit = { target -> scope.launch { pager.animateScrollToPage(target.ordinal) } }
-    var paused by rememberSaveable { mutableStateOf(false) }
+    var paused by rememberSaveable(state.session) { mutableStateOf(false) }
     val proxies = rememberProxyBrowser()
     val overviewScroll = rememberLazyListState()
+    val settingsScroll = rememberLazyListState()
+    val subscriptionScroll = rememberLazyListState()
     val logScroll = rememberLazyListState()
     val messages = remember { SnackbarHostState() }
     val colors = MaterialTheme.colorScheme
     val feed = when {
         state.version == null -> null
         page == Page.HOME -> Feed.OVERVIEW
-        page == Page.LOGS && !paused -> Feed.LOGS
+        showingLogs && !paused -> Feed.LOGS
         else -> null
     }
     val barStates = Page.entries.map { key(it) { rememberTopAppBarState() } }
-    val behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(barStates[page.ordinal])
+    val logBar = rememberTopAppBarState()
+    val behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(if (showingLogs) logBar else barStates[page.ordinal])
+    val title = when {
+        showingLogs -> "日志"
+        page == Page.HOME -> "ProxyLink"
+        else -> page.title
+    }
     // Network checks do not depend on controller login or the lazy card being visible.
     if (page == Page.HOME) LifecycleStartEffect(actions) {
         actions.trackNetwork(true)
@@ -73,17 +87,20 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     LaunchedEffect(state.message) {
         if (state.message.isNotEmpty() && state.version != null) messages.showSnackbar(state.message)
     }
-    BackHandler(page != Page.HOME) { navigate(Page.HOME) }
+    BackHandler(page != Page.HOME) {
+        if (showingLogs) logsOpen = false else navigate(Page.HOME)
+    }
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.background).imePadding()) {
         val wide = maxWidth >= 600.dp
         Row {
-            if (wide) WideNavigationRail(
+            if (wide && !showingLogs) WideNavigationRail(
                 colors = WideNavigationRailDefaults.colors(containerColor = colors.background),
                 arrangement = Arrangement.Center,
             ) {
                 Page.entries.forEach { item ->
-                    WideNavigationRailItem(page == item, { navigate(item) }, railExpanded = false,
-                        icon = { Glyph(item.icon) }, label = { Text(item.title) })
+                    val selected = pager.currentPage == item.ordinal
+                    WideNavigationRailItem(selected, { navigate(item) }, railExpanded = false,
+                        icon = { Glyph(item.icon(selected)) }, label = { Text(item.title) })
                 }
             }
             Scaffold(
@@ -93,7 +110,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                 topBar = {
                     LargeFlexibleTopAppBar(
                         modifier = Modifier.testTag("page-title"),
-                        title = { Text(if (page == Page.HOME) "ProxyLink" else page.title,
+                        title = { Text(title,
                             Modifier.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background,
                             scrolledContainerColor = colors.background),
@@ -101,10 +118,11 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                     )
                 },
                 bottomBar = {
-                    if (!wide) ShortNavigationBar(containerColor = colors.background) {
+                    if (!wide && !showingLogs) ShortNavigationBar(containerColor = colors.background) {
                         Page.entries.forEach { item ->
-                            ShortNavigationBarItem(selected = pager.currentPage == item.ordinal,
-                                onClick = { navigate(item) }, icon = { Glyph(item.icon) },
+                            val selected = pager.currentPage == item.ordinal
+                            ShortNavigationBarItem(selected = selected,
+                                onClick = { navigate(item) }, icon = { Glyph(item.icon(selected)) },
                                 label = { Text(item.title) })
                         }
                     }
@@ -112,19 +130,23 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
             ) { padding ->
                 Box(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize(),
                     contentAlignment = Alignment.TopCenter) {
-                    HorizontalPager(pager, Modifier.widthIn(max = 960.dp).fillMaxSize(),
-                        verticalAlignment = Alignment.Top) { index ->
+                    val contentSize = Modifier.widthIn(max = 960.dp).fillMaxSize()
+                    if (showingLogs) Box(contentSize) {
+                        LogsPage(state, actions, logScroll, paused) { paused = !paused }
+                    } else HorizontalPager(pager, contentSize, verticalAlignment = Alignment.Top) { index ->
                         val current = Page.entries[index]
                         when {
                             current == Page.SETTINGS || state.version == null -> SettingsPage(
                                 state, actions, connectionOnly = current != Page.SETTINGS, active = current == page,
+                                scroll = if (current == Page.SETTINGS) settingsScroll else rememberLazyListState(),
+                                openLogs = { logsOpen = true },
                             ) { port, secret ->
                                 proxies.reset()
                                 actions.connect(port, secret)
                             }
                             current == Page.HOME -> Overview(state, overviewScroll, actions)
                             current == Page.PROXIES -> ProxyPage(state, proxies, actions::choose)
-                            else -> LogsPage(state, actions, logScroll, paused) { paused = !paused }
+                            else -> SubscriptionsPage(state, subscriptionScroll)
                         }
                     }
                 }

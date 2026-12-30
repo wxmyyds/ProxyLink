@@ -5,6 +5,7 @@ package io.github.wxmyyds.proxylink
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -33,7 +34,7 @@ private class ControllerDraft(port: Int) {
 
 @Composable
 internal fun SettingsPage(state: Dashboard, actions: DashboardActions, connectionOnly: Boolean,
-                          active: Boolean, connect: (Int, String) -> Unit) {
+                          active: Boolean, scroll: LazyListState, openLogs: () -> Unit, connect: (Int, String) -> Unit) {
     val draft = remember(active, state.session, state.port) { ControllerDraft(state.port) }
     val focus = LocalFocusManager.current
     val cancel = { focus.clearFocus(); draft.reset() }
@@ -41,7 +42,7 @@ internal fun SettingsPage(state: Dashboard, actions: DashboardActions, connectio
     var confirmation by remember(active, state.session) { mutableStateOf<Update?>(null) }
     val canUpdate = !draft.changed && state.version != null && !state.busy
     val colors = MaterialTheme.colorScheme
-    LazyColumn(Modifier.fillMaxSize().testTag(if (connectionOnly) "connection" else "settings"),
+    LazyColumn(Modifier.fillMaxSize().testTag(if (connectionOnly) "connection" else "settings"), state = scroll,
         contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 40.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (!connectionOnly) item("appearance") {
@@ -54,6 +55,13 @@ internal fun SettingsPage(state: Dashboard, actions: DashboardActions, connectio
             }
         }
         if (!connectionOnly) {
+            item("logs") {
+                Column {
+                    SectionTitle("诊断")
+                    SegmentedRow("日志", 0, 1, onClick = openLogs, enabled = active && state.version != null,
+                        leading = { Glyph(R.drawable.ic_article) }, trailing = { Glyph(R.drawable.ic_right) })
+                }
+            }
             item("updates") {
                 Column {
                     SectionTitle("在线更新")
@@ -99,7 +107,6 @@ internal fun SettingsPage(state: Dashboard, actions: DashboardActions, connectio
 @Composable
 private fun AppearanceGroup(appearance: Appearance, change: (Appearance) -> Unit) {
     val supported = supportsDynamicColor
-    val container = MaterialTheme.colorScheme.surfaceBright
     Column {
         SectionTitle("个性化")
         Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
@@ -112,10 +119,10 @@ private fun AppearanceGroup(appearance: Appearance, change: (Appearance) -> Unit
                     PaletteStyle.TonalSpot -> "Tonal Spot"
                     PaletteStyle.FruitSalad -> "Fruit Salad"
                     else -> it.name
-                } }, leading = { Glyph(R.drawable.ic_palette) }, container = container,
+                } }, leading = { Glyph(R.drawable.ic_palette) },
             ) { change(appearance.copy(palette = it)) }
             ChoiceRow("主题模式", 2, 3, ThemeMode.entries, appearance.mode, ThemeMode::label,
-                leading = { Glyph(R.drawable.ic_theme) }, container = container,
+                leading = { Glyph(R.drawable.ic_theme) },
             ) { change(appearance.copy(mode = it)) }
         }
     }

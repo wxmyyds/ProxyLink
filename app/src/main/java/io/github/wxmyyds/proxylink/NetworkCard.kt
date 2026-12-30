@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun NetworkCard(state: NetworkState, request: (NetworkRequest) -> Unit) {
-    OverviewCard("网络信息") {
+    OverviewSection("网络信息") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 SectionTitle("HTTPS 延迟")
@@ -95,7 +95,7 @@ private fun LatencyTile(modifier: Modifier, target: LatencyTarget, values: List<
         value >= 400 -> if (dark) Color(0xFFFFCA80) else Color(0xFF895000)
         else -> if (dark) Color(0xFF88DFAE) else Color(0xFF006D42)
     }
-    Surface(modifier, shape = MaterialTheme.shapes.large, color = colors.surfaceContainer) {
+    Surface(modifier, shape = MaterialTheme.shapes.large, color = colors.surfaceBright) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(target.title, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)

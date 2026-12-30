@@ -224,7 +224,20 @@ class DashboardUiTest {
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
         compose.onNodeWithText("自动优选").performClick()
         compose.onNodeWithText(nodes[1]).assertIsNotEnabled()
-        compose.onNodeWithText("日志").performClick()
+        compose.onNodeWithText("日志").assertDoesNotExist()
+        compose.onNodeWithText("订阅").performClick()
+        compose.onNodeWithText("示例订阅").assertIsDisplayed()
+        compose.onNodeWithText("剩余流量：58 GiB").assertIsDisplayed()
+        assertNull(actions.feed)
+        preview("subscriptions")
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("管理").assertDoesNotExist()
+        compose.onNodeWithText("个性化").assertIsDisplayed()
+        preview("settings")
+        val settings = compose.onNodeWithTag("settings")
+        settings.performScrollToIndex(2)
+        compose.onNodeWithText("日志").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText("订阅").assertDoesNotExist()
         compose.onNodeWithText("示例线路暂不可用").assertIsDisplayed()
         assertEquals(Feed.LOGS, actions.feed)
         preview("logs")
@@ -237,11 +250,14 @@ class DashboardUiTest {
         compose.onNodeWithContentDescription("暂停日志").performClick()
         compose.onNodeWithContentDescription("继续日志").assertIsDisplayed()
         assertNull(actions.feed)
-        compose.onNodeWithText("设置").performClick()
-        compose.onNodeWithText("管理").assertDoesNotExist()
-        compose.onNodeWithText("个性化").assertIsDisplayed()
-        preview("settings")
-        compose.onNodeWithTag("settings").performScrollToIndex(1)
+        compose.onNodeWithContentDescription("继续日志").performClick()
+        compose.waitForIdle()
+        assertEquals(Feed.LOGS, actions.feed)
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        settings.assertIsDisplayed()
+        compose.onNodeWithText("日志").assertIsDisplayed()
+        assertNull(actions.feed)
+        settings.performScrollToIndex(1)
         compose.onNodeWithText("刷新").assertIsDisplayed()
         compose.onNodeWithTag("controller-port").assertIsDisplayed()
         compose.onNodeWithTag("controller-secret").performTextInput("a b")
@@ -297,6 +313,35 @@ class DashboardUiTest {
         collapse.assertIsNotEnabled()
         compose.onNodeWithText(nodes[3]).assertDoesNotExist()
         assertNull(actions.chosen)
+        compose.onNodeWithText("订阅").performClick()
+        compose.onNodeWithText("示例订阅").assertIsDisplayed()
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithTag("settings").performScrollToIndex(2)
+        compose.onNodeWithText("日志").performClick()
+        compose.onNodeWithText("概览").assertDoesNotExist()
+        compose.onNodeWithText("示例线路暂不可用").assertIsDisplayed()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("settings").assertIsDisplayed()
+        assertNull(actions.feed)
+    }
+
+    @Test fun navigationUsesDistinctRoundedIconsForSelectedDestinations() {
+        assertEquals(listOf("概览", "代理", "订阅", "设置"), Page.entries.map { it.title })
+        for (page in Page.entries) assertNotEquals(page.icon(true), page.icon(false))
+        assertEquals(R.drawable.ic_subscriptions, Page.SUBSCRIPTIONS.icon(true))
+        assertEquals(R.drawable.ic_subscriptions_outline, Page.SUBSCRIPTIONS.icon(false))
+    }
+
+    @Test fun subscriptionPageDistinguishesLoadingFailureAndNoQuota() {
+        val data = mutableStateOf(sample.copy(subscriptions = null))
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
+        compose.onNodeWithText("订阅").performClick()
+        compose.onNodeWithText("正在读取订阅用量…").assertIsDisplayed()
+        compose.runOnIdle { data.value = data.value.copy(subscriptionError = "订阅用量读取失败，请刷新") }
+        compose.onNodeWithText("订阅用量读取失败，请刷新").assertIsDisplayed()
+        compose.runOnIdle { data.value = sample.copy(subscriptions = emptyList()) }
+        compose.onNodeWithText("暂无可用的订阅用量").assertIsDisplayed()
+        assertNull(actions.feed)
     }
 
     @Test fun overviewIsReadOnlyAndShowsRealSectionsInsteadOfShortcuts() {

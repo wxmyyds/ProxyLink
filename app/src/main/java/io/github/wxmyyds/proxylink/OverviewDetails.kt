@@ -3,6 +3,8 @@
 package io.github.wxmyyds.proxylink
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -13,8 +15,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun SubscriptionCard(subscriptions: List<SubscriptionUsage>?, error: String?) {
-    OverviewCard("机场订阅用量") {
+internal fun SubscriptionsPage(state: Dashboard, scroll: LazyListState) {
+    LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(16.dp)) {
+        item {
+            if (state.subscriptions?.isEmpty() == true) {
+                EmptyState(R.drawable.ic_subscriptions, "暂无可用的订阅用量")
+            } else SubscriptionSection(state.subscriptions, state.subscriptionError)
+        }
+    }
+}
+
+@Composable
+internal fun SubscriptionSection(subscriptions: List<SubscriptionUsage>?, error: String?) {
+    OverviewSection("机场订阅用量") {
         when {
             error != null -> Hint(error)
             subscriptions == null -> Hint("正在读取订阅用量…")
@@ -38,7 +51,7 @@ private fun Quota(usage: SubscriptionUsage, index: Int = 0, count: Int = 1) {
         percent >= 70 -> if (dark) Color(0xFFFFCA80) else Color(0xFF895000)
         else -> if (dark) Color(0xFF88DFAE) else Color(0xFF006D42)
     }
-    Surface(shape = rowShapes(index, count).shape, color = colors.surfaceContainer) {
+    Surface(shape = rowShapes(index, count).shape, color = colors.surfaceBright) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(usage.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,

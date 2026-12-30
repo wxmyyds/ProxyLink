@@ -12,7 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -38,8 +37,9 @@ internal fun rowShapes(index: Int, count: Int): ListItemShapes {
 }
 
 @Composable
-private fun rowColors(container: Color): ListItemColors {
+private fun rowColors(): ListItemColors {
     val colors = MaterialTheme.colorScheme
+    val container = colors.surfaceBright
     return ListItemDefaults.segmentedColors(
         containerColor = container, disabledContainerColor = container, selectedContainerColor = container,
         contentColor = colors.onSurface, leadingContentColor = colors.onSurfaceVariant,
@@ -53,7 +53,6 @@ private fun rowColors(container: Color): ListItemColors {
 internal fun SegmentedRow(
     title: String, index: Int, count: Int, onClick: () -> Unit,
     modifier: Modifier = Modifier, enabled: Boolean = true,
-    container: Color = MaterialTheme.colorScheme.surfaceBright,
     leading: (@Composable () -> Unit)? = null,
     supporting: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
@@ -62,7 +61,7 @@ internal fun SegmentedRow(
     SegmentedListItem(
         onClick = onClick, modifier = modifier.fillMaxWidth(), enabled = enabled,
         shapes = rowShapes(index, count), verticalAlignment = Alignment.CenterVertically,
-        colors = rowColors(container),
+        colors = rowColors(),
         leadingContent = leading, supportingContent = supporting, trailingContent = trailing,
     ) {
         if (groupTitle) SectionTitle(title, inset = 0.dp)
@@ -82,7 +81,7 @@ internal fun SwitchRow(
             onChange(it)
         },
         modifier = Modifier.fillMaxWidth().semantics { role = Role.Switch },
-        shapes = rowShapes(index, count), colors = rowColors(MaterialTheme.colorScheme.surfaceBright),
+        shapes = rowShapes(index, count), colors = rowColors(),
         verticalAlignment = Alignment.CenterVertically,
         leadingContent = { Glyph(icon) }, supportingContent = { Text(summary) },
         trailingContent = {
@@ -97,7 +96,7 @@ internal fun SwitchRow(
 internal fun <T> ChoiceRow(
     title: String, index: Int, count: Int, options: List<T>, selected: T, label: (T) -> String,
     supporting: (@Composable () -> Unit)? = null, leading: (@Composable () -> Unit)? = null,
-    container: Color = MaterialTheme.colorScheme.surfaceContainer, onSelect: (T) -> Unit,
+    onSelect: (T) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf<IntOffset?>(null) }
@@ -111,7 +110,7 @@ internal fun <T> ChoiceRow(
                     anchor = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position.round()
                 }
             }.onPreviewKeyEvent { anchor = null; false },
-            container = container, leading = leading, supporting = supporting,
+            leading = leading, supporting = supporting,
             trailing = {
                 Text(label(selected), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)

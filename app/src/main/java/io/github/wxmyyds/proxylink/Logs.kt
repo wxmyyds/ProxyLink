@@ -74,7 +74,7 @@ internal fun LogsPage(state: Dashboard, actions: DashboardActions, scroll: LazyL
             filter = it
             scroll.requestScrollToItem(0)
         }
-        if (results.isEmpty()) EmptyState(R.drawable.ic_logs, when {
+        if (results.isEmpty()) EmptyState(R.drawable.ic_article, when {
             state.logs.isNotEmpty() -> "没有匹配的日志"
             paused -> "继续后接收新日志"
             state.logError != null -> "请重新连接日志流"

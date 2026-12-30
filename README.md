@@ -13,7 +13,7 @@ Android 本机代理控制端与 KernelSU 服务模块。两者可独立使用�
 
 ## 客户端
 
-客户端采用 Kotlin 和 Jetpack Compose，使用 Material 3 Expressive 可折叠大标题、ColdFront 风格的分组标题、分段列表和单选菜单。各页顶栏只显示标题；手机底部导航、宽屏侧边导航，支持左右滑页。
+客户端采用 Kotlin 和 Jetpack Compose，使用 Material 3 Expressive 可折叠大标题、ColdFront 风格的分组标题、分段列表和单选菜单。各页顶栏只显示标题。一级页面为概览、代理、订阅和设置，支持左右滑页。手机底栏与宽屏侧栏使用圆润图标，未选中为空心、选中为实心。
 
 - **概览**：按 [zashboard v3.30.0](https://github.com/Zephyruso/zashboard/tree/v3.30.0/src/components/overview) 的数据与交互逻辑移植为原生卡片。节点切换只在「代理」页进行。
   1. **连接**：最近一分钟的上传、下载和活动连接曲线，显示累计上下行及当前内存。按住曲线可查看采样值。
@@ -21,10 +21,11 @@ Android 本机代理控制端与 KernelSU 服务模块。两者可独立使用�
   3. **机场订阅用量**：仅显示正额度订阅。列出已用、总量、百分比、剩余和多订阅合计；无可用额度时隐藏。通过「设置 → 刷新」重读控制器缓存，不会更新订阅。
   4. **连接统计**：合并当前活动连接与应用前台观察到的已结束连接。按来源 IP、目标、进程、出站节点或策略组分组，点表头排序，可横向滚动。已结束连接的分组名称与计数保存在应用私有目录，默认每 30 天清理，可改为每周、每季度或从不。「清空」不影响活动连接。数据不是核心全部历史，不用于计费。
 - **代理**：手动组与自动策略在同一列表中显示，可分别展开或全部收起。支持按上次检测延迟排序。展开手动组后可在节点网格中切换，控制器回读确认后才改变选中状态。自动策略只读，不主动测速。没有可用数据时显示「—」。
-- **日志**：按关键词、接收时间和级别筛选，支持暂停、重连和清空。仅前台实时接收，最多在内存中保留 200 条，不是历史文件日志。
+- **订阅**：查看各订阅的已用、总量、剩余和百分比，多个订阅另列合计。与概览共用控制器提供的额度，不会另行下载或更新订阅。
 - **设置**：未连接控制器时也能调整外观。
   - **个性化**：默认使用紫灰蓝配色、Tonal Spot 调色板，跟随系统深浅色。Android 12 及以上可打开「动态取色」，用系统壁纸配色替换默认种子。两种取色方式都能选择九种调色板和「跟随系统 / 浅色 / 深色」主题，修改立即生效并保存在本机。
   - **本机控制器**：在列表内填写端口和密钥，点「连接」应用；「刷新」重读当前会话的控制器数据。
+  - **诊断 → 日志**：打开日志二级页，按关键词、接收时间和级别筛选，可暂停、重连和清空。仅在该页前台实时接收，最多在内存中保留 200 条。系统返回关闭日志流并回到设置。
   - **在线更新**：分别确认更新 Web 面板或核心。核心更新会重启服务，可能暂时中断网络；结果不明时先刷新，不要反复提交。
 
 应用使用联网权限，仅连接本机 `127.0.0.1` 的控制器。端口默认 `9090`，可填 `1–65535`，点「连接」后记住端口，不会修改核心的监听配置。请核对端口后再输入对应的 secret 值（不带引号，未启用鉴权时留空）。未连接时也可直接在连接页填写。密钥仅用于本次会话，不写入磁盘、不自动带到新端口；取消或切页会丢弃未提交的输入。不同端口的连接统计分别保存。建议启用鉴权：回环地址并不阻止同机其他应用访问。客户端不提供 Root 配置编辑。
@@ -46,6 +47,6 @@ Android 本机代理控制端与 KernelSU 服务模块。两者可独立使用�
 
 ## 许可
 
-ProxyLink 自有代码和文档采用 [MIT 许可证](LICENSE)。概览移植自 zashboard（Copyright 2024 Zephyruso，MIT），保留[原始许可与来源说明](app/src/main/assets/licenses/zashboard.txt)。APK 随附[项目及相关许可](app/src/main/assets/licenses/)，模块 ZIP 随附项目 LICENSE。第三方软件和数据各自的许可不变。
+ProxyLink 自有代码和文档采用 [MIT 许可证](LICENSE)。概览移植自 zashboard（Copyright 2024 Zephyruso，MIT），保留[原始许可与来源说明](app/src/main/assets/licenses/zashboard.txt)。APK 随附[项目及相关许可](app/src/main/assets/licenses/)，模块 ZIP 随附项目 LICENSE。界面图标由 Google [Material Symbols Rounded](https://fonts.google.com/icons) 转为 Android 矢量资源，使用 [Apache-2.0 许可证](app/src/main/assets/licenses/MaterialSymbols.txt)。第三方软件和数据各自的许可不变。
 
 模块按需下载 [Mihomo v1.19.34](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.34) 官方 Android ARM64 文件，许可证为 [GPL-3.0](https://github.com/MetaCubeX/mihomo/blob/v1.19.34/LICENSE)，[对应源码](https://github.com/MetaCubeX/mihomo/tree/0455d0d28c4526937380505153e65a843d8612e8)。模块内的 `NOTICE` 列出许可证和源码链接。模板指定的 [zashboard](https://github.com/Zephyruso/zashboard) 及 Geo 数据由核心另行下载。
