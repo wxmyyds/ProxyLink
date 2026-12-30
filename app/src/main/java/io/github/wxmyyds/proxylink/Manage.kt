@@ -49,10 +49,15 @@ internal fun ManagePage(state: Dashboard, actions: DashboardActions, pair: () ->
                     Text("127.0.0.1:9090", style = MaterialTheme.typography.headlineSmall)
                     Text(state.version?.let { "核心版本  $it" } ?: state.message.ifBlank { "正在连接…" },
                         style = MaterialTheme.typography.bodyMedium)
-                    Button(pair, enabled = !state.busy) {
-                        Glyph(R.drawable.ic_key, size = 18.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("设置密钥")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(pair, enabled = !state.busy) {
+                            Glyph(R.drawable.ic_key, size = 18.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("设置密钥")
+                        }
+                        FilledTonalButton(actions::refresh, enabled = !state.busy) {
+                            Text(if (state.busy) "请稍候" else "刷新")
+                        }
                     }
                 }
             }
@@ -61,7 +66,7 @@ internal fun ManagePage(state: Dashboard, actions: DashboardActions, pair: () ->
         Update.entries.forEachIndexed { index, target ->
             val core = target == Update.CORE
             item {
-                Surface(shape = groupedShape(index, Update.entries.size), color = colors.surfaceContainer) {
+                Surface(shape = groupedShape(index, Update.entries.size), color = colors.surfaceBright) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Surface(shape = CircleShape, color = colors.surface) {

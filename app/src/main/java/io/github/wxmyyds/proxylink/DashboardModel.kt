@@ -7,6 +7,9 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -30,10 +33,13 @@ internal data class Dashboard(
     val resources: List<Resources> = emptyList(),
     val resourcesError: String? = null,
     val paths: Map<Route, Int> = emptyMap(),
-    val history: Map<Route, Totals> = emptyMap(),
+    val history: HistoryView = HistoryView(),
+    val historyError: String? = null,
+    val memory: Long? = null,
+    val memoryError: String? = null,
     val subscriptions: List<SubscriptionUsage>? = null,
     val subscriptionError: String? = null,
-    val network: LocalNetwork? = null,
+    val network: NetworkState = NetworkState(),
     val trafficError: String? = null,
     val logs: List<LogEntry> = emptyList(),
     val logError: String? = null,
@@ -46,6 +52,10 @@ internal interface DashboardActions {
     fun upgrade(target: Update)
     fun observe(feed: Feed?)
     fun clearLogs()
+    fun trackConnections(enabled: Boolean)
+    fun configureHistory(group: Dimension, interval: Cleanup)
+    fun clearHistory()
+    fun network(request: NetworkRequest)
 }
 
 internal class DashboardModel(application: Application) : AndroidViewModel(application), DashboardActions {
@@ -53,10 +63,19 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     val state = mutable.asStateFlow()
     private var controller = Controller("")
     private var stream: Job? = null
-    private var gauges: Job? = null
+    private var memory: Job? = null
+    private var connections: Job? = null
     private var metadata: Job? = null
+    private val checks = NetworkChecks()
+    private var observing: Feed? = null
+    private val historyStore = HistoryStore(application.noBackupFilesDir)
+    private var history: ConnectionHistory? = null
+    private var historyUnreadable = false
 
-    init { refresh() }
+    init {
+        viewModelScope.launch { checks.state.collect { value -> mutable.update { it.copy(network = value) } } }
+        refresh()
+    }
 
     override fun connect(secret: String) {
         if (state.value.busy) return
@@ -65,6 +84,8 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
             return
         }
         observe(null)
+        trackConnections(false)
+        history = null
         metadata?.cancel()
         mutable.value = Dashboard(session = state.value.session + 1)
         controller = Controller(secret)
@@ -81,6 +102,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
                 throw e
             } catch (e: Exception) {
                 observe(null)
+                trackConnections(false)
                 metadata?.cancel()
                 mutable.update { it.copy(version = null, groups = emptyList(), nodes = emptyMap()) }
                 describe(e) + if (writing) "。请刷新核实结果，勿重复提交。" else ""
@@ -127,6 +149,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
             controller.upgrade(target)
             if (target == Update.PANEL) return@perform "控制器已确认面板更新"
             observe(null)
+            trackConnections(false)
             metadata?.cancel()
             mutable.update { it.copy(message = "核心正在重启，等待新版本…", version = null,
                 groups = emptyList(), nodes = emptyMap()) }
@@ -149,53 +172,130 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    // Keep observing closed connections across tabs, but never in the background.
+    override fun trackConnections(enabled: Boolean) {
+        connections?.cancel()
+        connections = null
+        if (!enabled || state.value.version == null) {
+            saveHistory()
+            mutable.update { it.copy(paths = emptyMap(), resources = emptyList(), history = HistoryView()) }
+            return
+        }
+        mutable.update { it.copy(resourcesError = null) }
+        connections = viewModelScope.launch {
+            val book = history ?: loadHistory().also { history = it }
+            val flush = launch {
+                while (true) {
+                    delay(30_000)
+                    saveHistory()
+                }
+            }
+            val error = streamError {
+                controller.connections().collect { frame ->
+                    book.update(frame)
+                    val resources = Resources(frame.active.size, frame.upload, frame.download)
+                    val paths = frame.active.values.asSequence().map { it.route }.filter { it.exit.isNotEmpty() }
+                        .groupingBy { it }.eachCount()
+                    val view = book.view()
+                    mutable.update { it.copy(resources = (it.resources + resources).takeLast(62),
+                        paths = paths, history = view) }
+                }
+            }
+            flush.cancel()
+            currentCoroutineContext().ensureActive()
+            saveHistory()
+            mutable.update { it.copy(resources = emptyList(), paths = emptyMap(), resourcesError = error) }
+        }
+    }
+
+    private suspend fun loadHistory(): ConnectionHistory {
+        historyUnreadable = false
+        return try {
+            ConnectionHistory(historyStore.load())
+        } catch (e: Exception) {
+            if (e !is IOException && e !is JSONException && e !is IllegalArgumentException) throw e
+            historyUnreadable = true
+            mutable.update { it.copy(historyError = "历史读取失败，仅在内存统计；清空后可恢复保存") }
+            ConnectionHistory()
+        }
+    }
+
+    override fun configureHistory(group: Dimension, interval: Cleanup) {
+        val book = history ?: return
+        book.configure(group, interval)
+        mutable.update { it.copy(history = book.view()) }
+        saveHistory()
+    }
+
+    override fun clearHistory() {
+        val book = history ?: return
+        historyUnreadable = false
+        book.clear()
+        mutable.update { it.copy(history = book.view()) }
+        saveHistory()
+    }
+
+    private fun saveHistory() {
+        val book = history ?: return
+        if (!book.dirty || historyUnreadable) return
+        val archive = book.archive()
+        book.markSaved()
+        viewModelScope.launch {
+            try {
+                withContext(NonCancellable) { historyStore.save(archive) }
+                if (book === history) mutable.update { it.copy(historyError = null) }
+            } catch (_: IOException) {
+                book.markFailed()
+                if (book === history) mutable.update { it.copy(historyError = "连接统计保存失败") }
+            }
+        }
+    }
+
+    override fun network(request: NetworkRequest) {
+        if (observing == Feed.OVERVIEW && state.value.version != null) checks.start(viewModelScope, request)
+    }
+
+    private suspend fun streamError(block: suspend () -> Unit): String = try {
+        block()
+        "数据流已结束"
+    } catch (e: TimeoutCancellationException) {
+        currentCoroutineContext().ensureActive()
+        "控制器响应超时"
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        describe(e)
+    }
+
     override fun observe(feed: Feed?) {
         stream?.cancel()
-        gauges?.cancel()
-        if (feed != Feed.OVERVIEW) mutable.update { it.copy(network = null, paths = emptyMap(), history = emptyMap()) }
+        memory?.cancel()
+        observing = feed
+        if (feed != Feed.OVERVIEW) checks.stop()
         if (feed == null || state.value.version == null) return
         if (feed == Feed.OVERVIEW) {
-            mutable.update { it.copy(traffic = emptyList(), trafficError = null,
-                resources = emptyList(), resourcesError = null, paths = emptyMap(), history = emptyMap()) }
-            gauges = viewModelScope.launch {
-                launch {
-                    while (true) {
-                        val network = localNetwork(getApplication<Application>())
-                        mutable.update { it.copy(network = network) }
-                        delay(5000)
-                    }
+            if (state.value.resourcesError != null) trackConnections(true)
+            mutable.update { it.copy(traffic = emptyList(), trafficError = null, memory = null, memoryError = null) }
+            memory = viewModelScope.launch {
+                val error = streamError {
+                    controller.memory().collect { value -> mutable.update { it.copy(memory = value) } }
                 }
-                val history = ConnectionHistory()
-                while (true) {
-                    val snapshot = optional { controller.connections(history, state.value.nodes) }
-                    currentCoroutineContext().ensureActive()
-                    if (snapshot == null) {
-                        mutable.update { it.copy(resources = emptyList(), paths = emptyMap(), resourcesError = "连接数据读取失败") }
-                        break
-                    }
-                    mutable.update { it.copy(resources = (it.resources + snapshot.resources).takeLast(13),
-                        paths = snapshot.paths, history = snapshot.history) }
-                    delay(5000)
-                }
+                currentCoroutineContext().ensureActive()
+                mutable.update { it.copy(memory = null, memoryError = error) }
             }
         } else {
             mutable.update { it.copy(logError = null) }
         }
         stream = viewModelScope.launch {
-            val error = try {
+            val error = streamError {
                 when (feed) {
                     Feed.OVERVIEW -> controller.traffic().collect { sample ->
-                        mutable.update { it.copy(traffic = (it.traffic + sample).takeLast(61)) }
+                        mutable.update { it.copy(traffic = (it.traffic + sample).takeLast(62)) }
                     }
                     Feed.LOGS -> controller.logs().collect { entry ->
                         mutable.update { it.copy(logs = (it.logs + entry).takeLast(200)) }
                     }
                 }
-                "数据流已结束"
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                describe(e)
             }
             currentCoroutineContext().ensureActive()
             when (feed) {

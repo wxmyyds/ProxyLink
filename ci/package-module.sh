@@ -14,11 +14,13 @@ sed -i "s/@COMMIT@/${version#test-}/" "$stage/module.prop"
 source module/core.sh
 printf 'Optional download: Mihomo %s (GPL-3.0) · MetaCubeX and contributors\nSource: https://github.com/MetaCubeX/mihomo/tree/%s\nLicense: https://github.com/MetaCubeX/mihomo/blob/%s/LICENSE\n' \
     "$CORE_VERSION" "$CORE_REVISION" "$CORE_REVISION" > "$stage/NOTICE"
-files+=(NOTICE)
+cp LICENSE "$stage/LICENSE"
+files+=(LICENSE NOTICE)
 archive=$PWD/dist/ProxyLink-KernelSU-arm64.zip
 rm -f "$archive"
 (cd "$stage" && zip -q -9 "$archive" "${files[@]}")
 unzip -tq "$archive"
+unzip -p "$archive" LICENSE | cmp - LICENSE
 diff -u <(printf '%s\n' "${files[@]}" | sort) <(unzip -Z1 "$archive" | sort)
 [[ $(stat -c %s "$archive") -lt 131072 ]]
 unzip -p "$archive" module.prop | grep -Fx 'id=proxylink'

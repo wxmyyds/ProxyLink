@@ -23,58 +23,53 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import java.util.Locale
+import java.math.BigDecimal
+import java.math.MathContext
+import java.math.RoundingMode
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import kotlin.math.roundToInt
 
-internal fun bytes(value: Long?): String {
+internal fun bytes(value: Long?, binary: Boolean = false): String {
     if (value == null || value < 0) return "—"
-    val units = listOf("B", "KB", "MB", "GB", "TB", "PB", "EB")
+    val units = if (binary) listOf("B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB")
+        else listOf("B", "kB", "MB", "GB", "TB", "PB", "EB")
+    val scale = if (binary) 1024 else 1000
     var size = value.toDouble()
     var index = 0
-    while (size >= 1024 && index < units.lastIndex) {
-        size /= 1024
+    while (size >= scale && index < units.lastIndex) {
+        size /= scale
         index++
     }
-    val number = if (index == 0 || size >= 100) String.format(Locale.ROOT, "%.0f", size)
-        else String.format(Locale.ROOT, "%.1f", size)
-    return "$number ${units[index]}"
+    val number = BigDecimal.valueOf(size).round(MathContext(3, RoundingMode.HALF_UP)).stripTrailingZeros()
+    return "${number.toPlainString()} ${units[index]}"
 }
 
 @Composable
-internal fun Overview(state: Dashboard, scroll: LazyListState, onRetry: () -> Unit) {
-    val count = state.resources.lastOrNull()?.connections
+internal fun Overview(state: Dashboard, scroll: LazyListState, actions: DashboardActions) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 700.dp
         LazyColumn(Modifier.fillMaxSize().testTag("overview"), state = scroll,
             contentPadding = PaddingValues(16.dp, 6.dp, 16.dp, 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item("connections") { ConnectionsCard(state, wide, onRetry) }
-            if (wide) {
-                item("usage-row") {
-                    CardPair({ TopologyCard(state.paths, count) }, { SubscriptionCard(state.subscriptions, state.subscriptionError) })
-                }
-                item("stats-row") { CardPair({ StatisticsCard(state.history) }, { NetworkCard(state.network) }) }
-            } else {
-                item("topology") { TopologyCard(state.paths, count) }
+            item("connections") { ConnectionsCard(state, wide) { actions.observe(Feed.OVERVIEW) } }
+            item("topology") { TopologyCard(state.paths, state.resources.lastOrNull()?.connections) }
+            if (state.subscriptions?.isEmpty() != true) {
                 item("usage") { SubscriptionCard(state.subscriptions, state.subscriptionError) }
-                item("stats") { StatisticsCard(state.history) }
-                item("network") { NetworkCard(state.network) }
             }
+            item("stats") { StatisticsCard(state.history, state.historyError, actions) }
+            item("network") { NetworkCard(state.network, actions::network) }
         }
-    }
-}
-
-@Composable
-private fun CardPair(first: @Composable () -> Unit, second: @Composable () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.weight(1f)) { first() }
-        Box(Modifier.weight(1f)) { second() }
     }
 }
 
 @Composable
 internal fun OverviewCard(title: String, icon: Int, detail: String? = null, content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = colors.surfaceContainerLow) {
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = colors.surfaceBright) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Glyph(icon, color = colors.primary, size = 20.dp)
@@ -102,22 +97,19 @@ private fun ConnectionsCard(state: Dashboard, wide: Boolean, onRetry: () -> Unit
     }
     OverviewCard("连接", R.drawable.ic_activity, status) {
         val rates: @Composable RowScope.() -> Unit = {
-            RateCard(Modifier.weight(1f), false, state.traffic.map { it.up }, latest?.upTotal)
-            RateCard(Modifier.weight(1f), true, state.traffic.map { it.down }, latest?.downTotal)
-        }
-        val gauges: @Composable RowScope.() -> Unit = {
-            Gauge(Modifier.weight(1f), R.drawable.ic_connections, "活动连接", gauge?.connections?.toString() ?: "—",
-                state.resources.map { it.connections.toLong() })
-            Gauge(Modifier.weight(1f), R.drawable.ic_chip, "内存占用", bytes(gauge?.memory),
-                state.resources.takeLastWhile { it.memory != null }.mapNotNull { it.memory })
+            RateCard(Modifier.weight(1f), false, state.traffic.map { it.up }, latest?.upTotal ?: gauge?.upload)
+            RateCard(Modifier.weight(1f), true, state.traffic.map { it.down }, latest?.downTotal ?: gauge?.download)
         }
         if (wide) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { rates(); gauges() }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                rates()
+                ConnectionCount(Modifier.weight(1f), state)
+            }
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), content = rates)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), content = gauges)
+            ConnectionCount(Modifier.fillMaxWidth(), state)
         }
-        val error = state.trafficError ?: state.resourcesError
+        val error = state.trafficError ?: state.resourcesError ?: state.memoryError
         if (error != null) Row(verticalAlignment = Alignment.CenterVertically) {
             Text(error, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
             TextButton(onClick = onRetry) { Text("重连") }
@@ -126,17 +118,15 @@ private fun ConnectionsCard(state: Dashboard, wide: Boolean, onRetry: () -> Unit
 }
 
 @Composable
-private fun Gauge(modifier: Modifier, icon: Int, label: String, value: String, samples: List<Long>) {
+private fun ConnectionCount(modifier: Modifier, state: Dashboard) {
     Surface(modifier, shape = RoundedCornerShape(21.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Glyph(icon, size = 17.dp)
-                Text(label, style = MaterialTheme.typography.labelLarge)
-            }
-            Text(value, style = MaterialTheme.typography.headlineSmall, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Light)
-            Sparkline(samples, MaterialTheme.colorScheme.primary, 12, 10L)
+            Text("活动连接", style = MaterialTheme.typography.labelLarge)
+            Text(state.resources.lastOrNull()?.connections?.toString() ?: "—",
+                style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Light)
+            Sparkline(state.resources.map { it.connections.toLong() }, MaterialTheme.colorScheme.primary, 10L)
+            Text("内存占用 ${bytes(state.memory, true)}", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -161,14 +151,16 @@ private fun RateCard(modifier: Modifier, download: Boolean, samples: List<Long>,
                 if (rate != null) Text(" ${display.substringAfter(' ')}/s", Modifier.alignByBaseline(),
                     style = MaterialTheme.typography.labelMedium, maxLines = 1)
             }
-            Sparkline(samples, LocalContentColor.current, 60, 60000L)
+            Sparkline(samples, LocalContentColor.current, 60000L)
             Text("累计 ${bytes(total)}", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
 
 @Composable
-private fun Sparkline(samples: List<Long>, color: Color, intervals: Int, floor: Long) {
+private fun Sparkline(samples: List<Long>, color: Color, floor: Long) {
+    val intervals = 60
+    var pressed by remember { mutableStateOf<Float?>(null) }
     val progress = remember { Animatable(1f) }
     LaunchedEffect(samples) {
         if (samples.size > intervals) {
@@ -176,13 +168,18 @@ private fun Sparkline(samples: List<Long>, color: Color, intervals: Int, floor: 
             progress.animateTo(1f, tween(900, easing = LinearEasing))
         }
     }
-    Canvas(Modifier.fillMaxWidth().height(40.dp).clipToBounds().padding(vertical = 3.dp)) {
+    Box(Modifier.fillMaxWidth().height(56.dp).clipToBounds().pointerInput(Unit) {
+        detectTapGestures(onPress = { point ->
+            pressed = (point.x / size.width).coerceIn(0f, 1f)
+            try { tryAwaitRelease() } finally { pressed = null }
+        })
+    }) {
+    Canvas(Modifier.fillMaxSize().padding(vertical = 3.dp)) {
         if (samples.size < 2) return@Canvas
         val ceiling = samples.max().coerceAtLeast(floor) * 1.05f
-        // Fill the card as data arrives; never draw a fictitious zero-valued history.
-        val window = minOf(samples.lastIndex, intervals)
-        val step = size.width / window
-        val start = if (window < intervals) 0f else (1f - progress.value) * step
+        // Anchor the latest sample on the right and leave unsampled seconds blank.
+        val step = size.width / intervals
+        val start = size.width - (samples.lastIndex - 1f + progress.value) * step
         val line = Path()
         var previous = 0f
         samples.forEachIndexed { i, sample ->
@@ -197,5 +194,15 @@ private fun Sparkline(samples: List<Long>, color: Color, intervals: Int, floor: 
         line.lineTo(start, size.height)
         line.close()
         drawPath(line, Brush.verticalGradient(listOf(color.copy(alpha = .24f), Color.Transparent)))
+    }
+    pressed?.let { position ->
+        val seconds = ((1f - position) * intervals).roundToInt()
+        samples.getOrNull(samples.lastIndex - seconds)?.let { value ->
+            Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.inverseSurface) {
+                val label = if (floor == 10L) value.toString() else bytes(value) + "/s"
+                Text("$seconds 秒前 · $label", Modifier.padding(5.dp), style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
     }
 }
