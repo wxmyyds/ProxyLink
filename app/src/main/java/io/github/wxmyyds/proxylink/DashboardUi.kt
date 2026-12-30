@@ -154,7 +154,13 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                                     actions.connect(port, secret)
                                 }
                                 current == Page.HOME -> Overview(state, overviewScroll, actions)
-                                current == Page.PROXIES -> ProxyPage(state, proxies, actions::choose)
+                                current == Page.PROXIES -> ProxyPage(
+                                    state = state, browser = proxies, choose = actions::choose,
+                                    setMode = actions::setRoutingMode,
+                                    testAll = actions::testAllProxies,
+                                    testGroup = actions::testProxyGroup,
+                                    testNode = actions::testProxyNode,
+                                )
                                 else -> SubscriptionsPage(state, subscriptionScroll)
                             }
                         }

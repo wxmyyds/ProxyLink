@@ -58,9 +58,17 @@ class DashboardUiTest {
         override fun clearHistory() { clearCount++ }
         override fun network(request: NetworkRequest) { probe = request }
         var chosen: String? = null
+        var selectedMode = RoutingMode.RULE
+        var testAllCount = 0
+        var testedGroup: Group? = null
+        val testedNodes = mutableListOf<String>()
         var update: Update? = null
         override fun observe(feed: Feed?) { this.feed = feed }
         override fun choose(group: Group, node: String) { chosen = node }
+        override fun setRoutingMode(mode: RoutingMode) { selectedMode = mode }
+        override fun testAllProxies() { testAllCount++ }
+        override fun testProxyGroup(group: Group) { testedGroup = group }
+        override fun testProxyNode(name: String) { testedNodes += name }
         override fun upgrade(target: Update) { update = target }
         override fun refresh() = Unit
         val appearance = mutableStateOf(Appearance())
@@ -86,6 +94,7 @@ class DashboardUiTest {
                 """{"ip":"2001:db8::10","country_code":"JP","country":"Japan","organization":"示例机构"}"""))))
     private val sample = Dashboard(
         version = "v1.0.0",
+        routingMode = RoutingMode.RULE,
         groups = listOf(Group("默认线路", nodes[0], nodes), Group("影音", nodes[2], nodes),
             Group("工作", nodes[1], nodes), Group("自动优选", nodes[0], nodes, "URLTest")),
         nodes = nodes.mapIndexed { i, name -> name to Node("Example", 48 + i * 35, false, "") }.toMap(),
@@ -221,6 +230,25 @@ class DashboardUiTest {
         val file = File("build/ui-previews/$name.png")
         file.parentFile!!.mkdirs()
         file.outputStream().use { assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+    }
+
+    @Test fun proxyPageOffersRoutingModesAndIndependentSpeedTests() {
+        actions.testAllCount = 0
+        actions.testedGroup = null
+        actions.testedNodes.clear()
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample, actions) } }
+        compose.onNode(hasText("代理") and hasClickAction()).performClick()
+        compose.onNodeWithText("代理模式").assertIsDisplayed().performClick()
+        compose.onNodeWithText("全局").performClick()
+        assertEquals(RoutingMode.GLOBAL, actions.selectedMode)
+
+        compose.onNodeWithText("全局测速").assertIsEnabled().performClick()
+        assertEquals(1, actions.testAllCount)
+        compose.onNodeWithText("默认线路").performClick()
+        compose.onNodeWithContentDescription("测速 默认线路").performClick()
+        assertEquals("默认线路", actions.testedGroup?.name)
+        compose.onNodeWithContentDescription("测速 ${nodes[0]}").performClick()
+        assertEquals(listOf(nodes[0]), actions.testedNodes)
     }
 
     @Test fun navigateFilterAndRequireConfirmation() {

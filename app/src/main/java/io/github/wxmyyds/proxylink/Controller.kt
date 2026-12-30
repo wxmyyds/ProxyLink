@@ -16,6 +16,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -41,6 +42,7 @@ internal data class Traffic(val up: Long, val down: Long, val upTotal: Long?, va
 internal data class Resources(val connections: Int, val upload: Long?, val download: Long?)
 internal data class LogEntry(val level: String, val message: String, val received: Long)
 
+internal enum class RoutingMode(val label: String) { RULE("规则"), DIRECT("直连"), GLOBAL("全局") }
 internal enum class Update { PANEL, CORE }
 internal class ApiError(val code: Int) : IOException()
 
@@ -57,13 +59,12 @@ internal fun validControllerSecret(secret: String) = secret.all { it in '!'..'~'
 internal class Controller(private val secret: String, port: Int) {
     private val base = "http://$CONTROLLER_HOST:$port/".toHttpUrl()
 
-    private fun request(path: String, group: String? = null): Request.Builder {
+    private fun validProxyName(name: String) = name.isNotEmpty() && name != "." && name != ".."
+
+    private fun request(path: String, configure: HttpUrl.Builder.() -> Unit = {}): Request.Builder {
         val url = base.newBuilder().addPathSegments(path)
         if (path == "logs") url.addQueryParameter("level", "info")
-        if (group != null) {
-            require(group.isNotEmpty() && group != "." && group != "..")
-            url.addPathSegment(group)
-        }
+        url.configure()
         return Request.Builder().url(url.build()).apply {
             if (secret.isNotEmpty()) header("Authorization", "Bearer $secret")
         }
@@ -107,6 +108,36 @@ internal class Controller(private val secret: String, port: Int) {
     }.single()
 
     suspend fun version() = json(request("version").build()) { it.getString("version") }
+
+    // Android JSON parse errors can include the entire input, including unrelated config fields.
+    private suspend fun <T : Any> readField(request: Request, key: String, decode: (Any?) -> T?): T {
+        val value = try {
+            json(request, singleAttempt) { decode(it.opt(key)) }
+        } catch (_: JSONException) { null }
+        return value ?: throw JSONException("Invalid $key response")
+    }
+
+    suspend fun mode(): RoutingMode = readField(request("configs").build(), "mode") { value ->
+        RoutingMode.entries.firstOrNull { it.name.equals(value as? String, ignoreCase = true) }
+    }
+
+    suspend fun setMode(mode: RoutingMode) {
+        val body = JSONObject().put("mode", mode.name.lowercase()).toString().toRequestBody(jsonType)
+        val patch = request("configs").patch(body).build()
+        exchange<Unit>(singleAttempt, patch, 204) { _, send -> send(Unit) }.single()
+    }
+
+    // Only names in /proxies are addressable here, not provider-only members of a group's all list.
+    suspend fun delay(name: String): Int {
+        if (!validProxyName(name)) throw IOException("Invalid proxy name")
+        val get = request("proxies") {
+            addPathSegment(name)
+            addPathSegment("delay")
+            addQueryParameter("url", "https://www.gstatic.com/generate_204")
+            addQueryParameter("timeout", "5000")
+        }.build()
+        return readField(get, "delay") { value -> (value as? Int)?.takeIf { it in 1..65535 } }
+    }
 
     private fun node(proxy: JSONObject): Node {
         val history = proxy.optJSONArray("history")
@@ -194,7 +225,8 @@ internal class Controller(private val secret: String, port: Int) {
 
     suspend fun select(group: String, node: String) {
         val body = JSONObject().put("name", node).toString().toRequestBody(jsonType)
-        val put = request("proxies", group).put(body).build()
+        require(validProxyName(group))
+        val put = request("proxies") { addPathSegment(group) }.put(body).build()
         exchange<Unit>(http, put, 204) { _, send -> send(Unit) }.single()
     }
 
@@ -234,6 +266,11 @@ internal class Controller(private val secret: String, port: Int) {
             .connectTimeout(3, TimeUnit.SECONDS)
             .callTimeout(10, TimeUnit.SECONDS)
             .build()
+        // OkHttp 4.12 retries 503 + Retry-After: 0 even with retryOnConnectionFailure(false).
+        val singleAttempt = http.newBuilder().addNetworkInterceptor { chain ->
+            val response = chain.proceed(chain.request())
+            if (response.code == 503) response.newBuilder().removeHeader("Retry-After").build() else response
+        }.build()
         val updates = http.newBuilder().readTimeout(120, TimeUnit.SECONDS)
             .callTimeout(125, TimeUnit.SECONDS).build()
         // A quiet controller need not emit any events for a long time.

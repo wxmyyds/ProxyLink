@@ -72,22 +72,62 @@ internal fun proxyHeaderSections(groups: List<Group>, expanded: Set<String>): Li
 }
 
 @Composable
-internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, choose: (Group, String) -> Unit) {
+internal fun ProxyPage(
+    state: Dashboard,
+    browser: ProxyBrowser,
+    choose: (Group, String) -> Unit,
+    setMode: (RoutingMode) -> Unit,
+    testAll: () -> Unit,
+    testGroup: (Group) -> Unit,
+    testNode: (String) -> Unit,
+) {
     val groups = state.groups
     if (groups.isEmpty()) {
         EmptyState(R.drawable.ic_proxy, "暂无代理组")
         return
     }
     val sections = remember(groups, browser.expanded) { proxyHeaderSections(groups, browser.expanded) }
+    val testing = state.proxyTesting
+    val testEnabled = !state.busy && !testing.running
+    val mode = state.routingMode ?: RoutingMode.RULE
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        ChoiceRow(
+            title = "代理模式", index = 0, count = 1,
+            options = RoutingMode.entries, selected = mode, label = { it.label },
+            leading = { Glyph(R.drawable.ic_globe) }, showArrow = true,
+            supporting = { Text("决定未命中规则的流量如何转发") },
+            onSelect = setMode,
+        )
+        Spacer(Modifier.height(RowGap))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(
+                onClick = testAll, enabled = testEnabled,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                Glyph(R.drawable.ic_speed, size = 20.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(if (testing.testingAll) "测速中 ${testing.completed}/${testing.total}" else "全局测速")
+            }
+            IconHint("全部收起") {
+                FilledTonalIconButton(
+                    onClick = browser::reset,
+                    enabled = groups.any { it.name in browser.expanded },
+                    shapes = IconButtonDefaults.shapes(),
+                ) { Glyph(R.drawable.ic_collapse, "全部收起") }
+            }
             IconHint("按延迟排序") {
                 FilledTonalIconToggleButton(browser.sortByDelay, { browser.sortByDelay = it },
-                    shapes = IconButtonDefaults.toggleableShapes()) { Glyph(R.drawable.ic_sort, "按延迟排序") }
+                    shapes = IconButtonDefaults.toggleableShapes()) {
+                    Glyph(R.drawable.ic_sort, "按延迟排序")
+                }
             }
-            ActionIcon(R.drawable.ic_collapse, "全部收起", enabled = groups.any { it.name in browser.expanded },
-                onClick = browser::reset)
+        }
+        if (testing.error != null && !testing.running) {
+            Text(testing.error, Modifier.padding(start = 8.dp, top = 8.dp),
+                color = if (testing.failedNodes.isEmpty()) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
         LazyVerticalGrid(columns = GridCells.Adaptive(142.dp), state = browser.grid,
             contentPadding = PaddingValues(top = 10.dp, bottom = 24.dp),
@@ -98,16 +138,31 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, choose: (Group, 
                     val group = groups[index]
                     val open = group.name in browser.expanded
                     item(key = "group:${group.name}", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
-                        GroupHeader(group, state.nodes[group.current], open, index - section.first, count,
-                            Modifier.animateItem()) {
-                            browser.expanded = if (open) browser.expanded - group.name else browser.expanded + group.name
-                        }
+                        GroupHeader(
+                            group = group, node = state.nodes[group.current], expanded = open,
+                            index = index - section.first, count = count,
+                            testing = group.name in testing.testingGroups,
+                            enabled = testEnabled,
+                            modifier = Modifier.animateItem(),
+                            onClick = {
+                                browser.expanded = if (open) browser.expanded - group.name
+                                else browser.expanded + group.name
+                            },
+                            onTest = { testGroup(group) },
+                        )
                     }
                     if (!open) continue
                     val choices = group.orderedChoices(browser.sortByDelay, state.nodes)
                     items(choices, key = { "node:${group.name.length}:${group.name}:$it" }, contentType = { "node" }) { name ->
-                        NodeTile(name, state.nodes[name], name == group.current, group.manual && !state.busy,
-                            Modifier.animateItem().padding(vertical = 2.dp)) { choose(group, name) }
+                        NodeTile(
+                            name = name, node = state.nodes[name], selected = name == group.current,
+                            enabled = group.manual && !state.busy,
+                            testing = name in testing.testingNodes,
+                            failed = name in testing.failedNodes,
+                            testEnabled = testEnabled,
+                            modifier = Modifier.animateItem().padding(vertical = 2.dp),
+                            onClick = { choose(group, name) }, onTest = { testNode(name) },
+                        )
                     }
                 }
             }
@@ -116,8 +171,10 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, choose: (Group, 
 }
 
 @Composable
-private fun GroupHeader(group: Group, node: Node?, expanded: Boolean, index: Int, count: Int,
-                        modifier: Modifier, onClick: () -> Unit) {
+private fun GroupHeader(
+    group: Group, node: Node?, expanded: Boolean, index: Int, count: Int,
+    testing: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit, onTest: () -> Unit,
+) {
     val angle by animateFloatAsState(if (expanded) -90f else 90f,
         MaterialTheme.motionScheme.defaultSpatialSpec(), label = "expand")
     SegmentedRow(
@@ -128,7 +185,13 @@ private fun GroupHeader(group: Group, node: Node?, expanded: Boolean, index: Int
             Text("${group.label} · $current", maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
         trailing = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                ActionIcon(
+                    R.drawable.ic_speed,
+                    if (testing) "正在测速 ${group.name}" else "测速 ${group.name}",
+                    enabled = enabled && group.choices.isNotEmpty(), tonal = testing,
+                    tint = MaterialTheme.colorScheme.primary, onClick = onTest,
+                )
                 if (node?.delayMs != null || node?.unavailable == true) Delay(node, false)
                 Text(group.choices.size.toString(), style = MaterialTheme.typography.bodySmall)
                 Glyph(R.drawable.ic_right, modifier = Modifier.rotate(angle))
@@ -138,8 +201,10 @@ private fun GroupHeader(group: Group, node: Node?, expanded: Boolean, index: Int
 }
 
 @Composable
-private fun NodeTile(name: String, node: Node?, selected: Boolean, enabled: Boolean,
-                     modifier: Modifier, onClick: () -> Unit) {
+private fun NodeTile(
+    name: String, node: Node?, selected: Boolean, enabled: Boolean, testing: Boolean, failed: Boolean,
+    testEnabled: Boolean, modifier: Modifier, onClick: () -> Unit, onTest: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val container by animateColorAsState(if (selected) colors.primary else colors.surfaceBright,
@@ -149,37 +214,44 @@ private fun NodeTile(name: String, node: Node?, selected: Boolean, enabled: Bool
     val radius by animateDpAsState(if (selected) 16.dp else 12.dp, motion.fastSpatialSpec(), label = "corner")
     Surface(modifier, shape = RoundedCornerShape(radius), color = container, contentColor = content) {
         Column(Modifier.selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .heightIn(min = 88.dp).padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            .heightIn(min = 96.dp).padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(name, Modifier.weight(1f), minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                 if (selected) Glyph(R.drawable.ic_check, "当前节点", size = 17.dp)
             }
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(node?.current?.ifBlank { node.type }.orEmpty(), Modifier.weight(1f), maxLines = 1,
                     overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall,
                     color = LocalContentColor.current.copy(alpha = .8f))
-                Delay(node, selected)
+                Delay(node, selected, testing, failed)
+                ActionIcon(
+                    R.drawable.ic_speed,
+                    if (testing) "正在测速 $name" else "测速 $name",
+                    enabled = testEnabled, tonal = testing, tint = if (selected) colors.onPrimary else colors.primary,
+                    onClick = onTest,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun Delay(node: Node?, selected: Boolean) {
+private fun Delay(node: Node?, selected: Boolean, testing: Boolean = false, failed: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < .5f
     val delay = node?.delayMs
     val color = when {
         selected -> colors.onPrimary
-        node?.unavailable == true -> colors.error
+        node?.unavailable == true || failed -> colors.error
         delay == null -> colors.onSurfaceVariant
         delay >= 800 -> colors.error
         delay >= 400 -> if (dark) Color(0xFFFFCA80) else Color(0xFF895000)
         else -> if (dark) Color(0xFF88DFAE) else Color(0xFF006D42)
     }
     Text(when {
+        testing -> "测速中…"
+        failed -> "失败"
         node?.unavailable == true -> "不可用"
         delay == null -> "—"
         else -> "$delay ms"

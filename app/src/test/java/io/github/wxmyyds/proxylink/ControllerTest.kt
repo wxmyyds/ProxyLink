@@ -1,5 +1,6 @@
 package io.github.wxmyyds.proxylink
 
+import java.io.IOException
 import java.net.InetAddress
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -8,6 +9,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONException
 import org.json.JSONObject
 import org.junit.After
@@ -66,6 +68,88 @@ class ControllerTest {
         assertEquals("/version", first.path)
         assertEquals("Bearer test-only", first.getHeader("Authorization"))
         assertEquals("/proxies", server.takeRequest().path)
+    }
+
+    @Test fun modeReadsAndPatchesOnlyTheWireValueWithoutAnImplicitRefresh() = runBlocking {
+        val modes = mapOf(RoutingMode.RULE to "rule", RoutingMode.DIRECT to "direct", RoutingMode.GLOBAL to "global")
+        for ((mode, wire) in modes) {
+            server.enqueue(MockResponse().setBody("""{"mode":"$wire","port":7890,"authentication":["private"]}"""))
+            assertEquals(mode, api.mode())
+            val get = server.takeRequest()
+            assertEquals("GET", get.method)
+            assertEquals("/configs", get.path)
+            assertEquals("Bearer test-only", get.getHeader("Authorization"))
+
+            server.enqueue(MockResponse().setResponseCode(204))
+            api.setMode(mode)
+            val patch = server.takeRequest()
+            assertEquals("PATCH", patch.method)
+            assertEquals("/configs", patch.path)
+            assertEquals("Bearer test-only", patch.getHeader("Authorization"))
+            assertEquals("application/json; charset=utf-8", patch.getHeader("Content-Type"))
+            assertEquals("""{"mode":"$wire"}""", patch.body.readUtf8())
+        }
+        assertEquals(6, server.requestCount)
+    }
+
+    @Test fun invalidModeNeverDefaultsOrExposesTheConfiguration() {
+        for (body in listOf("{}", """{"mode":null}""", """{"mode":1}""", """{"mode":"private"}""",
+            """{"authentication":["private"],"mode":}""")) {
+            server.enqueue(MockResponse().setBody(body))
+            val error = assertThrows(JSONException::class.java) { runBlocking { api.mode() } }
+            assertFalse(error.toString().contains("private"))
+        }
+        server.enqueue(MockResponse().setResponseCode(401))
+        assertEquals(401, assertThrows(ApiError::class.java) { runBlocking { api.mode() } }.code)
+        server.enqueue(MockResponse().setBody("""{"mode":"rule"}"""))
+        assertEquals(200, assertThrows(ApiError::class.java) { runBlocking { api.setMode(RoutingMode.RULE) } }.code)
+    }
+
+    @Test fun modePatchIsNotReplayedAfterDisconnect() {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        server.enqueue(MockResponse().setResponseCode(204))
+        assertThrows(IOException::class.java) { runBlocking { api.setMode(RoutingMode.GLOBAL) } }
+        assertEquals("PATCH", server.takeRequest().method)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun delayEncodesOneSegmentAndAsksOnlyTheControllerToProbe() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"delay":42}"""))
+        assertEquals(42, api.delay("组 /?#%2F+"))
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("Bearer test-only", request.getHeader("Authorization"))
+        val url = checkNotNull(request.requestUrl)
+        assertEquals("/proxies/%E7%BB%84%20%2F%3F%23%252F+/delay", url.encodedPath)
+        assertEquals(2, url.querySize)
+        assertEquals("https://www.gstatic.com/generate_204", url.queryParameter("url"))
+        assertEquals("5000", url.queryParameter("timeout"))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun delayRejectsPathNavigationAndNonPositiveOrMalformedSamples() {
+        for (name in listOf("", ".", "..")) {
+            assertThrows(IOException::class.java) { runBlocking { api.delay(name) } }
+        }
+        assertEquals(0, server.requestCount)
+        for (value in listOf("0", "-1", "1.5", "65536", "4294967297", "\"42\"", "true", "null")) {
+            server.enqueue(MockResponse().setBody("""{"delay":$value}"""))
+            assertThrows(JSONException::class.java) { runBlocking { api.delay("A") } }
+        }
+        server.enqueue(MockResponse().setBody("{}"))
+        assertThrows(JSONException::class.java) { runBlocking { api.delay("A") } }
+    }
+
+    @Test fun delayAndModeDoNotRetryTimeoutsServiceFailuresOrRedirects() {
+        val calls = listOf<suspend () -> Unit>({ api.mode() }, { api.setMode(RoutingMode.DIRECT) }, { api.delay("A") })
+        for (call in calls) {
+            for (code in listOf(302, 404, 408, 503, 504)) {
+                server.enqueue(MockResponse().setResponseCode(code)
+                    .addHeader("Location", server.url("/elsewhere")).addHeader("Retry-After", "0"))
+                assertEquals(code, assertThrows(ApiError::class.java) { runBlocking { call() } }.code)
+            }
+        }
+        assertEquals(15, server.requestCount)
     }
 
     @Test fun selectEncodesOneSegmentAndJson() = runBlocking {
