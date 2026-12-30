@@ -286,12 +286,11 @@ class DashboardUiTest {
             assertTrue(height.value > 0f && height.value < 1f)
             compose.mainClock.advanceTimeBy(1000)
             assertEquals(1f, height.value, .001f)
-            peak.intValue = 200
-            compose.mainClock.advanceTimeBy(1000)
-            assertEquals(.5f, height.value, .001f)
         } finally {
             compose.mainClock.autoAdvance = true
         }
+        compose.runOnIdle { peak.intValue = 200 }
+        compose.runOnIdle { assertEquals(.5f, height.value, .001f) }
     }
 
     @Test fun multiProviderSummaryAndPublicNetworkResults() {
