@@ -38,7 +38,7 @@ internal fun SubscriptionsPage(state: Dashboard, scroll: LazyListState) {
             when {
                 state.subscriptionError != null -> item { Hint(state.subscriptionError) }
                 subscriptions == null -> item { Hint("正在读取订阅…") }
-                subscriptions.isEmpty() -> item { EmptyState(R.drawable.ic_subscriptions, "暂无订阅") }
+                subscriptions.isEmpty() -> item { EmptyState(R.drawable.ic_cloud_download, "暂无订阅") }
                 else -> {
                     items(subscriptions) { provider -> ProviderCard(provider) }
                     if (total != null) item("summary") {

@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 internal enum class Page(val title: String, private val filled: Int, private val outline: Int) {
     HOME("概览", R.drawable.ic_overview, R.drawable.ic_overview_outline),
     PROXIES("代理", R.drawable.ic_proxy, R.drawable.ic_proxy_outline),
-    SUBSCRIPTIONS("订阅", R.drawable.ic_subscriptions, R.drawable.ic_subscriptions_outline),
+    SUBSCRIPTIONS("订阅", R.drawable.ic_cloud_download, R.drawable.ic_cloud_download_outline),
     SETTINGS("设置", R.drawable.ic_settings, R.drawable.ic_settings_outline);
 
     fun icon(selected: Boolean): Int = if (selected) filled else outline

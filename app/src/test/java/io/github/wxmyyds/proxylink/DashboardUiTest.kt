@@ -350,8 +350,8 @@ class DashboardUiTest {
     @Test fun navigationUsesDistinctRoundedIconsForSelectedDestinations() {
         assertEquals(listOf("概览", "代理", "订阅", "设置"), Page.entries.map { it.title })
         for (page in Page.entries) assertNotEquals(page.icon(true), page.icon(false))
-        assertEquals(R.drawable.ic_subscriptions, Page.SUBSCRIPTIONS.icon(true))
-        assertEquals(R.drawable.ic_subscriptions_outline, Page.SUBSCRIPTIONS.icon(false))
+        assertEquals(R.drawable.ic_cloud_download, Page.SUBSCRIPTIONS.icon(true))
+        assertEquals(R.drawable.ic_cloud_download_outline, Page.SUBSCRIPTIONS.icon(false))
     }
 
     @Test fun subscriptionPageDistinguishesLoadingFailureAndNoProviders() {

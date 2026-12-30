@@ -27,7 +27,7 @@ APK 启用 R8 代码压缩、优化、混淆与资源裁剪。CI 核对 mapping 
 
 |组件与官方规格|客户端检查点|
 |---|---|
-|[顶栏](https://m3.material.io/components/app-bars/specs) · [导航栏](https://m3.material.io/components/navigation-bar/specs) · [侧栏](https://m3.material.io/components/navigation-rail/specs)|大号灵活标题按页折叠；概览、代理、订阅、设置四个带标签的目的地。圆润图标未选中为空心，选中为实心。设置下的概览与日志二级页隐藏一级导航。600dp 以下用短导航栏，其余用折叠侧栏，不同时显示。|
+|[顶栏](https://m3.material.io/components/app-bars/specs) · [导航栏](https://m3.material.io/components/navigation-bar/specs) · [侧栏](https://m3.material.io/components/navigation-rail/specs)|大号灵活标题按页折叠；概览、代理、订阅、设置四个带标签的目的地。订阅使用 Cloud Download。圆润图标未选中为空心，选中为实心。设置下的概览与日志二级页隐藏一级导航。600dp 以下用短导航栏，其余用折叠侧栏，不同时显示。|
 |[列表](https://m3.material.io/components/lists/specs) · [菜单](https://m3.material.io/components/menus/specs)|组标题采用 titleSmall 和 primary，距组起始侧 16dp、距内容 8dp。分段行间隔 2dp，外角 16dp、内角 4dp，单项四角 16dp；整行打开单选菜单，当前值、选中语义和勾选一致。短屏菜单可滚动。只读行不伪造点击。|
 |[扩展浮动操作按钮](https://m3.material.io/components/extended-fab/guidelines)|仅订阅页展示，顶部显示加号和「添加订阅」，列表滚动后缩成加号，回顶展开。底部预留按钮空间，不遮住末项。占位阶段无写操作，辅助功能标记为不可用。|
 |[开关](https://m3.material.io/components/switch/guidelines)|整行切换，尾部开关只作状态指示。Android 12 以下禁用动态取色，不影响调色板和主题模式。|
