@@ -21,7 +21,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import java.math.MathContext
@@ -53,8 +52,8 @@ internal fun Overview(state: Dashboard, scroll: LazyListState, actions: Dashboar
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 700.dp
         LazyColumn(Modifier.fillMaxSize().testTag("overview"), state = scroll,
-            contentPadding = PaddingValues(16.dp, 6.dp, 16.dp, 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item("connections") { ConnectionsCard(state, wide) { actions.observe(Feed.OVERVIEW) } }
             item("network") { NetworkCard(state.network, actions::network) }
             if (state.subscriptions?.isEmpty() != true) {
@@ -67,19 +66,18 @@ internal fun Overview(state: Dashboard, scroll: LazyListState, actions: Dashboar
 
 @Composable
 internal fun OverviewCard(
-    title: String, icon: Int, trailing: (@Composable () -> Unit)? = null,
+    title: String, trailing: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(containerColor = colors.surfaceBright, contentColor = colors.onSurface)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Glyph(icon, color = colors.primary, size = 20.dp)
-                SectionTitle(title, Modifier.weight(1f))
-                trailing?.invoke()
-            }
-            content()
+    Column {
+        Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            SectionTitle(title, Modifier.weight(1f))
+            if (trailing != null) Box(Modifier.padding(bottom = 8.dp)) { trailing() }
+        }
+        Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
+            colors = CardDefaults.cardColors(containerColor = colors.surfaceBright, contentColor = colors.onSurface)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
         }
     }
 }
@@ -98,7 +96,7 @@ private fun ConnectionsCard(state: Dashboard, wide: Boolean, onRetry: () -> Unit
         latest == null -> "等待流量数据"
         else -> "实时流量"
     }
-    OverviewCard("连接", R.drawable.ic_activity, trailing = { Hint(status) }) {
+    OverviewCard("连接", trailing = { Hint(status) }) {
         val rates: @Composable RowScope.() -> Unit = {
             RateCard(Modifier.weight(1f), false, state.traffic.map { it.up }, latest?.upTotal ?: gauge?.upload)
             RateCard(Modifier.weight(1f), true, state.traffic.map { it.down }, latest?.downTotal ?: gauge?.download)

@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun SubscriptionCard(subscriptions: List<SubscriptionUsage>?, error: String?) {
-    OverviewCard("机场订阅用量", R.drawable.ic_usage) {
+    OverviewCard("机场订阅用量") {
         when {
             error != null -> Hint(error)
             subscriptions == null -> Hint("正在读取订阅用量…")

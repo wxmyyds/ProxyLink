@@ -24,7 +24,7 @@ internal fun StatisticsCard(view: HistoryView, error: String?, actions: Dashboar
     val group = view.dimension
     val interval = view.cleanup
     val sum = remember(view.rows) { view.rows.values.reduceOrNull { a, b -> a + b } }
-    OverviewCard("连接统计", R.drawable.ic_stats, trailing = {
+    OverviewCard("连接统计", trailing = {
         TextButton({ confirming = true }, enabled = view.since != 0L) { Text("清空") }
     }) {
         if (error != null) Hint(error)

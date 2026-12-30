@@ -18,6 +18,9 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -35,6 +38,18 @@ internal fun rowShapes(index: Int, count: Int): ListItemShapes {
 }
 
 @Composable
+private fun rowColors(container: Color): ListItemColors {
+    val colors = MaterialTheme.colorScheme
+    return ListItemDefaults.segmentedColors(
+        containerColor = container, disabledContainerColor = container, selectedContainerColor = container,
+        contentColor = colors.onSurface, leadingContentColor = colors.onSurfaceVariant,
+        supportingContentColor = colors.onSurfaceVariant, trailingContentColor = colors.onSurfaceVariant,
+        selectedContentColor = colors.onSurface, selectedLeadingContentColor = colors.onSurfaceVariant,
+        selectedSupportingContentColor = colors.onSurfaceVariant,
+    )
+}
+
+@Composable
 internal fun SegmentedRow(
     title: String, index: Int, count: Int, onClick: () -> Unit,
     modifier: Modifier = Modifier, enabled: Boolean = true,
@@ -42,24 +57,47 @@ internal fun SegmentedRow(
     leading: (@Composable () -> Unit)? = null,
     supporting: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    groupTitle: Boolean = false,
 ) {
-    val colors = MaterialTheme.colorScheme
     SegmentedListItem(
         onClick = onClick, modifier = modifier.fillMaxWidth(), enabled = enabled,
         shapes = rowShapes(index, count), verticalAlignment = Alignment.CenterVertically,
-        colors = ListItemDefaults.segmentedColors(
-            containerColor = container, disabledContainerColor = container,
-            contentColor = colors.onSurface, leadingContentColor = colors.onSurfaceVariant,
-            supportingContentColor = colors.onSurfaceVariant, trailingContentColor = colors.onSurfaceVariant,
-        ),
+        colors = rowColors(container),
         leadingContent = leading, supportingContent = supporting, trailingContent = trailing,
-    ) { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+    ) {
+        if (groupTitle) SectionTitle(title, inset = 0.dp)
+        else Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+internal fun SwitchRow(
+    title: String, index: Int, count: Int, checked: Boolean, enabled: Boolean,
+    icon: Int, summary: String, onChange: (Boolean) -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    SegmentedListItem(
+        checked = checked, enabled = enabled, onCheckedChange = {
+            haptic.performHapticFeedback(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+            onChange(it)
+        },
+        modifier = Modifier.fillMaxWidth().semantics { role = Role.Switch },
+        shapes = rowShapes(index, count), colors = rowColors(MaterialTheme.colorScheme.surfaceBright),
+        verticalAlignment = Alignment.CenterVertically,
+        leadingContent = { Glyph(icon) }, supportingContent = { Text(summary) },
+        trailingContent = {
+            Switch(checked, onCheckedChange = null, enabled = enabled, thumbContent = {
+                Glyph(if (checked) R.drawable.ic_check else R.drawable.ic_close, size = SwitchDefaults.IconSize)
+            })
+        },
+    ) { Text(title) }
 }
 
 @Composable
 internal fun <T> ChoiceRow(
     title: String, index: Int, count: Int, options: List<T>, selected: T, label: (T) -> String,
-    supporting: (@Composable () -> Unit)? = null, onSelect: (T) -> Unit,
+    supporting: (@Composable () -> Unit)? = null, leading: (@Composable () -> Unit)? = null,
+    container: Color = MaterialTheme.colorScheme.surfaceContainer, onSelect: (T) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf<IntOffset?>(null) }
@@ -73,8 +111,7 @@ internal fun <T> ChoiceRow(
                     anchor = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position.round()
                 }
             }.onPreviewKeyEvent { anchor = null; false },
-            container = MaterialTheme.colorScheme.surfaceContainer,
-            supporting = supporting,
+            container = container, leading = leading, supporting = supporting,
             trailing = {
                 Text(label(selected), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)

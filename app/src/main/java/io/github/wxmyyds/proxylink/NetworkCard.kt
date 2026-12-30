@@ -21,11 +21,11 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun NetworkCard(state: NetworkState, request: (NetworkRequest) -> Unit) {
-    OverviewCard("网络信息", R.drawable.ic_globe) {
+    OverviewCard("网络信息") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("HTTPS 延迟", style = MaterialTheme.typography.titleSmall)
-                Hint("最小 / 平均 / 最大 · ms")
+                SectionTitle("HTTPS 延迟")
+                Box(Modifier.padding(start = 16.dp)) { Hint("最小 / 平均 / 最大 · ms") }
             }
             ActionIcon(R.drawable.ic_speed, "检测延迟", enabled = !state.measuring, tonal = true) {
                 request(NetworkRequest.Measure)
@@ -44,7 +44,7 @@ internal fun NetworkCard(state: NetworkState, request: (NetworkRequest) -> Unit)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("公共出口", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            SectionTitle("公共出口", Modifier.weight(1f).padding(top = 8.dp))
             if (state.exits.any { it.result is ExitResult.Success }) {
                 TextButton(onClick = { request(NetworkRequest.ToggleVisibility) }) {
                     Text(if (state.reveal) "隐藏 IP" else "查看 IP")

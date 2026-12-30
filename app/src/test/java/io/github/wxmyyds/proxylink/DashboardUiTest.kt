@@ -3,7 +3,10 @@ package io.github.wxmyyds.proxylink
 import android.content.ComponentName
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
+import com.materialkolor.PaletteStyle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
@@ -54,11 +57,20 @@ class DashboardUiTest {
         override fun choose(group: Group, node: String) { chosen = node }
         override fun upgrade(target: Update) { update = target }
         override fun refresh() = Unit
-        override fun connect(secret: String) = Unit
+        val appearance = mutableStateOf(Appearance())
+        var connectedPort: Int? = null
+        var usedKey = false
+        override fun connect(port: Int, secret: String) {
+            connectedPort = port
+            usedKey = secret.isNotEmpty()
+        }
+        override fun setAppearance(value: Appearance) { appearance.value = value }
         override fun clearLogs() = Unit
     }
 
     private val actions = Actions()
+    private val light = Appearance(mode = ThemeMode.LIGHT)
+    private val dark = Appearance(mode = ThemeMode.DARK)
     private val nodes = listOf("北岸 01", "北岸 02", "晴空 01", "晴空 02", "星港 01", "星港 02")
     private val sample = Dashboard(
         version = "v1.0.0",
@@ -88,9 +100,13 @@ class DashboardUiTest {
         store.save(book.archive())
         val reopened = ConnectionHistory(HistoryStore(folder).load())
         assertEquals(book.view(), reopened.view())
+        val other = HistoryStore(folder, 9091)
+        assertTrue(ConnectionHistory(other.load()).view().rows.isEmpty())
+        other.save(book.archive())
         reopened.clear()
         store.save(reopened.archive())
         assertTrue(ConnectionHistory(store.load()).view().rows.isEmpty())
+        assertEquals(book.view(), ConnectionHistory(other.load()).view())
     }
 
     @Test fun brandPaletteUsesBrightCardsOnTintedPage() {
@@ -99,6 +115,72 @@ class DashboardUiTest {
             assertEquals(colors.surfaceContainer, colors.background)
             assertTrue(colors.surfaceBright.luminance() > colors.background.luminance())
         }
+    }
+
+    @Test fun clientPreferencesRoundTripSeparatelyFromCredentials() {
+        val prefs = ClientSettings(compose.activity)
+        assertEquals(DEFAULT_PORT, prefs.port)
+        assertEquals(Appearance(), prefs.appearance)
+        val choice = Appearance(true, PaletteStyle.FruitSalad, ThemeMode.DARK)
+        prefs.appearance = choice
+        prefs.port = 19090
+        val reopened = ClientSettings(compose.activity)
+        assertEquals(19090, reopened.port)
+        assertEquals(choice, reopened.appearance)
+        assertEquals(setOf("port", "dynamic", "palette", "mode"),
+            compose.activity.getSharedPreferences("client-settings", 0).all.keys)
+    }
+
+    @Test fun palettesAndThemeModesWorkInBothSystemModes() {
+        for (systemDark in listOf(true, false)) {
+            assertEquals(systemDark, ThemeMode.SYSTEM.isDark(systemDark))
+            assertFalse(ThemeMode.LIGHT.isDark(systemDark))
+            assertTrue(ThemeMode.DARK.isDark(systemDark))
+            for (style in PaletteStyle.entries) {
+                val scheme = proxyLinkColors(systemDark, style)
+                assertEquals(scheme.surfaceContainer, scheme.background)
+                assertEquals(systemDark, scheme.background.luminance() < .5f)
+            }
+        }
+    }
+
+    @Test fun appearanceAppliesWithoutAControllerAndDoesNotRestartNetworkChecks() {
+        var renderedDark = false
+        compose.setContent {
+            val appearance = actions.appearance.value
+            ProxyLinkTheme(appearance) {
+                renderedDark = MaterialTheme.colorScheme.background.luminance() < .5f
+                DashboardScreen(Dashboard(appearance = appearance), actions)
+            }
+        }
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("动态取色").assertIsOff().performClick()
+        compose.onNodeWithText("动态取色").assertIsOn()
+        compose.onNodeWithText("调色板").performClick()
+        compose.onNode(hasText("Tonal Spot") and isSelected()).assertIsDisplayed()
+        compose.onNodeWithText("Expressive").performClick()
+        compose.onNodeWithText("主题模式").performClick()
+        compose.onNodeWithText("深色").performClick()
+        compose.waitForIdle()
+        assertTrue(renderedDark)
+        assertEquals(Appearance(true, PaletteStyle.Expressive, ThemeMode.DARK), actions.appearance.value)
+        preview("settings-dark")
+        compose.onNodeWithText("主题模式").performClick()
+        compose.onNodeWithText("浅色").performClick()
+        compose.waitForIdle()
+        assertFalse(renderedDark)
+        assertEquals(listOf(true, false), actions.networkLifecycle)
+        assertNull(actions.connectedPort)
+    }
+
+    @Test @Config(sdk = [30])
+    fun legacyAndroidDisablesWallpaperOnly() {
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample, actions) } }
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("动态取色").assertIsOff().assertIsNotEnabled()
+        compose.onNodeWithText("需要 Android 12 或更高版本").assertIsDisplayed()
+        compose.onNodeWithText("调色板").assertIsEnabled()
+        compose.onNodeWithText("主题模式").assertIsEnabled()
     }
 
     private fun preview(name: String) {
@@ -120,7 +202,7 @@ class DashboardUiTest {
     }
 
     @Test fun navigateFilterAndRequireConfirmation() {
-        compose.setContent { ProxyLinkTheme(dark = false) { DashboardScreen(sample, actions) } }
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample, actions) } }
         compose.onNodeWithText("实时流量").assertIsDisplayed()
         assertEquals(Feed.OVERVIEW, actions.feed)
         assertEquals(listOf(true), actions.networkLifecycle)
@@ -148,16 +230,20 @@ class DashboardUiTest {
         compose.onNodeWithContentDescription("暂停日志").performClick()
         compose.onNodeWithContentDescription("继续日志").assertIsDisplayed()
         assertNull(actions.feed)
-        compose.onNodeWithText("管理").performClick()
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("管理").assertDoesNotExist()
+        compose.onNodeWithText("个性化").assertIsDisplayed()
+        preview("settings")
+        compose.onNodeWithTag("settings").performScrollToIndex(1)
         compose.onNodeWithText("刷新").assertIsDisplayed()
-        compose.onNodeWithText("设置密钥").performClick()
-        compose.onNode(hasSetTextAction()).assertIsDisplayed()
+        compose.onNodeWithTag("controller-port").assertIsDisplayed()
+        compose.onNodeWithTag("controller-secret").performTextInput("a b")
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("更新面板").assertIsNotEnabled()
-        preview("manage-key")
+        compose.onNodeWithText("刷新").assertIsNotEnabled()
         compose.onNodeWithText("取消").performClick()
         compose.onNodeWithText("更新核心").performScrollTo().assertIsDisplayed().assertIsEnabled()
-        preview("manage")
+        preview("settings-controller")
         assertEquals(1, BuildConfig.VERSION_CODE)
         assertTrue(BuildConfig.VERSION_NAME.matches(Regex("test-[0-9a-f]{7}")))
         compose.onNodeWithText(BuildConfig.VERSION_NAME).performScrollTo().assertIsDisplayed()
@@ -172,7 +258,7 @@ class DashboardUiTest {
     @Test
     @Config(qualifiers = "zh-rCN-w840dp-h900dp-port-mdpi")
     fun wideDarkOverviewAndProxySearchAreIndependent() {
-        compose.setContent { ProxyLinkTheme(dark = true) { DashboardScreen(sample, actions) } }
+        compose.setContent { ProxyLinkTheme(dark) { DashboardScreen(sample, actions) } }
         compose.onNodeWithText("默认线路").assertDoesNotExist()
         compose.onNodeWithText("网络布局").assertDoesNotExist()
         preview("overview-wide-dark")
@@ -204,7 +290,7 @@ class DashboardUiTest {
     }
 
     @Test fun overviewIsReadOnlyAndShowsRealSectionsInsteadOfShortcuts() {
-        compose.setContent { ProxyLinkTheme(dark = false) { DashboardScreen(sample, actions) } }
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample, actions) } }
         val list = compose.onNodeWithTag("overview")
         compose.onNodeWithText("连接").assertIsDisplayed()
         compose.onNodeWithText("快捷切换").assertDoesNotExist()
@@ -257,7 +343,7 @@ class DashboardUiTest {
     }
 
     @Test fun selectingTheCurrentExitApiClosesTheMenuWithoutRequesting() {
-        compose.setContent { ProxyLinkTheme(dark = false) { DashboardScreen(sample, actions) } }
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample, actions) } }
         compose.onNodeWithTag("overview").performScrollToIndex(1)
         val row = compose.onNodeWithText("出口 1")
         row.performScrollTo().assertHeightIsAtLeast(48.dp).performTouchInput { click() }
@@ -279,7 +365,7 @@ class DashboardUiTest {
         lateinit var height: State<Float>
         compose.mainClock.autoAdvance = false
         try {
-            compose.setContent { ProxyLinkTheme(dark = false) {
+            compose.setContent { ProxyLinkTheme(light) {
                 height = animatedLatencyBar(100, peak.intValue)
             } }
             compose.mainClock.advanceTimeBy(48)
@@ -301,7 +387,7 @@ class DashboardUiTest {
                 ExitSlot(ExitApi.IPSB, parseExit(ExitApi.IPSB, """{"ip":"2001:db8::10","country":"示例"}"""))))
         val data = sample.copy(network = network, subscriptions = sample.subscriptions.orEmpty() +
             SubscriptionUsage("示例订阅 2", 75L shl 30, 100L shl 30))
-        compose.setContent { ProxyLinkTheme(dark = true) { DashboardScreen(data, actions) } }
+        compose.setContent { ProxyLinkTheme(dark) { DashboardScreen(data, actions) } }
         val list = compose.onNodeWithTag("overview")
         list.performScrollToIndex(2)
         compose.onNodeWithText("58.5%").assertIsDisplayed()
@@ -319,7 +405,7 @@ class DashboardUiTest {
     }
 
     @Test fun missingMetricsAndZeroConnectionsAreDistinct() {
-        compose.setContent { ProxyLinkTheme(dark = true) {
+        compose.setContent { ProxyLinkTheme(dark) {
             DashboardScreen(Dashboard(version = "v1", resources = listOf(Resources(0, null, null)),
                 subscriptions = emptyList()), actions)
         } }
@@ -333,10 +419,15 @@ class DashboardUiTest {
         compose.onNodeWithText("0 B").assertDoesNotExist()
     }
 
-    @Test fun invalidSecretReplacesTheHintAndBlocksConnecting() {
-        compose.setContent { ProxyLinkTheme(dark = false) { DashboardScreen(Dashboard(), actions) } }
-        compose.onNodeWithText("设置密钥").performClick()
-        val field = compose.onNode(hasSetTextAction())
+    @Test fun controllerFieldsValidateBeforeConnectingAndResetDraft() {
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(Dashboard(), actions) } }
+        val port = compose.onNodeWithTag("controller-port")
+        val field = compose.onNodeWithTag("controller-secret")
+        compose.onNodeWithText("127.0.0.1:9090").assertIsDisplayed()
+        port.performTextReplacement("65536")
+        compose.onNodeWithText("请输入 1–65535", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("连接").assertIsNotEnabled()
+        port.performTextReplacement("9091")
         val hint = compose.onNodeWithText("未启用鉴权", substring = true)
         hint.assertIsDisplayed()
         field.performTextInput("a b")
@@ -347,17 +438,24 @@ class DashboardUiTest {
         hint.assertIsDisplayed()
         compose.onNodeWithText("连接").assertIsEnabled()
         compose.onNodeWithText("取消").performClick()
-        field.assertDoesNotExist()
-        compose.onNodeWithText("设置密钥").assertIsDisplayed()
+        assertNull(actions.connectedPort)
+        port.assert(hasText("9090"))
+        port.performTextReplacement("9092")
+        field.performTextInput("test-only")
+        compose.onNodeWithText("连接").performClick()
+        compose.waitForIdle()
+        assertEquals(9092, actions.connectedPort)
+        assertTrue(actions.usedKey)
+        compose.onNodeWithText("取消").assertDoesNotExist()
     }
 
     @Test fun authErrorOffersPairingInsteadOfFakeMetrics() {
         compose.setContent {
-            ProxyLinkTheme(dark = true) {
+            ProxyLinkTheme(dark) {
                 DashboardScreen(Dashboard(message = "鉴权失败，请设置控制器密钥"), actions)
             }
         }
-        compose.onNodeWithText("设置密钥").assertIsDisplayed()
+        compose.onNodeWithTag("controller-secret").assertIsDisplayed()
         compose.onNodeWithText("实时流量").assertDoesNotExist()
         assertNull(actions.feed)
         assertEquals(listOf(true), actions.networkLifecycle)

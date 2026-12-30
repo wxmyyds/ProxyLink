@@ -143,7 +143,7 @@ private fun GroupHeader(group: Group, node: Node?, expanded: Boolean, index: Int
     val angle by animateFloatAsState(if (expanded) -90f else 90f,
         MaterialTheme.motionScheme.defaultSpatialSpec(), label = "expand")
     SegmentedRow(
-        group.name, index, count, onClick,
+        group.name, index, count, onClick, groupTitle = true,
         modifier = modifier.semantics { stateDescription = if (expanded) "已展开" else "已收起" },
         supporting = {
             val current = group.current.ifBlank { "未选择" }

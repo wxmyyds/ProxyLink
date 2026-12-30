@@ -23,7 +23,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -32,7 +31,7 @@ import kotlinx.coroutines.launch
 
 private enum class Page(val title: String, val icon: Int) {
     HOME("概览", R.drawable.ic_overview), PROXIES("代理", R.drawable.ic_proxy),
-    LOGS("日志", R.drawable.ic_logs), MANAGE("管理", R.drawable.ic_manage),
+    LOGS("日志", R.drawable.ic_logs), SETTINGS("设置", R.drawable.ic_settings),
 }
 
 @Composable
@@ -43,7 +42,6 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     LaunchedEffect(page) { focus.clearFocus() }
     val scope = rememberCoroutineScope()
     val navigate: (Page) -> Unit = { target -> scope.launch { pager.animateScrollToPage(target.ordinal) } }
-    var pairing by remember(page) { mutableStateOf(false) }
     var paused by rememberSaveable { mutableStateOf(false) }
     val proxies = rememberProxyBrowser()
     val overviewScroll = rememberLazyListState()
@@ -75,9 +73,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     LaunchedEffect(state.message) {
         if (state.message.isNotEmpty() && state.version != null) messages.showSnackbar(state.message)
     }
-    BackHandler(pairing || page != Page.HOME) {
-        if (pairing) pairing = false else navigate(Page.HOME)
-    }
+    BackHandler(page != Page.HOME) { navigate(Page.HOME) }
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.background).imePadding()) {
         val wide = maxWidth >= 600.dp
         Row {
@@ -119,19 +115,16 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                     HorizontalPager(pager, Modifier.widthIn(max = 960.dp).fillMaxSize(),
                         verticalAlignment = Alignment.Top) { index ->
                         val current = Page.entries[index]
-                        val editor: (@Composable () -> Unit)? = if (pairing && current == page) ({
-                            SecretEditor(onDismiss = { pairing = false }) {
-                                pairing = false
-                                proxies.reset()
-                                actions.connect(it)
-                            }
-                        }) else null
                         when {
-                            state.version == null && current != Page.MANAGE -> ConnectionPrompt(state, actions, editor) { pairing = true }
+                            current == Page.SETTINGS || state.version == null -> SettingsPage(
+                                state, actions, connectionOnly = current != Page.SETTINGS, active = current == page,
+                            ) { port, secret ->
+                                proxies.reset()
+                                actions.connect(port, secret)
+                            }
                             current == Page.HOME -> Overview(state, overviewScroll, actions)
                             current == Page.PROXIES -> ProxyPage(state, proxies, actions::choose)
-                            current == Page.LOGS -> LogsPage(state, actions, logScroll, paused) { paused = !paused }
-                            else -> ManagePage(state, actions, editor) { pairing = true }
+                            else -> LogsPage(state, actions, logScroll, paused) { paused = !paused }
                         }
                     }
                 }
@@ -168,8 +161,10 @@ internal fun ActionIcon(icon: Int, label: String, enabled: Boolean = true, tonal
 }
 
 @Composable
-internal fun SectionTitle(title: String, modifier: Modifier = Modifier) {
-    Text(title, modifier, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+internal fun SectionTitle(title: String, modifier: Modifier = Modifier, inset: Dp = 16.dp) {
+    Text(title, modifier.padding(start = inset, bottom = 8.dp).semantics { heading() },
+        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+        maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable

@@ -26,6 +26,29 @@ class ControllerTest {
 
     @After fun teardown() = server.shutdown()
 
+    @Test fun controllerPortsAcceptOnlyDecimalValuesInRange() {
+        assertEquals(1, parseControllerPort("1"))
+        assertEquals(65535, parseControllerPort("65535"))
+        for (text in listOf("", "0", "+80", "-1", "65536", " 80", "９０", "80/", "localhost:80", "1234567890123")) {
+            assertNull(parseControllerPort(text))
+        }
+    }
+
+    @Test fun newControllerDoesNotReuseThePreviousBearerHeader() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"version":"v1"}"""))
+        api.version()
+        assertNotNull(server.takeRequest().getHeader("Authorization"))
+        val other = MockWebServer()
+        other.start(InetAddress.getByName("127.0.0.1"), 0)
+        try {
+            other.enqueue(MockResponse().setBody("""{"version":"v2"}"""))
+            assertEquals("v2", Controller("", other.port).version())
+            assertNull(other.takeRequest().getHeader("Authorization"))
+        } finally {
+            other.shutdown()
+        }
+    }
+
     @Test fun groupsKeepConfiguredOrderAndAutomaticStrategiesReadOnly() = runBlocking {
         server.enqueue(MockResponse().setBody("""{"version":"v1"}"""))
         server.enqueue(MockResponse().setBody("""{"proxies":{

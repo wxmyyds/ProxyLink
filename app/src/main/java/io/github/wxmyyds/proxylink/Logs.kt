@@ -52,11 +52,11 @@ internal fun LogsPage(state: Dashboard, actions: DashboardActions, scroll: LazyL
                 else -> colors.primary
             })
             Spacer(Modifier.width(8.dp))
-            Text(when {
+            SectionTitle(when {
                 paused -> "已暂停"
                 state.logError != null -> "日志流中断"
                 else -> "实时日志"
-            } + " · ${results.size}", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+            } + " · ${results.size}", Modifier.weight(1f).padding(top = 8.dp), inset = 0.dp)
             ActionIcon(R.drawable.ic_refresh, "重连日志", enabled = !paused) { actions.observe(Feed.LOGS) }
             ActionIcon(R.drawable.ic_clear, "清空日志", enabled = state.logs.isNotEmpty(), onClick = actions::clearLogs)
             ActionIcon(if (paused) R.drawable.ic_play else R.drawable.ic_pause,

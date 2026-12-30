@@ -2,33 +2,41 @@
 
 package io.github.wxmyyds.proxylink
 
+import android.graphics.Color.TRANSPARENT
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.colorResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamicColorScheme
 import com.materialkolor.dynamiccolor.ColorSpec
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 class MainActivity : ComponentActivity() {
     private val model: DashboardModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
-            ProxyLinkTheme {
-                val state by model.state.collectAsStateWithLifecycle()
+            val state by model.state.collectAsStateWithLifecycle()
+            ProxyLinkTheme(state.appearance) { dark ->
+                LaunchedEffect(dark) {
+                    val bars = SystemBarStyle.auto(TRANSPARENT, TRANSPARENT) { dark }
+                    enableEdgeToEdge(bars, bars)
+                }
                 DashboardScreen(state, model)
             }
         }
@@ -36,17 +44,26 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-internal fun ProxyLinkTheme(
-    dark: Boolean = isSystemInDarkTheme(),
-    content: @Composable () -> Unit,
-) {
-    val colors = remember(dark) { proxyLinkColors(dark) }
-    MaterialExpressiveTheme(colorScheme = colors, content = content)
+internal fun ProxyLinkTheme(appearance: Appearance, content: @Composable (Boolean) -> Unit) {
+    val dark = appearance.mode.isDark(isSystemInDarkTheme())
+    val seed = if (appearance.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        colorResource(android.R.color.system_accent1_500)
+    } else BrandSeed
+    val colors = remember(dark, seed, appearance.palette) { proxyLinkColors(dark, appearance.palette, seed) }
+    MaterialExpressiveTheme(colorScheme = colors) { content(dark) }
 }
 
-internal fun proxyLinkColors(dark: Boolean): ColorScheme {
-    // ColdFront's default palette and surface layering, independent of wallpaper.
-    val palette = dynamicColorScheme(seedColor = Color(0xFF595A9E), isDark = dark,
-        style = PaletteStyle.TonalSpot, contrastLevel = 0.0, specVersion = ColorSpec.SpecVersion.SPEC_2025)
-    return palette.copy(background = palette.surfaceContainer, onBackground = palette.onSurface)
+private val BrandSeed = Color(0xFF595A9E)
+
+internal fun proxyLinkColors(dark: Boolean, style: PaletteStyle = PaletteStyle.TonalSpot,
+                             seed: Color = BrandSeed): ColorScheme {
+    // Like ColdFront, use the 2025 spec only for the four variants it defines.
+    val spec = when (style) {
+        PaletteStyle.TonalSpot, PaletteStyle.Neutral, PaletteStyle.Vibrant, PaletteStyle.Expressive ->
+            ColorSpec.SpecVersion.SPEC_2025
+        else -> ColorSpec.SpecVersion.SPEC_2021
+    }
+    val colors = dynamicColorScheme(seedColor = seed, isDark = dark, style = style,
+        contrastLevel = 0.0, specVersion = spec)
+    return colors.copy(background = colors.surfaceContainer, onBackground = colors.onSurface)
 }
