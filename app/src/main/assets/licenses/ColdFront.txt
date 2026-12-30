@@ -1,4 +1,4 @@
-ColdFront — MD3E theme and app bar reference
+ColdFront — MD3E theme, app bar, segmented list and menu reference
 
 MIT License
 

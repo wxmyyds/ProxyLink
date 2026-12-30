@@ -56,7 +56,6 @@ internal fun Overview(state: Dashboard, scroll: LazyListState, actions: Dashboar
             contentPadding = PaddingValues(16.dp, 6.dp, 16.dp, 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item("connections") { ConnectionsCard(state, wide) { actions.observe(Feed.OVERVIEW) } }
-            item("topology") { TopologyCard(state.paths, state.resources.lastOrNull()?.connections) }
             if (state.subscriptions?.isEmpty() != true) {
                 item("usage") { SubscriptionCard(state.subscriptions, state.subscriptionError) }
             }
@@ -67,14 +66,18 @@ internal fun Overview(state: Dashboard, scroll: LazyListState, actions: Dashboar
 }
 
 @Composable
-internal fun OverviewCard(title: String, icon: Int, detail: String? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun OverviewCard(
+    title: String, icon: Int, trailing: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = colors.surfaceBright) {
+    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceBright, contentColor = colors.onSurface)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Glyph(icon, color = colors.primary, size = 20.dp)
                 SectionTitle(title, Modifier.weight(1f))
-                if (detail != null) Hint(detail)
+                trailing?.invoke()
             }
             content()
         }
@@ -95,7 +98,7 @@ private fun ConnectionsCard(state: Dashboard, wide: Boolean, onRetry: () -> Unit
         latest == null -> "等待流量数据"
         else -> "实时流量"
     }
-    OverviewCard("连接", R.drawable.ic_activity, status) {
+    OverviewCard("连接", R.drawable.ic_activity, trailing = { Hint(status) }) {
         val rates: @Composable RowScope.() -> Unit = {
             RateCard(Modifier.weight(1f), false, state.traffic.map { it.up }, latest?.upTotal ?: gauge?.upload)
             RateCard(Modifier.weight(1f), true, state.traffic.map { it.down }, latest?.downTotal ?: gauge?.download)
@@ -119,7 +122,7 @@ private fun ConnectionsCard(state: Dashboard, wide: Boolean, onRetry: () -> Unit
 
 @Composable
 private fun ConnectionCount(modifier: Modifier, state: Dashboard) {
-    Surface(modifier, shape = RoundedCornerShape(21.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+    Surface(modifier, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("活动连接", style = MaterialTheme.typography.labelLarge)
@@ -134,7 +137,7 @@ private fun ConnectionCount(modifier: Modifier, state: Dashboard) {
 @Composable
 private fun RateCard(modifier: Modifier, download: Boolean, samples: List<Long>, total: Long?) {
     val colors = MaterialTheme.colorScheme
-    Surface(modifier, shape = RoundedCornerShape(21.dp),
+    Surface(modifier, shape = MaterialTheme.shapes.large,
         color = if (download) colors.primaryContainer else colors.tertiaryContainer) {
         Column(Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {

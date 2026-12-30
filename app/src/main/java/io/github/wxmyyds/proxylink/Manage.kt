@@ -4,8 +4,6 @@ package io.github.wxmyyds.proxylink
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -16,12 +14,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun ConnectionPrompt(state: Dashboard, actions: DashboardActions, pair: () -> Unit) {
+internal fun ConnectionPrompt(state: Dashboard, actions: DashboardActions,
+                              editor: (@Composable () -> Unit)?, pair: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         item {
             if (state.busy) LoadingIndicator(Modifier.size(64.dp))
-            else Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+            else Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.primaryContainer) {
                 Glyph(R.drawable.ic_link, modifier = Modifier.padding(20.dp), size = 40.dp)
             }
             Spacer(Modifier.height(20.dp))
@@ -29,33 +28,36 @@ internal fun ConnectionPrompt(state: Dashboard, actions: DashboardActions, pair:
             Text("127.0.0.1:9090", Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (state.message.isNotBlank()) Text(state.message, Modifier.padding(vertical = 10.dp),
                 color = if (state.busy) LocalContentColor.current else MaterialTheme.colorScheme.error)
-            if (!state.busy) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(actions::refresh) { Text("重试") }
-                Button(pair) { Text("设置密钥") }
+            if (editor != null) editor()
+            else if (!state.busy) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(actions::refresh, shapes = ButtonDefaults.shapes()) { Text("重试") }
+                Button(pair, shapes = ButtonDefaults.shapes()) { Text("设置密钥") }
             }
         }
     }
 }
 
 @Composable
-internal fun ManagePage(state: Dashboard, actions: DashboardActions, pair: () -> Unit) {
+internal fun ManagePage(state: Dashboard, actions: DashboardActions,
+                        editor: (@Composable () -> Unit)?, pair: () -> Unit) {
     var confirmation by remember { mutableStateOf<Update?>(null) }
     val colors = MaterialTheme.colorScheme
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 6.dp, 16.dp, 24.dp)) {
         item {
-            Surface(shape = RoundedCornerShape(28.dp), color = colors.primaryContainer) {
-                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(shape = MaterialTheme.shapes.extraLarge, colors = CardDefaults.cardColors(
+                containerColor = if (editor == null) colors.primaryContainer else colors.surfaceBright)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionTitle("本机控制器")
                     Text("127.0.0.1:9090", style = MaterialTheme.typography.headlineSmall)
                     Text(state.version?.let { "核心版本  $it" } ?: state.message.ifBlank { "正在连接…" },
                         style = MaterialTheme.typography.bodyMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(pair, enabled = !state.busy) {
-                            Glyph(R.drawable.ic_key, size = 18.dp)
-                            Spacer(Modifier.width(8.dp))
+                    if (editor != null) editor() else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(pair, shapes = ButtonDefaults.shapes(), enabled = !state.busy) {
+                            Glyph(R.drawable.ic_key, size = ButtonDefaults.SmallIconSize)
+                            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                             Text("设置密钥")
                         }
-                        FilledTonalButton(actions::refresh, enabled = !state.busy) {
+                        FilledTonalButton(actions::refresh, shapes = ButtonDefaults.shapes(), enabled = !state.busy) {
                             Text(if (state.busy) "请稍候" else "刷新")
                         }
                     }
@@ -66,31 +68,16 @@ internal fun ManagePage(state: Dashboard, actions: DashboardActions, pair: () ->
         Update.entries.forEachIndexed { index, target ->
             val core = target == Update.CORE
             item {
-                Surface(shape = groupedShape(index, Update.entries.size), color = colors.surfaceBright) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Surface(shape = CircleShape, color = colors.surface) {
-                                Glyph(if (core) R.drawable.ic_chip else R.drawable.ic_globe,
-                                    modifier = Modifier.padding(11.dp), color = colors.primary)
-                            }
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                SectionTitle(if (core) "代理核心" else "Web 面板")
-                                Text(if (core) "由核心检查并安装新版本，重启期间网络可能短暂中断。"
-                                    else "更新控制器的网页资源，不影响模块管理页。",
-                                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                        FilledTonalButton(onClick = { confirmation = target }, modifier = Modifier.align(Alignment.End),
-                            enabled = state.version != null && !state.busy) {
-                            if (state.updating == target) {
-                                LoadingIndicator(Modifier.size(20.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("正在更新…")
-                            } else Text(if (core) "更新核心" else "更新面板")
-                        }
-                    }
-                }
-                Spacer(Modifier.height(3.dp))
+                if (index > 0) Spacer(Modifier.height(RowGap))
+                SegmentedRow(
+                    title = if (core) "更新核心" else "更新面板", index = index, count = Update.entries.size,
+                    onClick = { confirmation = target }, enabled = editor == null && state.version != null && !state.busy,
+                    leading = { Glyph(if (core) R.drawable.ic_chip else R.drawable.ic_globe) },
+                    trailing = {
+                        if (state.updating == target) LoadingIndicator(Modifier.size(24.dp))
+                        else Glyph(R.drawable.ic_right)
+                    },
+                )
             }
         }
         item {
@@ -107,9 +94,10 @@ internal fun ManagePage(state: Dashboard, actions: DashboardActions, pair: () ->
     AlertDialog(
         onDismissRequest = { confirmation = null },
         title = { Text(if (target == Update.CORE) "更新并重启核心？" else "更新 Web 面板？") },
-        text = { Text("操作由当前连接的服务执行，提交后不能通过关闭应用撤销。") },
+        text = { Text(if (target == Update.CORE) "更新后核心将重启，网络可能短暂中断。"
+            else "更新控制器的网页资源，不影响模块管理页。") },
         confirmButton = {
-            Button(onClick = { confirmation = null; actions.upgrade(target) },
+            TextButton(onClick = { confirmation = null; actions.upgrade(target) },
                 enabled = state.version != null && !state.busy) { Text("确认更新") }
         },
         dismissButton = { TextButton(onClick = { confirmation = null }) { Text("取消") } },
@@ -117,24 +105,23 @@ internal fun ManagePage(state: Dashboard, actions: DashboardActions, pair: () ->
 }
 
 @Composable
-internal fun SecretDialog(onDismiss: () -> Unit, onConnect: (String) -> Unit) {
+internal fun SecretEditor(onDismiss: () -> Unit, onConnect: (String) -> Unit) {
     var secret by remember { mutableStateOf("") }
     val valid = secret.all { it in '!'..'~' }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("控制器密钥") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("填写配置中的 secret，不含引号。未启用鉴权可留空。仅本次会话有效。")
-                OutlinedTextField(
-                    value = secret, onValueChange = { secret = it }, singleLine = true, isError = !valid,
-                    label = { Text("密钥") }, visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                )
-                if (!valid) Text("不能包含空格、换行或非 ASCII 字符", color = MaterialTheme.colorScheme.error)
-            }
-        },
-        confirmButton = { Button(onClick = { onConnect(secret) }, enabled = valid) { Text("连接") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = secret, onValueChange = { secret = it }, singleLine = true, isError = !valid,
+            modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
+            label = { Text("控制器密钥") },
+            supportingText = {
+                Text(if (valid) "未启用鉴权可留空。仅本次会话有效。" else "不能包含空格、换行或非 ASCII 字符")
+            },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        )
+        Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = onDismiss) { Text("取消") }
+            Button(onClick = { onConnect(secret) }, shapes = ButtonDefaults.shapes(), enabled = valid) { Text("连接") }
+        }
+    }
 }

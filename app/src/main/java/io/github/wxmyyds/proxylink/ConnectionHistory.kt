@@ -4,8 +4,10 @@ import okhttp3.HttpUrl
 import org.json.JSONObject
 
 // Port of zashboard's clash accessor, connections and conn-history. See assets/licenses/zashboard.txt.
-internal data class Route(val source: String, val rule: String, val entry: String, val exit: String)
-internal data class Connection(val route: Route, val destination: String, val process: String, val bytes: Totals)
+internal data class Connection(
+    val source: String, val destination: String, val process: String,
+    val outbound: String, val group: String, val bytes: Totals,
+)
 internal data class ConnectionFrame(
     val active: Map<String, Connection>, val upload: Long?, val download: Long?,
 )
@@ -14,11 +16,11 @@ internal enum class Dimension(val label: String) {
     SOURCE("来源 IP"), DESTINATION("目标"), PROCESS("进程"), OUTBOUND("出站节点"), GROUP("策略组");
 
     fun key(item: Connection) = when (this) {
-        SOURCE -> item.route.source
+        SOURCE -> item.source
         DESTINATION -> item.destination
         PROCESS -> item.process
-        OUTBOUND -> item.route.exit
-        GROUP -> item.route.entry
+        OUTBOUND -> item.outbound
+        GROUP -> item.group
     }.ifEmpty { "-" }
 }
 
@@ -74,13 +76,13 @@ internal fun connectionFrame(root: JSONObject): ConnectionFrame {
         val process = meta.field("process").ifEmpty {
             meta.field("processPath").substringAfterLast('/').substringAfterLast('\\')
         }
-        val payload = item.field("rulePayload")
-        val rule = item.field("rule") + if (payload.isEmpty()) "" else ": $payload"
         val chains = item.optJSONArray("chains")
         fun hop(index: Int) = (chains?.opt(index) as? String)?.takeUnless { "://" in it || '?' in it }?.take(256).orEmpty()
-        val route = Route(meta.field("sourceIP"), rule, hop((chains?.length() ?: 0) - 1), hop(0))
-        active[id] = Connection(route, domains.getOrPut(host) { domain(host) }, process,
-            Totals(1, item.counter("upload"), item.counter("download")))
+        active[id] = Connection(
+            source = meta.field("sourceIP"), destination = domains.getOrPut(host) { domain(host) }, process = process,
+            outbound = hop(0), group = hop((chains?.length() ?: 0) - 1),
+            bytes = Totals(1, item.counter("upload"), item.counter("download")),
+        )
     }
     return ConnectionFrame(active, root.counter("uploadTotal"), root.counter("downloadTotal"))
 }

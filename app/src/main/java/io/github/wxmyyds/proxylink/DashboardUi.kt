@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -42,7 +43,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     LaunchedEffect(page) { focus.clearFocus() }
     val scope = rememberCoroutineScope()
     val navigate: (Page) -> Unit = { target -> scope.launch { pager.animateScrollToPage(target.ordinal) } }
-    var pairing by remember { mutableStateOf(false) }
+    var pairing by remember(page) { mutableStateOf(false) }
     var paused by rememberSaveable { mutableStateOf(false) }
     val proxies = rememberProxyBrowser()
     val overviewScroll = rememberLazyListState()
@@ -69,17 +70,20 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     LaunchedEffect(state.message) {
         if (state.message.isNotEmpty() && state.version != null) messages.showSnackbar(state.message)
     }
-    BackHandler(page != Page.HOME) { navigate(Page.HOME) }
+    BackHandler(pairing || page != Page.HOME) {
+        if (pairing) pairing = false else navigate(Page.HOME)
+    }
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.background).imePadding()) {
-        val wide = maxWidth >= 680.dp
+        val wide = maxWidth >= 600.dp
         Row {
-            if (wide) NavigationRail(containerColor = colors.background) {
-                Spacer(Modifier.weight(1f))
+            if (wide) WideNavigationRail(
+                colors = WideNavigationRailDefaults.colors(containerColor = colors.background),
+                arrangement = Arrangement.Center,
+            ) {
                 Page.entries.forEach { item ->
-                    NavigationRailItem(page == item, { navigate(item) },
+                    WideNavigationRailItem(page == item, { navigate(item) }, railExpanded = false,
                         icon = { Glyph(item.icon) }, label = { Text(item.title) })
                 }
-                Spacer(Modifier.weight(1f))
             }
             Scaffold(
                 modifier = Modifier.weight(1f).nestedScroll(behavior.nestedScrollConnection),
@@ -110,29 +114,52 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                     HorizontalPager(pager, Modifier.widthIn(max = 960.dp).fillMaxSize(),
                         verticalAlignment = Alignment.Top) { index ->
                         val current = Page.entries[index]
+                        val editor: (@Composable () -> Unit)? = if (pairing && current == page) ({
+                            SecretEditor(onDismiss = { pairing = false }) {
+                                pairing = false
+                                proxies.reset()
+                                actions.connect(it)
+                            }
+                        }) else null
                         when {
-                            state.version == null && current != Page.MANAGE -> ConnectionPrompt(state, actions) { pairing = true }
+                            state.version == null && current != Page.MANAGE -> ConnectionPrompt(state, actions, editor) { pairing = true }
                             current == Page.HOME -> Overview(state, overviewScroll, actions)
                             current == Page.PROXIES -> ProxyPage(state, proxies, actions::choose)
                             current == Page.LOGS -> LogsPage(state, actions, logScroll, paused) { paused = !paused }
-                            else -> ManagePage(state, actions) { pairing = true }
+                            else -> ManagePage(state, actions, editor) { pairing = true }
                         }
                     }
                 }
             }
         }
     }
-    if (pairing) SecretDialog(onDismiss = { pairing = false }) {
-        pairing = false
-        proxies.reset()
-        actions.connect(it)
-    }
 }
 
 @Composable
 internal fun Glyph(id: Int, description: String? = null, modifier: Modifier = Modifier,
-                   size: Dp = 23.dp, color: Color = LocalContentColor.current) {
+                   size: Dp = 24.dp, color: Color = LocalContentColor.current) {
     Icon(painterResource(id), description, modifier.size(size), tint = color)
+}
+
+@Composable
+internal fun IconHint(label: String, content: @Composable () -> Unit) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        tooltip = { PlainTooltip { Text(label) } }, state = rememberTooltipState(), content = content,
+    )
+}
+
+@Composable
+internal fun ActionIcon(icon: Int, label: String, enabled: Boolean = true, tonal: Boolean = false,
+                        onClick: () -> Unit) {
+    IconHint(label) {
+        val shapes = IconButtonDefaults.shapes()
+        if (tonal) FilledTonalIconButton(onClick = onClick, enabled = enabled, shapes = shapes) {
+            Glyph(icon, label)
+        } else IconButton(onClick = onClick, enabled = enabled, shapes = shapes) {
+            Glyph(icon, label)
+        }
+    }
 }
 
 @Composable
@@ -148,9 +175,9 @@ internal fun SearchField(value: String, placeholder: String, onChange: (String) 
     val colors = MaterialTheme.colorScheme
     TextField(value, onChange, Modifier.fillMaxWidth(), singleLine = true, shape = CircleShape,
         placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = { Glyph(R.drawable.ic_search, size = 21.dp) },
+        leadingIcon = { Glyph(R.drawable.ic_search) },
         trailingIcon = if (value.isEmpty()) null else ({
-            IconButton({ onChange("") }) { Glyph(R.drawable.ic_close, "清空搜索") }
+            ActionIcon(R.drawable.ic_close, "清空搜索") { onChange("") }
         }),
         colors = TextFieldDefaults.colors(
             focusedContainerColor = colors.surfaceContainerHigh, unfocusedContainerColor = colors.surfaceBright,
@@ -170,7 +197,7 @@ internal fun EmptyState(icon: Int, text: String) {
 
 @Composable
 internal fun ConnectedOptions(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+    Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         labels.forEachIndexed { index, label ->
             ToggleButton(checked = index == selected, onCheckedChange = { onSelect(index) },
                 modifier = Modifier.weight(1f), shapes = when (index) {

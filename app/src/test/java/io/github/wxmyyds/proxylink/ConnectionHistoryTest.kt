@@ -12,19 +12,15 @@ class ConnectionHistoryTest {
          "chains":["DIRECT"],"rule":"Match","upload":0,"download":2}] }"""))
     private val idle = connectionFrame(JSONObject("""{"connections":null}"""))
 
-    @Test fun realChainsAndRulePayloadDriveLayeredLogWeightedLinks() {
-        val records = frame(10, 20).active.values.toList()
-        val proxy = Route("192.0.2.7", "RuleSet: sample-rule", "group", "node")
-        val direct = Route("192.0.2.7", "Match", "DIRECT", "DIRECT")
-        assertEquals(listOf(proxy, direct), records.map { it.route })
-        val edges = topology(mapOf(proxy to 9, direct to 1, proxy.copy(exit = "") to 50))
-        assertEquals(5, edges.size)
-        assertEquals(10f, edges.first().weight, 0.001f)
-        assertTrue(edges.contains(Link(Vertex(2, "group"), Vertex(3, "node"), 9)))
-        assertTrue(edges.contains(Link(Vertex(1, "Match"), Vertex(3, "DIRECT"), 1)))
-        val combined = topology(mapOf(proxy to 3, proxy.copy(exit = "node2") to 4))
-        assertEquals(7, combined.first().count)
-        assertEquals(4, combined.size)
+    @Test fun missingChainsDoNotDropConnectionCounters() {
+        val book = ConnectionHistory()
+        book.update(connectionFrame(JSONObject("""{"connections":[
+            {"id":"a","chains":[],"upload":2,"download":3},
+            {"id":"b","upload":1,"download":5}] }""")))
+        for (dimension in listOf(Dimension.OUTBOUND, Dimension.GROUP)) {
+            book.configure(dimension, Cleanup.NEVER)
+            assertEquals(mapOf("-" to Totals(2, 3, 8)), book.view().rows)
+        }
     }
 
     @Test fun liveCountersReplacePreviousSampleAndClosedTotalsArePersistedOnce() {

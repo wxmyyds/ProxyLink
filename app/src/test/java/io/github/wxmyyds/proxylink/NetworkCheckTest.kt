@@ -21,10 +21,6 @@ class NetworkCheckTest {
     // Every check below supplies an in-memory transport. No DNS, sockets or controller fixture.
     private fun synthetic(block: suspend CoroutineScope.() -> Unit) = runBlocking { withTimeout(5000L, block) }
 
-    private fun CoroutineScope.approve(checks: NetworkChecks) {
-        checks.start(this, NetworkRequest.Confirm(checkNotNull(checks.state.value.pending)))
-    }
-
     @Test fun statisticsIgnoreFailuresAndRoundPositiveAverage() {
         assertNull(latencyStats(emptyList()))
         assertNull(latencyStats(listOf(0, -1)))
@@ -74,31 +70,22 @@ class NetworkCheckTest {
         assertNull(read("1234".toResponseBody(), 503))
     }
 
-    @Test fun confirmationIsBoundToOneActionAndOneSession() = synthetic {
+    @Test fun onlyChangingTheApiQueriesOneSlotImmediately() = synthetic {
         val requests = ConcurrentLinkedQueue<Request>()
         val checks = NetworkChecks { request, _ -> requests.add(request); null }
         assertEquals(NetworkState(), checks.state.value)
-        checks.start(this, NetworkRequest.Lookup)
-        val stale = NetworkRequest.Confirm(checkNotNull(checks.state.value.pending))
-        checks.start(this, NetworkRequest.Dismiss)
-        checks.start(this, stale)
-        assertEquals(NetworkState(), checks.state.value)
-        checks.start(this, NetworkRequest.Select(1, ExitApi.IPAPI))
-        checks.start(this, stale)
-        assertFalse(checks.state.value.authorized)
+        checks.start(this, NetworkRequest.ToggleVisibility)
+        checks.start(this, NetworkRequest.Select(0, ExitApi.IPIP))
+        checks.start(this, NetworkRequest.Select(-1, ExitApi.IPAPI))
+        checks.start(this, NetworkRequest.Select(2, ExitApi.IPAPI))
         assertTrue(requests.isEmpty())
-        approve(checks)
+        checks.start(this, NetworkRequest.Select(1, ExitApi.IPAPI))
         coroutineContext.job.children.toList().joinAll()
         assertEquals("https://api.ipapi.is/", requests.single().url.toString())
         assertEquals(ExitSlot(ExitApi.IPIP), checks.state.value.exits[0])
         assertEquals(ExitSlot(ExitApi.IPAPI, ExitResult.Failed), checks.state.value.exits[1])
         checks.stop()
-        checks.start(this, NetworkRequest.Lookup)
-        val closed = NetworkRequest.Confirm(checkNotNull(checks.state.value.pending))
-        checks.stop()
-        checks.start(this, NetworkRequest.Lookup)
-        checks.start(this, closed)
-        assertFalse(checks.state.value.authorized)
+        assertEquals(NetworkState(), checks.state.value)
         assertEquals(1, requests.size)
     }
 
@@ -119,9 +106,8 @@ class NetworkCheckTest {
                 else -> "000001000100".decodeHex()
             }
         }
-        checks.start(this, NetworkRequest.Measure)
         assertTrue(requests.isEmpty())
-        approve(checks)
+        checks.start(this, NetworkRequest.Measure)
         val hosts = setOf("apps.bdimg.com", "www.cloudflare.com", "github.githubassets.com", "yt3.ggpht.com")
         assertEquals(hosts, List(4) { started.receive() }.toSet())
         assertTrue(checks.state.value.measuring)
@@ -168,8 +154,8 @@ class NetworkCheckTest {
         }
         try {
             checks.start(this, NetworkRequest.Lookup)
-            approve(checks)
             val job = old.await()
+            checks.start(this, NetworkRequest.Lookup)
             val partial = checks.state.first { it.exits[1].result is ExitResult.Success }
             assertEquals(ExitResult.Loading, partial.exits[0].result)
             assertFalse(partial.reveal)
@@ -186,7 +172,7 @@ class NetworkCheckTest {
             assertEquals(updated, checks.state.value)
             assertEquals(listOf("https://api.ip.sb/geoip", "https://ipwho.is/", "https://myip.ipip.net/json"),
                 requests.sorted())
-            checks.start(this, NetworkRequest.Revoke)
+            checks.start(this, NetworkRequest.Clear)
             assertEquals(NetworkState(), checks.state.value)
         } finally {
             release.complete(Unit)
@@ -205,7 +191,6 @@ class NetworkCheckTest {
             }
         }
         checks.start(this, NetworkRequest.Measure)
-        approve(checks)
         checks.start(this, NetworkRequest.Lookup)
         repeat(6) { started.receive() }
         checks.stop()

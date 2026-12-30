@@ -32,7 +32,6 @@ internal data class Dashboard(
     val traffic: List<Traffic> = emptyList(),
     val resources: List<Resources> = emptyList(),
     val resourcesError: String? = null,
-    val paths: Map<Route, Int> = emptyMap(),
     val history: HistoryView = HistoryView(),
     val historyError: String? = null,
     val memory: Long? = null,
@@ -178,8 +177,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         connections = null
         if (!enabled || state.value.version == null) {
             saveHistory()
-            mutable.update { it.copy(paths = emptyMap(), resources = emptyList(), history = HistoryView(),
-                resourcesError = null) }
+            mutable.update { it.copy(resources = emptyList(), history = HistoryView(), resourcesError = null) }
             return
         }
         mutable.update { it.copy(resourcesError = null) }
@@ -196,17 +194,15 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
                 controller.connections().collect { frame ->
                     book.update(frame)
                     val resources = Resources(frame.active.size, frame.upload, frame.download)
-                    val paths = frame.active.values.asSequence().map { it.route }.filter { it.exit.isNotEmpty() }
-                        .groupingBy { it }.eachCount()
                     val view = book.view()
                     mutable.update { it.copy(resources = (it.resources + resources).takeLast(62),
-                        paths = paths, history = view) }
+                        history = view) }
                 }
             }
             flush.cancel()
             currentCoroutineContext().ensureActive()
             saveHistory()
-            mutable.update { it.copy(resources = emptyList(), paths = emptyMap(), resourcesError = error) }
+            mutable.update { it.copy(resources = emptyList(), resourcesError = error) }
         }
     }
 
