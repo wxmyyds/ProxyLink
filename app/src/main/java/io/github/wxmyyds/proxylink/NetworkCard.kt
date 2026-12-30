@@ -2,6 +2,7 @@
 
 package io.github.wxmyyds.proxylink
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -17,15 +18,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import kotlin.math.roundToInt
 
 @Composable
 internal fun NetworkCard(state: NetworkState, request: (NetworkRequest) -> Unit) {
-    OverviewCard("网络信息", R.drawable.ic_globe, trailing = {
-        if (state.samples.isNotEmpty() || state.exits.any { it.result != null }) {
-            ActionIcon(R.drawable.ic_clear, "停止并清除") { request(NetworkRequest.Clear) }
-        }
-    }) {
+    OverviewCard("网络信息", R.drawable.ic_globe) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("HTTPS 延迟", style = MaterialTheme.typography.titleSmall)
@@ -77,6 +73,16 @@ internal fun NetworkCard(state: NetworkState, request: (NetworkRequest) -> Unit)
     }
 }
 
+// Each arriving sample grows from the baseline. A new peak also rescales existing bars.
+@Composable
+internal fun animatedLatencyBar(sample: Int, peak: Int): State<Float> {
+    val height = remember { Animatable(0f) }
+    val fraction = if (sample <= 0) 1f else (sample.toFloat() / peak).coerceIn(.18f, 1f)
+    val motion = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    LaunchedEffect(fraction) { height.animateTo(fraction, motion) }
+    return height.asState()
+}
+
 @Composable
 private fun LatencyTile(modifier: Modifier, target: LatencyTarget, values: List<Int>?) {
     val samples = values.orEmpty()
@@ -95,26 +101,21 @@ private fun LatencyTile(modifier: Modifier, target: LatencyTarget, values: List<
                 Text(target.title, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                 if (values != null) Hint("${samples.size}/$NETWORK_ROUNDS")
             }
+            val heights = samples.map { animatedLatencyBar(it, stats?.max ?: 1) }
             Canvas(Modifier.fillMaxWidth().height(32.dp).semantics {
                 if (samples.isNotEmpty()) {
                     contentDescription = samples.joinToString("、") { if (it > 0) "$it 毫秒" else "失败" }
                 }
             }) {
                 val step = size.width / NETWORK_ROUNDS
-                val ceiling = stats?.max ?: 1
                 repeat(NETWORK_ROUNDS) { i ->
                     val sample = samples.getOrNull(i)
-                    val percent = when {
-                        sample == null -> 18
-                        sample <= 0 -> 100
-                        else -> (100f * sample / ceiling).roundToInt().coerceAtLeast(18)
-                    }
                     val color = when {
                         sample == null -> colors.onSurface.copy(alpha = .1f)
                         sample <= 0 -> colors.error.copy(alpha = .4f)
                         else -> tint(sample)
                     }
-                    val height = size.height * percent / 100f
+                    val height = size.height * (heights.getOrNull(i)?.value?.coerceIn(0f, 1f) ?: .18f)
                     drawRoundRect(color, Offset(step * i, size.height - height), Size(step * .8f, height),
                         cornerRadius = CornerRadius(2.dp.toPx()))
                 }

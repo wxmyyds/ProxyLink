@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -52,10 +53,14 @@ internal interface DashboardActions {
     fun observe(feed: Feed?)
     fun clearLogs()
     fun trackConnections(enabled: Boolean)
+    fun trackNetwork(enabled: Boolean)
     fun configureHistory(group: Dimension, interval: Cleanup)
     fun clearHistory()
     fun network(request: NetworkRequest)
 }
+
+// Only the one-shot flag is process-wide. Results and jobs stay with their owning screen model.
+private val networkStartupClaimed = AtomicBoolean()
 
 internal class DashboardModel(application: Application) : AndroidViewModel(application), DashboardActions {
     private val mutable = MutableStateFlow(Dashboard())
@@ -65,7 +70,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     private var memory: Job? = null
     private var connections: Job? = null
     private var metadata: Job? = null
-    private val checks = NetworkChecks()
+    private val checks = NetworkChecks(networkStartupClaimed)
     private var observing: Feed? = null
     private val historyStore = HistoryStore(application.noBackupFilesDir)
     private var history: ConnectionHistory? = null
@@ -86,7 +91,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         trackConnections(false)
         history = null
         metadata?.cancel()
-        mutable.value = Dashboard(session = state.value.session + 1)
+        mutable.value = Dashboard(session = state.value.session + 1, network = checks.state.value)
         controller = Controller(secret)
         refresh()
     }
@@ -249,6 +254,10 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    override fun trackNetwork(enabled: Boolean) {
+        if (enabled) checks.startOnce(viewModelScope) else checks.stop()
+    }
+
     override fun network(request: NetworkRequest) {
         if (observing == Feed.OVERVIEW && state.value.version != null) checks.start(viewModelScope, request)
     }
@@ -270,7 +279,6 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         memory?.cancel()
         observing = feed
         if (feed != Feed.OVERVIEW) {
-            checks.stop()
             mutable.update { it.copy(memory = null, traffic = emptyList()) }
         }
         if (feed == null || state.value.version == null) return

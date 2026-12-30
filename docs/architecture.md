@@ -6,7 +6,7 @@ Android（普通应用） → 回环 HTTP / Bearer → Mihomo（运行时状态�
 
 KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日志和启动环境
 
-客户端不需要知道模块目录。控制器客户端只连接 127.0.0.1:9090；不通过系统 HTTP 代理，不跟随重定向。网络信息卡的可选 HTTPS 检测使用另一个无鉴权客户端，与控制器请求隔离。密钥仅在当前会话中使用。没有启动中的控制器时，应用不能替代 KernelSU 启动服务。
+客户端不需要知道模块目录。控制器客户端只连接 127.0.0.1:9090；不通过系统 HTTP 代理，不跟随重定向。网络信息卡的 HTTPS 检测使用另一个无鉴权客户端，与控制器请求隔离。密钥仅在当前会话中使用。没有启动中的控制器时，应用不能替代 KernelSU 启动服务。
 
 客户端将网络请求（Controller）、会话状态（DashboardModel）与 Compose 渲染分离。界面采用 Material 3 Expressive：小于 600dp 使用 ShortNavigationBar，其余使用折叠的 WideNavigationRail，配合 HorizontalPager 和连接式按钮。参考 ColdFront：以 #595A9E、TonalSpot、SPEC_2025、标准对比度生成明暗色板，页面用 surfaceContainer，卡片用 surfaceBright。四个页面各有 LargeFlexibleTopAppBar 的折叠状态，不设导航图标或操作按钮。页面只经 DashboardActions 提交操作。MIUIX 留到后续阶段，复用同一模型和事件处理，不新增控制器。
 
@@ -32,9 +32,9 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 参考 [zashboard v3.30.0](https://github.com/Zephyruso/zashboard/tree/bf4f00bb8d905f8a78f627af7cf84457c4db53c4/src) 的 assembly、store/conn-history.ts、components/overview 与 api。原生实现不加载 WebView、不读取面板存储、不提供节点切换。
 
 - **连接**：上传、下载和活动连接数保留 60 秒曲线及两点缓冲，内存列在连接数下。速率和累计流量为十进制，内存为二进制。保留缺失样本的空白，不伪造历史。速率流和连接快照均可提供累计值。
+- **网络信息**：应用进程首次进入前台概览即并发启动延迟和双出口检测，不等待控制器鉴权或卡片滚入视口。进程内只自动触发一次，支持手动重测。Baidu、Cloudflare、GitHub、YouTube 并发，各串行取 10 次图标，按成功样本算最小、平均、最大耗时；非节点延迟测试。公网查询默认 IPIP.net 和 IP.SB，可换 IPWhois、ipapi.is，换源只重查对应槽位。独立客户端限制超时和响应大小，禁止重定向，不传入连接数据。延迟柱随新样本升起，峰值改变时平滑缩放。离开概览或退后台取消任务并清空结果，进程级标记不保存测量值。
 - **机场订阅用量**：排除 default 与 Compatible，只处理 subscriptionInfo.Total > 0。按上游约定，省略的 Upload 或 Download 计为 0，异常值或加法溢出不使用。用量为上下行之和，剩余逐个截断至非负再合计。按二进制显示容量，百分比最多两位小数，70% 警告、90% 报错色，超额仍显示真实百分比。
 - **连接统计**：按 ID 比较连续快照，消失的连接用最后一次观测值记入五份分组；活动项每次重新聚合与已结束项合并，不重复累加。来源用 sourceIP，出站节点和策略组分别取 chains 首项与末项，不提取命中规则。目标依次取 host、sniffHost、destinationIP，域名用 OkHttp 内置公共后缀表归到可注册域，含私有后缀。进程缺失时取路径末段。仅持久化分组键、计数、清理时间与偏好，不写入密钥、连接 ID、规则内容或原始响应。已结束分组超过 2000 条时保留下载量前 1500 条；变动每 30 秒和退后台时写入 noBackupFilesDir，手动清空和设置变更立即写。清理间隔为 7/30/90 天或从不。前后台间隙的短连接、关闭前最后一段流量和未保存的变化可能遗漏。
-- **网络信息**：仅在点检测、查询或选用不同接口时直接请求预设 HTTPS 站点，无授权态或确认弹窗。Baidu、Cloudflare、GitHub、YouTube 并发，各串行取 10 次图标，按成功样本算最小、平均、最大耗时；非节点延迟测试。公网查询默认 IPIP.net 和 IP.SB，可换 IPWhois、ipapi.is，换源只重查对应槽位。独立客户端限制超时和响应大小，禁止重定向，不传入连接数据。切页、退后台或点停止并清除时取消任务，丢弃旧结果。
 
 ## 模块生命周期
 

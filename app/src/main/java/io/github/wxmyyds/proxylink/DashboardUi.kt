@@ -58,6 +58,11 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     }
     val barStates = Page.entries.map { key(it) { rememberTopAppBarState() } }
     val behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(barStates[page.ordinal])
+    // Network checks do not depend on controller login or the lazy card being visible.
+    if (page == Page.HOME) LifecycleStartEffect(actions) {
+        actions.trackNetwork(true)
+        onStopOrDispose { actions.trackNetwork(false) }
+    }
     LifecycleStartEffect(actions, state.version != null, state.session) {
         if (state.version != null) actions.trackConnections(true)
         onStopOrDispose { actions.trackConnections(false) }

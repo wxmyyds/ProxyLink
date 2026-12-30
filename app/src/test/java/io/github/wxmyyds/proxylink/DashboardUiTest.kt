@@ -3,6 +3,8 @@ package io.github.wxmyyds.proxylink
 import android.content.ComponentName
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import androidx.activity.ComponentActivity
@@ -40,6 +42,8 @@ class DashboardUiTest {
         var dimension = Dimension.SOURCE
         var cleanup = Cleanup.MONTH
         var probe: NetworkRequest? = null
+        val networkLifecycle = mutableListOf<Boolean>()
+        override fun trackNetwork(enabled: Boolean) { networkLifecycle.add(enabled) }
         override fun trackConnections(enabled: Boolean) { tracking = enabled }
         override fun configureHistory(group: Dimension, interval: Cleanup) { dimension = group; cleanup = interval }
         override fun clearHistory() { clearCount++ }
@@ -119,12 +123,14 @@ class DashboardUiTest {
         compose.setContent { ProxyLinkTheme(dark = false) { DashboardScreen(sample, actions) } }
         compose.onNodeWithText("实时流量").assertIsDisplayed()
         assertEquals(Feed.OVERVIEW, actions.feed)
+        assertEquals(listOf(true), actions.networkLifecycle)
         preview("overview")
         compose.onNode(hasText("代理") and hasClickAction()).performClick()
         compose.onNodeWithText("默认线路").performClick()
         compose.onNodeWithText(nodes[1]).assertIsDisplayed()
         assertNull(actions.feed)
         assertTrue(actions.tracking)
+        assertEquals(listOf(true, false), actions.networkLifecycle)
         preview("proxies")
         compose.onNodeWithText(nodes[1]).performClick()
         compose.waitForIdle()
@@ -171,6 +177,8 @@ class DashboardUiTest {
         compose.onNodeWithText("网络布局").assertDoesNotExist()
         preview("overview-wide-dark")
         compose.onNodeWithTag("overview").performScrollToIndex(1)
+        compose.onNodeWithText("网络信息").assertIsDisplayed()
+        compose.onNodeWithTag("overview").performScrollToIndex(2)
         compose.onNodeWithText("机场订阅用量").assertIsDisplayed()
         compose.onNode(hasText("代理") and hasClickAction()).performClick()
         compose.onNodeWithText("默认线路").performClick()
@@ -202,12 +210,12 @@ class DashboardUiTest {
         compose.onNodeWithText("快捷切换").assertDoesNotExist()
         compose.onNodeWithText("全部代理").assertDoesNotExist()
         compose.onNodeWithText("默认线路").assertDoesNotExist()
-        list.performScrollToIndex(1)
+        list.performScrollToIndex(2)
         compose.onNodeWithText("网络布局").assertDoesNotExist()
         compose.onNodeWithText("42%").assertIsDisplayed()
         compose.onNodeWithText("剩余流量：58 GiB").assertIsDisplayed()
         preview("overview-usage")
-        list.performScrollToIndex(2)
+        list.performScrollToIndex(3)
         compose.onNodeWithText("连接统计").assertIsDisplayed()
         compose.onNodeWithText("98").assertIsDisplayed()
         preview("overview-history")
@@ -224,7 +232,7 @@ class DashboardUiTest {
         compose.onNodeWithText("确认清空").performClick()
         compose.waitForIdle()
         assertEquals(1, actions.clearCount)
-        list.performScrollToIndex(3)
+        list.performScrollToIndex(1)
         compose.onNodeWithText("网络信息").assertIsDisplayed()
         compose.onNodeWithText("检测延迟").assertDoesNotExist()
         compose.onNodeWithText("按需检测").assertDoesNotExist()
@@ -250,7 +258,7 @@ class DashboardUiTest {
 
     @Test fun selectingTheCurrentExitApiClosesTheMenuWithoutRequesting() {
         compose.setContent { ProxyLinkTheme(dark = false) { DashboardScreen(sample, actions) } }
-        compose.onNodeWithTag("overview").performScrollToIndex(3)
+        compose.onNodeWithTag("overview").performScrollToIndex(1)
         val row = compose.onNodeWithText("出口 1")
         row.performScrollTo().assertHeightIsAtLeast(48.dp).performTouchInput { click() }
         val current = compose.onNode(hasText("IPIP.net") and isSelected())
@@ -266,6 +274,25 @@ class DashboardUiTest {
         assertNull(actions.probe)
     }
 
+    @Test fun latencyBarsGrowAndRescaleWhenPeakChanges() {
+        val peak = mutableIntStateOf(100)
+        lateinit var height: State<Float>
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.setContent { ProxyLinkTheme(dark = false) {
+                height = animatedLatencyBar(100, peak.intValue)
+            } }
+            compose.mainClock.advanceTimeBy(48)
+            assertTrue(height.value > 0f && height.value < 1f)
+            compose.mainClock.advanceTimeBy(1000)
+            assertEquals(1f, height.value, .001f)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.runOnIdle { peak.intValue = 200 }
+        compose.runOnIdle { assertEquals(.5f, height.value, .001f) }
+    }
+
     @Test fun multiProviderSummaryAndPublicNetworkResults() {
         val network = NetworkState(
             samples = LatencyTarget.entries.associateWith { site -> List(10) { 47 + site.ordinal * 53 + (it * 97) % 180 } },
@@ -276,18 +303,19 @@ class DashboardUiTest {
             SubscriptionUsage("示例订阅 2", 75L shl 30, 100L shl 30))
         compose.setContent { ProxyLinkTheme(dark = true) { DashboardScreen(data, actions) } }
         val list = compose.onNodeWithTag("overview")
-        list.performScrollToIndex(1)
+        list.performScrollToIndex(2)
         compose.onNodeWithText("58.5%").assertIsDisplayed()
         compose.onNodeWithText("剩余流量：83 GiB").assertIsDisplayed()
         preview("overview-quotas-dark")
-        list.performScrollToIndex(3)
+        list.performScrollToIndex(1)
         compose.onNodeWithText("192.0.2.1", substring = true).assertDoesNotExist()
         compose.onNodeWithText("2001:db8:****:****", substring = true).assertExists()
         preview("overview-network-dark")
         assertNull(actions.probe)
-        compose.onNodeWithContentDescription("停止并清除").performClick()
+        compose.onNodeWithContentDescription("停止并清除").assertDoesNotExist()
+        compose.onNodeWithText("查看 IP").performClick()
         compose.waitForIdle()
-        assertEquals(NetworkRequest.Clear, actions.probe)
+        assertEquals(NetworkRequest.ToggleVisibility, actions.probe)
     }
 
     @Test fun missingMetricsAndZeroConnectionsAreDistinct() {
@@ -298,8 +326,9 @@ class DashboardUiTest {
         compose.onNodeWithText("0").assertIsDisplayed()
         compose.onNodeWithTag("overview").performScrollToIndex(1)
         compose.onNodeWithText("机场订阅用量").assertDoesNotExist()
-        compose.onNodeWithText("暂无连接统计数据").assertIsDisplayed()
         compose.onNodeWithText("网络信息").assertIsDisplayed()
+        compose.onNodeWithTag("overview").performScrollToIndex(2)
+        compose.onNodeWithText("暂无连接统计数据").assertIsDisplayed()
         assertNull(actions.probe)
         compose.onNodeWithText("0 B").assertDoesNotExist()
     }
@@ -331,6 +360,7 @@ class DashboardUiTest {
         compose.onNodeWithText("设置密钥").assertIsDisplayed()
         compose.onNodeWithText("实时流量").assertDoesNotExist()
         assertNull(actions.feed)
+        assertEquals(listOf(true), actions.networkLifecycle)
         preview("connect-dark")
     }
 }
