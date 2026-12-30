@@ -3,6 +3,7 @@ package io.github.wxmyyds.proxylink
 import java.io.IOException
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -63,7 +64,6 @@ internal sealed interface NetworkRequest {
     data object Lookup : NetworkRequest
     data class Select(val slot: Int, val api: ExitApi) : NetworkRequest
     data object ToggleVisibility : NetworkRequest
-    data object Clear : NetworkRequest
 }
 
 internal data class NetworkState(
@@ -78,12 +78,20 @@ internal data class NetworkState(
 }
 
 internal class NetworkChecks(
+    private val startupClaimed: AtomicBoolean = AtomicBoolean(),
     private val fetch: suspend (Request, Int) -> ByteString? = ::fetchPublic,
 ) {
     private val mutable = MutableStateFlow(NetworkState())
     val state: StateFlow<NetworkState> = mutable.asStateFlow()
     private var measurements: Job? = null
     private val lookups = arrayOfNulls<Job>(state.value.exits.size)
+
+    @Synchronized
+    fun startOnce(scope: CoroutineScope) {
+        if (!scope.isActive || !startupClaimed.compareAndSet(false, true)) return
+        start(scope, NetworkRequest.Measure)
+        start(scope, NetworkRequest.Lookup)
+    }
 
     @Synchronized
     fun start(scope: CoroutineScope, request: NetworkRequest) {
@@ -101,7 +109,6 @@ internal class NetworkChecks(
             NetworkRequest.ToggleVisibility -> if (current.exits.any { it.result is ExitResult.Success }) {
                 mutable.value = current.copy(reveal = !current.reveal)
             }
-            NetworkRequest.Clear -> stop()
         }
     }
 

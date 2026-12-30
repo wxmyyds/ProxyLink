@@ -1,6 +1,7 @@
 package io.github.wxmyyds.proxylink
 
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -172,11 +173,35 @@ class NetworkCheckTest {
             assertEquals(updated, checks.state.value)
             assertEquals(listOf("https://api.ip.sb/geoip", "https://ipwho.is/", "https://myip.ipip.net/json"),
                 requests.sorted())
-            checks.start(this, NetworkRequest.Clear)
+            checks.stop()
             assertEquals(NetworkState(), checks.state.value)
         } finally {
             release.complete(Unit)
         }
+    }
+
+    @Test fun coldLaunchChecksAllTargetsOnlyOnceAcrossForegroundAndModelChanges() = synthetic {
+        val requests = ConcurrentLinkedQueue<String>()
+        val startup = AtomicBoolean()
+        fun modelChecks() = NetworkChecks(startup) { request, _ -> requests.add(request.url.host); null }
+        val checks = modelChecks()
+        checks.startOnce(CoroutineScope(Job().apply { cancel() }))
+        assertFalse(startup.get())
+        checks.startOnce(this)
+        coroutineContext.job.children.toList().joinAll()
+        val expected = LatencyTarget.entries.associate { it.host to NETWORK_ROUNDS } +
+            mapOf(ExitApi.IPIP.host to 1, ExitApi.IPSB.host to 1)
+        assertEquals(expected, requests.groupingBy { it }.eachCount())
+        assertFalse(checks.state.value.measuring)
+        assertFalse(checks.state.value.checking)
+        checks.stop()
+        checks.startOnce(this)
+        modelChecks().startOnce(this)
+        coroutineContext.job.children.toList().joinAll()
+        assertEquals(expected, requests.groupingBy { it }.eachCount())
+        checks.start(this, NetworkRequest.Lookup)
+        coroutineContext.job.children.toList().joinAll()
+        assertEquals(2, requests.count { it == ExitApi.IPIP.host })
     }
 
     @Test fun stopCancelsAllSixInFlightRequestsAndClearsTheSession() = synthetic {
@@ -190,8 +215,8 @@ class NetworkCheckTest {
                 cancelled.incrementAndGet()
             }
         }
-        checks.start(this, NetworkRequest.Measure)
-        checks.start(this, NetworkRequest.Lookup)
+        checks.startOnce(this)
+        checks.startOnce(this)
         repeat(6) { started.receive() }
         checks.stop()
         coroutineContext.job.children.toList().joinAll()

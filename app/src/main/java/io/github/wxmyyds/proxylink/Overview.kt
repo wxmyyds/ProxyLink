@@ -56,11 +56,11 @@ internal fun Overview(state: Dashboard, scroll: LazyListState, actions: Dashboar
             contentPadding = PaddingValues(16.dp, 6.dp, 16.dp, 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item("connections") { ConnectionsCard(state, wide) { actions.observe(Feed.OVERVIEW) } }
+            item("network") { NetworkCard(state.network, actions::network) }
             if (state.subscriptions?.isEmpty() != true) {
                 item("usage") { SubscriptionCard(state.subscriptions, state.subscriptionError) }
             }
             item("stats") { StatisticsCard(state.history, state.historyError, actions) }
-            item("network") { NetworkCard(state.network, actions::network) }
         }
     }
 }
