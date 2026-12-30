@@ -58,6 +58,19 @@ internal fun Group.orderedChoices(sortByDelay: Boolean, nodes: Map<String, Node>
     }
 }
 
+// Only adjacent collapsed headers share corners. An expanded header is its own section.
+internal fun proxyHeaderSections(groups: List<Group>, expanded: Set<String>): List<IntRange> = buildList {
+    var start = 0
+    groups.forEachIndexed { index, group ->
+        if (group.name in expanded) {
+            if (start < index) add(start until index)
+            add(index..index)
+            start = index + 1
+        }
+    }
+    if (start < groups.size) add(start until groups.size)
+}
+
 @Composable
 internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, choose: (Group, String) -> Unit) {
     val groups = state.groups
@@ -65,6 +78,7 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, choose: (Group, 
         EmptyState(R.drawable.ic_proxy, "暂无代理组")
         return
     }
+    val sections = remember(groups, browser.expanded) { proxyHeaderSections(groups, browser.expanded) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -78,25 +92,18 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, choose: (Group, 
         LazyVerticalGrid(columns = GridCells.Adaptive(142.dp), state = browser.grid,
             contentPadding = PaddingValues(top = 10.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(RowGap), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            // A grid of nodes ends the current run of adjacent list rows.
-            var start = 0
-            groups.forEachIndexed { end, last ->
-                val expanded = last.name in browser.expanded
-                if (!expanded && end != groups.lastIndex) return@forEachIndexed
-                val first = start
-                start = end + 1
-                for (index in first..end) {
+            for (section in sections) {
+                val count = section.last - section.first + 1
+                for (index in section) {
                     val group = groups[index]
-                    val open = index == end && expanded
+                    val open = group.name in browser.expanded
                     item(key = "group:${group.name}", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
-                        GroupHeader(group, state.nodes[group.current], open, index - first, end - first + 1,
+                        GroupHeader(group, state.nodes[group.current], open, index - section.first, count,
                             Modifier.animateItem()) {
                             browser.expanded = if (open) browser.expanded - group.name else browser.expanded + group.name
                         }
                     }
-                }
-                if (expanded) {
-                    val group = last
+                    if (!open) continue
                     val choices = group.orderedChoices(browser.sortByDelay, state.nodes)
                     items(choices, key = { "node:${group.name.length}:${group.name}:$it" }, contentType = { "node" }) { name ->
                         NodeTile(name, state.nodes[name], name == group.current, group.manual && !state.busy,

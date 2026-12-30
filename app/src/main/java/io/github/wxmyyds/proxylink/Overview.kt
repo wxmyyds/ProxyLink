@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -48,14 +49,29 @@ internal fun Overview(state: Dashboard, scroll: LazyListState, actions: Dashboar
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val usable = (maxWidth - 32.dp) / LocalDensity.current.fontScale.coerceAtLeast(1f)
         val wide = usable >= 680.dp
+        var sort by rememberSaveable { mutableStateOf(HistorySort.DOWNLOAD) }
+        var descending by rememberSaveable { mutableStateOf(true) }
+        val history = state.history
+        val rows by rememberRankedRows(history, sort, descending)
         LazyColumn(Modifier.fillMaxSize().testTag("overview"), state = scroll,
             contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            verticalArrangement = Arrangement.spacedBy(RowGap)) {
             item("connections") {
                 LiveTraffic(state, wide, stackRates = usable < 296.dp) { actions.observe(Feed.OVERVIEW) }
             }
-            item("network") { NetworkCard(state.network, wide, actions::network) }
-            item("stats") { StatisticsCard(state.history, state.historyError, actions::clearHistory) }
+            item("network") {
+                Box(Modifier.padding(vertical = 16.dp - RowGap)) { NetworkCard(state.network, wide, actions::network) }
+            }
+            item("stats") {
+                StatisticsHeader(history, state.historyError, actions::clearHistory, sort, descending) { field ->
+                    descending = if (field == sort) !descending else field != HistorySort.NAME
+                    sort = field
+                }
+            }
+            // Keep the visible rank stable as live counters change, not the name currently at it.
+            items(history.rows.size, contentType = { "statistic" }) { index ->
+                StatisticsDetail(index, history.rows.size, rows[index], compact = usable < 328.dp)
+            }
         }
     }
 }

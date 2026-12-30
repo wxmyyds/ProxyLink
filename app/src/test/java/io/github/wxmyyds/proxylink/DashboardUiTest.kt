@@ -3,6 +3,8 @@ package io.github.wxmyyds.proxylink
 import android.content.ComponentName
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
@@ -150,18 +152,27 @@ class DashboardUiTest {
         }
     }
 
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Test fun appearanceAppliesWithoutAControllerAndDoesNotRestartNetworkChecks() {
+        lateinit var outline: ListItemShapes
         var renderedDark = false
         compose.setContent {
             val appearance = actions.appearance.value
             ProxyLinkTheme(appearance) {
+                outline = switchRowShapes(0, 3)
                 renderedDark = MaterialTheme.colorScheme.background.luminance() < .5f
                 DashboardScreen(Dashboard(appearance = appearance), actions)
             }
         }
         compose.onNodeWithText("设置").performClick()
-        compose.onNodeWithText("动态取色").assertIsOff().performClick()
-        compose.onNodeWithText("动态取色").assertIsOn()
+        val dynamic = compose.onNodeWithText("动态取色").assertIsOff()
+        val normal = outline.shape
+        assertNotEquals(normal, outline.pressedShape)
+        dynamic.performClick().assertIsOn()
+        assertEquals(normal, outline.selectedShape)
+        assertEquals(normal, outline.focusedShape)
+        assertEquals(normal, outline.hoveredShape)
+        assertEquals(normal, outline.draggedShape)
         compose.onNodeWithText("调色板").performClick()
         compose.onNode(hasText("Tonal Spot") and isSelected()).assertIsDisplayed()
         compose.onNodeWithText("Expressive").performClick()
@@ -349,6 +360,24 @@ class DashboardUiTest {
         assertNull(actions.feed)
     }
 
+    @Test fun expandedProxyHeadersBreakTheListOnBothSides() {
+        val groups = sample.groups
+        assertEquals(listOf(0..3), proxyHeaderSections(groups, emptySet()))
+        assertEquals(listOf(0..0, 1..1, 2..3), proxyHeaderSections(groups, setOf("影音")))
+        assertEquals(listOf(0..2, 3..3), proxyHeaderSections(groups, setOf("自动优选")))
+        assertEquals(listOf(0..0, 1..1, 2..2, 3..3), proxyHeaderSections(groups, setOf("影音", "工作")))
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample, actions) } }
+        compose.onNode(hasText("代理") and hasClickAction()).performClick()
+        val middle = compose.onNodeWithText("影音")
+        middle.performClick().assertValueEquals("已展开")
+        compose.onNodeWithText("默认线路").assertValueEquals("已收起")
+        compose.onNodeWithText("工作").assertValueEquals("已收起")
+        compose.onNodeWithText(nodes[2]).assertIsDisplayed()
+        preview("proxies-middle")
+        middle.performClick().assertValueEquals("已收起")
+        compose.onNodeWithText(nodes[2]).assertDoesNotExist()
+    }
+
     @Test fun navigationUsesDistinctRoundedIconsForSelectedDestinations() {
         assertEquals(listOf("概览", "代理", "订阅", "设置"), Page.entries.map { it.title })
         for (page in Page.entries) assertNotEquals(page.icon(true), page.icon(false))
@@ -378,16 +407,26 @@ class DashboardUiTest {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample, actions) } }
         compose.onNodeWithTag("overview").performScrollToIndex(2)
         compose.onNodeWithText("连接统计").assertIsDisplayed()
-        compose.onNodeWithText("98 次连接 · 来源 IP 2 项").assertIsDisplayed()
+        compose.onNodeWithText("42.9 MB").assertIsDisplayed()
+        compose.onNodeWithText("下载 39.1 MB · 上传 3.82 MB").assertIsDisplayed()
+        compose.onNodeWithText("98").assertIsDisplayed()
+        compose.onNodeWithText("来源 IP · 2 项").assertIsDisplayed()
+        compose.onNodeWithText("65 次连接").assertIsDisplayed()
+        compose.onNodeWithText("33 次连接").assertIsDisplayed()
         compose.onNodeWithText("统计分组").assertDoesNotExist()
         compose.onNodeWithText("自动清理").assertDoesNotExist()
         val first = compose.onNodeWithText("192.0.2.7").assertIsDisplayed()
         val second = compose.onNodeWithText("192.0.2.8").assertIsDisplayed()
         assertTrue(first.getUnclippedBoundsInRoot().top < second.getUnclippedBoundsInRoot().top)
         preview("overview-history")
-        compose.onNodeWithText("下载 ↓").performClick()
-        compose.onNodeWithText("下载 ↑").assertIsDisplayed()
+        compose.onNodeWithContentDescription("切换为升序").performClick()
+        compose.onNodeWithContentDescription("切换为降序").assertIsDisplayed()
         assertTrue(second.getUnclippedBoundsInRoot().top < first.getUnclippedBoundsInRoot().top)
+        compose.onNodeWithContentDescription("排序方式").performClick()
+        compose.onNode(hasText("下载") and isSelected()).assertIsDisplayed()
+        compose.onNode(hasText("上传") and hasClickAction()).performClick()
+        compose.onNodeWithContentDescription("切换为升序").assertIsDisplayed()
+        assertTrue(first.getUnclippedBoundsInRoot().top < second.getUnclippedBoundsInRoot().top)
         compose.onNodeWithText("清空").performClick()
         compose.onNodeWithText("取消").performClick()
         assertEquals(0, actions.clearCount)
@@ -397,13 +436,31 @@ class DashboardUiTest {
         assertEquals(1, actions.clearCount)
     }
 
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h720dp-port-xhdpi")
+    fun compactStatisticsScrollWithTheOverviewAndKeepAllCounters() {
+        val rows = (1..64).associate { "分组 $it" to Totals(it.toLong(), 100L, 1000L * it) }
+        val data = sample.copy(history = sample.history.copy(dimension = Dimension.GROUP, rows = rows))
+        compose.setContent { ProxyLinkTheme(dark) { DashboardScreen(data, actions) } }
+        val overview = compose.onNodeWithTag("overview")
+        overview.performScrollToIndex(2)
+        compose.onNodeWithText("策略组 · 64 项").assertIsDisplayed()
+        compose.onNodeWithText("分组 64").assertIsDisplayed()
+        compose.onNodeWithText("64 次连接", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("分组 1").assertDoesNotExist()
+        preview("overview-history-compact")
+        overview.performScrollToIndex(3 + rows.size - 1)
+        compose.onNodeWithText("分组 1").assertIsDisplayed()
+        compose.onNodeWithText("下载 1 kB · 上传 100 B", substring = true).assertIsDisplayed()
+    }
+
     @Test fun overviewSettingsOnlyConfigureGroupingAndCleanup() {
         val data = mutableStateOf(sample)
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
         compose.onNodeWithText("设置").performClick()
         openOverviewSettings()
         compose.onNodeWithText("连接统计").assertIsDisplayed()
-        compose.onNodeWithText("98 次连接", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("来源 IP · 2 项").assertDoesNotExist()
+        compose.onNodeWithText("总流量").assertDoesNotExist()
         compose.onNodeWithText("192.0.2.7").assertDoesNotExist()
         compose.onNodeWithText("清空").assertDoesNotExist()
         compose.onNodeWithText("订阅").assertDoesNotExist()
@@ -434,7 +491,8 @@ class DashboardUiTest {
         assertNull(actions.feed)
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithTag("overview").performScrollToIndex(2)
-        compose.onNodeWithText("65 次连接 · 策略组 1 项").assertIsDisplayed()
+        compose.onNodeWithText("策略组 · 1 项").assertIsDisplayed()
+        compose.onNodeWithText("65 次连接").assertIsDisplayed()
         compose.onNodeWithText("默认线路").assertIsDisplayed()
     }
 

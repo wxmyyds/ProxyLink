@@ -70,6 +70,14 @@ internal fun SegmentedRow(
 }
 
 @Composable
+internal fun switchRowShapes(index: Int, count: Int): ListItemShapes {
+    val base = rowShapes(index, count)
+    // SegmentedListItem maps checked to selected. Only a press should change the outline.
+    return base.copy(selectedShape = base.shape, focusedShape = base.shape,
+        hoveredShape = base.shape, draggedShape = base.shape)
+}
+
+@Composable
 internal fun SwitchRow(
     title: String, index: Int, count: Int, checked: Boolean, enabled: Boolean,
     icon: Int, summary: String, onChange: (Boolean) -> Unit,
@@ -81,7 +89,7 @@ internal fun SwitchRow(
             onChange(it)
         },
         modifier = Modifier.fillMaxWidth().semantics { role = Role.Switch },
-        shapes = rowShapes(index, count), colors = rowColors(),
+        shapes = switchRowShapes(index, count), colors = rowColors(),
         verticalAlignment = Alignment.CenterVertically,
         leadingContent = { Glyph(icon) }, supportingContent = { Text(summary) },
         trailingContent = {
@@ -100,7 +108,6 @@ internal fun <T> ChoiceRow(
 ) {
     var expanded by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf<IntOffset?>(null) }
-    val haptic = LocalHapticFeedback.current
     Box {
         SegmentedRow(
             title, index, count, onClick = { expanded = true },
@@ -120,22 +127,31 @@ internal fun <T> ChoiceRow(
         val origin = if (position == null) Modifier.align(Alignment.BottomStart)
             else Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset { position }
         Box(origin.size(0.dp)) {
-            DropdownMenuPopup(expanded = expanded, onDismissRequest = { expanded = false }) {
-                DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1),
-                    modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    options.forEachIndexed { i, item ->
-                        DropdownMenuItem(
-                            selected = item == selected,
-                            onClick = {
-                                expanded = false
-                                haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
-                                if (item != selected) onSelect(item)
-                            },
-                            text = { Text(label(item)) }, shapes = MenuDefaults.itemShape(i, options.size),
-                            checkedLeadingIcon = { Glyph(R.drawable.ic_check, size = 20.dp) },
-                        )
-                    }
-                }
+            ChoiceMenu(expanded, { expanded = false }, options, selected, label, onSelect)
+        }
+    }
+}
+
+@Composable
+internal fun <T> ChoiceMenu(
+    expanded: Boolean, dismiss: () -> Unit, options: List<T>, selected: T, label: (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    DropdownMenuPopup(expanded = expanded, onDismissRequest = dismiss) {
+        DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1),
+            modifier = Modifier.verticalScroll(rememberScrollState())) {
+            options.forEachIndexed { i, item ->
+                DropdownMenuItem(
+                    selected = item == selected,
+                    onClick = {
+                        dismiss()
+                        haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                        if (item != selected) onSelect(item)
+                    },
+                    text = { Text(label(item)) }, shapes = MenuDefaults.itemShape(i, options.size),
+                    checkedLeadingIcon = { Glyph(R.drawable.ic_check, size = 20.dp) },
+                )
             }
         }
     }
