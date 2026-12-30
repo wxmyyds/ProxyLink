@@ -2,9 +2,16 @@
 
 package io.github.wxmyyds.proxylink
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CornerBasedShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -13,15 +20,19 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
@@ -50,6 +61,31 @@ private fun rowColors(): ListItemColors {
     )
 }
 
+// Material keys its internal shape animator by the complete ListItemShapes. A section change
+// would reset that animator on release. Keep one pair of springs per keyed group instead.
+internal data class HeaderCorners(val top: Dp, val bottom: Dp) : Shape by RoundedCornerShape(top, top, bottom, bottom)
+
+@Composable
+internal fun animatedHeaderShapes(
+    index: Int, count: Int, pressed: Boolean, focused: Boolean = false, hovered: Boolean = false,
+): ListItemShapes {
+    val base = rowShapes(index, count)
+    val target = when {
+        pressed -> base.pressedShape
+        focused -> base.focusedShape
+        hovered -> base.hoveredShape
+        else -> base.shape
+    } as? CornerBasedShape ?: return base
+    val density = LocalDensity.current
+    val spec = MaterialTheme.motionScheme.fastSpatialSpec<Dp>()
+    val top by animateDpAsState(with(density) { target.topStart.toPx(Size.Zero, density).toDp() },
+        spec, label = "headerTop")
+    val bottom by animateDpAsState(with(density) { target.bottomStart.toPx(Size.Zero, density).toDp() },
+        spec, label = "headerBottom")
+    val outline = HeaderCorners(top.coerceAtLeast(0.dp), bottom.coerceAtLeast(0.dp))
+    return ListItemShapes(outline, outline, outline, outline, outline, outline)
+}
+
 @Composable
 internal fun SegmentedRow(
     title: String, index: Int, count: Int, onClick: () -> Unit,
@@ -59,9 +95,13 @@ internal fun SegmentedRow(
     trailing: (@Composable () -> Unit)? = null,
     groupTitle: Boolean = false,
 ) {
+    val source = if (groupTitle) remember { MutableInteractionSource() } else null
+    val shapes = if (source == null) rowShapes(index, count) else animatedHeaderShapes(index, count,
+        source.collectIsPressedAsState().value, source.collectIsFocusedAsState().value,
+        source.collectIsHoveredAsState().value)
     SegmentedListItem(
         onClick = onClick, modifier = modifier.fillMaxWidth(), enabled = enabled,
-        shapes = rowShapes(index, count), verticalAlignment = Alignment.CenterVertically,
+        interactionSource = source, shapes = shapes, verticalAlignment = Alignment.CenterVertically,
         colors = rowColors(),
         leadingContent = leading, supportingContent = supporting, trailingContent = trailing,
     ) {

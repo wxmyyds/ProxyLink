@@ -61,6 +61,7 @@ internal interface DashboardActions {
     fun clearLogs()
     fun trackConnections(enabled: Boolean)
     fun trackNetwork(enabled: Boolean)
+    fun stopNetwork()
     fun configureHistory(group: Dimension, interval: Cleanup)
     fun sortHistory(sort: HistorySort, descending: Boolean)
     fun clearHistory()
@@ -289,8 +290,10 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     }
 
     override fun trackNetwork(enabled: Boolean) {
-        if (enabled) checks.startOnce(viewModelScope) else checks.stop()
+        if (enabled) checks.startOnce(viewModelScope) else checks.leaveOverview()
     }
+
+    override fun stopNetwork() = checks.stop()
 
     override fun network(request: NetworkRequest) {
         if (observing == Feed.OVERVIEW && state.value.version != null) checks.start(viewModelScope, request)

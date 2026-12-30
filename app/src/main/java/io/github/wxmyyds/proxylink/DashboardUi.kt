@@ -70,6 +70,10 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     val bar = if (detail != null) detailBars[detail.ordinal] else barStates[page.ordinal]
     val behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(bar)
     val title = detail?.title ?: if (page == Page.HOME) "ProxyLink" else page.title
+    // An app stop must forget addresses even if the user left Home first.
+    LifecycleStartEffect(actions) {
+        onStopOrDispose { actions.stopNetwork() }
+    }
     // Network checks do not depend on controller login or the lazy card being visible.
     if (page == Page.HOME) LifecycleStartEffect(actions) {
         actions.trackNetwork(true)

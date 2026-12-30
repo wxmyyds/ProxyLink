@@ -82,18 +82,15 @@ private fun PublicExits(state: NetworkState, request: (NetworkRequest) -> Unit) 
             Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
                 state.exits.forEachIndexed { index, slot ->
                     val result = slot.result
-                    val label = (result as? ExitResult.Success)?.label(state.reveal).orEmpty()
-                    val title = "出口 ${index + 1}" + if (label.isBlank()) "" else " · $label"
+                    val title = when (result) {
+                        null -> "未查询"
+                        ExitResult.Loading -> "正在查询…"
+                        ExitResult.Failed -> "查询失败"
+                        is ExitResult.Success -> result.country.ifBlank { "未知国家" }
+                    }
                     ChoiceRow(title, index, state.exits.size, ExitApi.entries, slot.api, ExitApi::title,
                         leading = if (showIcon) ({ Glyph(R.drawable.ic_globe) }) else null, showArrow = true,
-                        supporting = {
-                            when (result) {
-                                null -> Text("未查询")
-                                ExitResult.Loading -> Text("正在查询…")
-                                ExitResult.Failed -> Text("查询失败", color = MaterialTheme.colorScheme.error)
-                                is ExitResult.Success -> Text(result.address(state.reveal))
-                            }
-                        },
+                        supporting = if (result is ExitResult.Success) ({ Text(result.address(state.reveal)) }) else null,
                     ) { request(NetworkRequest.Select(index, it)) }
                 }
             }

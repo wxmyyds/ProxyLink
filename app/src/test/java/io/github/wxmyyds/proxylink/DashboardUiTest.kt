@@ -50,6 +50,8 @@ class DashboardUiTest {
         var cleanup = Cleanup.MONTH
         var probe: NetworkRequest? = null
         val networkLifecycle = mutableListOf<Boolean>()
+        var networkStops = 0
+        override fun stopNetwork() { networkStops++ }
         override fun trackNetwork(enabled: Boolean) { networkLifecycle.add(enabled) }
         override fun trackConnections(enabled: Boolean) { tracking = enabled }
         override fun configureHistory(group: Dimension, interval: Cleanup) { dimension = group; cleanup = interval }
@@ -79,8 +81,9 @@ class DashboardUiTest {
     private val measured = NetworkState(
         samples = LatencyTarget.entries.associateWith { site -> List(10) { 47 + site.ordinal * 53 + (it * 97) % 180 } },
         exits = listOf(ExitSlot(ExitApi.IPIP, parseExit(ExitApi.IPIP,
-            """{"ret":"ok","data":{"ip":"192.0.2.1","location":["示例","示例城市"]}}""")),
-            ExitSlot(ExitApi.IPSB, parseExit(ExitApi.IPSB, """{"ip":"2001:db8::10","country":"示例"}"""))))
+            """{"ret":"ok","data":{"ip":"192.0.2.1","location":["新加坡","示例城市"]}}""")),
+            ExitSlot(ExitApi.IPSB, parseExit(ExitApi.IPSB,
+                """{"ip":"2001:db8::10","country_code":"JP","country":"Japan","organization":"示例机构"}"""))))
     private val sample = Dashboard(
         version = "v1.0.0",
         groups = listOf(Group("默认线路", nodes[0], nodes), Group("影音", nodes[2], nodes),
@@ -370,6 +373,52 @@ class DashboardUiTest {
         assertNull(actions.feed)
     }
 
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Test fun proxyCornersContinueFromPressToExpansionAndAnimateTheirNeighbours() {
+        val pressed = mutableStateOf(false)
+        val open = mutableStateOf(false)
+        lateinit var header: HeaderCorners
+        lateinit var previous: HeaderCorners
+        lateinit var next: HeaderCorners
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.setContent { ProxyLinkTheme(light) {
+                val count = if (open.value) 1 else 3
+                header = animatedHeaderShapes(if (open.value) 0 else 1, count, pressed.value).shape as HeaderCorners
+                previous = animatedHeaderShapes(0, count, false).shape as HeaderCorners
+                next = animatedHeaderShapes(count - 1, count, false).shape as HeaderCorners
+            } }
+            compose.mainClock.advanceTimeBy(64)
+            val flat = HeaderCorners(4.dp, 4.dp)
+            val round = HeaderCorners(16.dp, 16.dp)
+            assertEquals(flat, header)
+            pressed.value = true
+            compose.mainClock.advanceTimeBy(64)
+            assertTrue(header.top > flat.top && header.top < round.top)
+            val midPress = header.top
+            pressed.value = false
+            open.value = true
+            compose.mainClock.advanceTimeByFrame()
+            assertTrue(header.top >= midPress && header.top < round.top)
+            compose.mainClock.advanceTimeBy(48)
+            assertTrue(previous.bottom > flat.bottom && previous.bottom < round.bottom)
+            assertEquals(previous.bottom, next.top)
+            compose.mainClock.advanceTimeBy(1000)
+            assertEquals(listOf(round, round, round), listOf(previous, header, next))
+            open.value = false
+            compose.mainClock.advanceTimeBy(64)
+            assertTrue(header.bottom > flat.bottom && header.bottom < round.bottom)
+            assertEquals(previous.bottom, header.top)
+            assertEquals(next.top, header.bottom)
+            compose.mainClock.advanceTimeBy(1000)
+            assertEquals(flat, header)
+            assertEquals(HeaderCorners(16.dp, 4.dp), previous)
+            assertEquals(HeaderCorners(4.dp, 16.dp), next)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
     @Test fun expandedProxyHeadersBreakTheListOnBothSides() {
         val groups = sample.groups
         assertEquals(listOf(0..3), proxyHeaderSections(groups, emptySet()))
@@ -604,7 +653,7 @@ class DashboardUiTest {
             .assertTouchHeightIsEqualTo(48.dp).performClick()
         compose.onNode(isDialog()).assertDoesNotExist()
         assertEquals(NetworkRequest.Lookup, actions.probe)
-        compose.onNodeWithText("出口 2").performScrollTo().performClick()
+        compose.onNodeWithText("IP.SB").performScrollTo().performClick()
         compose.onNode(hasText("IP.SB") and isSelected()).assertIsDisplayed()
         compose.onNodeWithText("IPWhois").performClick()
         compose.waitForIdle()
@@ -616,7 +665,7 @@ class DashboardUiTest {
     @Test fun selectingTheCurrentExitApiClosesTheMenuWithoutRequesting() {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample, actions) } }
         compose.onNodeWithTag("overview").performScrollToIndex(1)
-        val row = compose.onNodeWithText("出口 1")
+        val row = compose.onNodeWithText("IPIP.net")
         row.performScrollTo().assertHeightIsAtLeast(48.dp).performTouchInput { click() }
         val current = compose.onNode(hasText("IPIP.net") and isSelected())
         current.assertIsDisplayed()
@@ -650,7 +699,7 @@ class DashboardUiTest {
         compose.runOnIdle { assertEquals(.5f, height.value, .001f) }
     }
 
-    @Test fun returningToOverviewRetainsLatencyButNotExitAddresses() {
+    @Test fun returningToOverviewRetainsLatencyAndMaskedAddresses() {
         val data = mutableStateOf(sample.copy(network = measured))
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
         val list = compose.onNodeWithTag("overview")
@@ -673,10 +722,14 @@ class DashboardUiTest {
         compose.onNodeWithText("已检测", substring = true).assertDoesNotExist()
         compose.onNodeWithText("10/10", substring = true).assertDoesNotExist()
         compose.onNode(hasText("代理") and hasClickAction()).performClick()
-        compose.runOnIdle { data.value = sample.copy(network = NetworkState(samples = measured.samples)) }
+        assertEquals(0, actions.networkStops)
         compose.onNodeWithText("概览").performClick()
         list.performScrollToIndex(1)
-        compose.onNodeWithText("查看 IP").assertDoesNotExist()
+        compose.onNodeWithText("查看 IP").assertIsDisplayed()
+        compose.onNodeWithText("新加坡").assertIsDisplayed()
+        compose.onNodeWithText("日本").assertIsDisplayed()
+        compose.onNodeWithText("***.***.***.***").assertIsDisplayed()
+        compose.onNodeWithText("2001:db8:****:****").assertIsDisplayed()
         for (target in LatencyTarget.entries) {
             compose.onNodeWithText(target.title).assertIsDisplayed()
             compose.onNode(hasText(target.title) and hasClickAction()).assertDoesNotExist()
@@ -688,12 +741,31 @@ class DashboardUiTest {
         assertNull(actions.probe)
         compose.onNodeWithContentDescription("检测延迟").assertIsEnabled().performClick()
         assertEquals(NetworkRequest.Measure, actions.probe)
-        compose.runOnIdle { data.value = sample.copy(network = NetworkState(measuring = true)) }
+        compose.runOnIdle { data.value = sample.copy(network = measured.copy(samples = emptyMap(), measuring = true)) }
         maximum.assertDoesNotExist()
         minimum.assertDoesNotExist()
         average.assertDoesNotExist()
         compose.onAllNodesWithText("—").assertCountEquals(LatencyTarget.entries.size)
         compose.onNodeWithContentDescription("检测延迟").assertIsNotEnabled()
+    }
+
+    @Test fun revealingAnAddressDoesNotAddTheCityOrProviderAndLeavingTheAppStillClearsIt() {
+        val visible = mutableStateOf(true)
+        val data = sample.copy(network = measured.copy(reveal = true))
+        compose.setContent { if (visible.value) ProxyLinkTheme(light) { DashboardScreen(data, actions) } }
+        compose.onNodeWithTag("overview").performScrollToIndex(1)
+        compose.onNodeWithText("隐藏 IP").assertIsDisplayed()
+        compose.onNodeWithText("192.0.2.1").assertIsDisplayed()
+        compose.onNodeWithText("新加坡").assertIsDisplayed()
+        compose.onNodeWithText("日本").assertIsDisplayed()
+        compose.onNodeWithText("示例城市", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("示例机构", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("设置").performClick()
+        compose.waitForIdle()
+        assertEquals(0, actions.networkStops)
+        compose.runOnIdle { visible.value = false }
+        compose.waitForIdle()
+        assertEquals(1, actions.networkStops)
     }
 
     @Test fun multiProviderSummaryIsOnlyOnSubscriptionsAndExitsRemainMasked() {
@@ -708,7 +780,11 @@ class DashboardUiTest {
         compose.onNodeWithText("剩余流量：83 GiB").assertDoesNotExist()
         compose.onNodeWithText("示例订阅").assertDoesNotExist()
         compose.onNodeWithText("示例订阅 2").assertDoesNotExist()
-        compose.onNodeWithText("出口 1 · 示例").assertIsDisplayed()
+        compose.onNodeWithText("新加坡").assertIsDisplayed()
+        compose.onNodeWithText("日本").assertIsDisplayed()
+        compose.onNodeWithText("出口 1", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("出口 2", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("示例机构", substring = true).assertDoesNotExist()
         compose.onNodeWithText("示例城市", substring = true).assertDoesNotExist()
         compose.onNodeWithText("192.0.2.1", substring = true).assertDoesNotExist()
         compose.onNodeWithText("2001:db8:****:****", substring = true).assertExists()

@@ -28,29 +28,29 @@ class NetworkCheckTest {
         assertEquals(LatencyStats(100, 101, 101), latencyStats(listOf(101, 0, -2, 100)))
     }
 
-    @Test fun fourSchemasUseDistinctLabelsAndDefaultMasks() {
+    @Test fun fourSchemasOnlyUseCountryAndNeverUseTheAddressAsALabel() {
         val ipip = checkNotNull(parseExit(ExitApi.IPIP,
             """{"ret":"ok","data":{"ip":"192.0.2.2","location":["国家","城市","城市","","机构"]}}"""))
-        assertEquals("国家", ipip.label(false))
+        assertEquals("国家", ipip.country)
         assertEquals("***.***.***.***", ipip.address(false))
-        assertEquals("国家 城市 机构", ipip.label(true))
         assertEquals("192.0.2.2", ipip.address(true))
         val ipsb = checkNotNull(parseExit(ExitApi.IPSB,
             """{"ip":"2001:0db8::5","country":"XX","organization":null,"asn_organization":"Example"}"""))
-        assertEquals("XX Example", ipsb.label(false))
+        assertEquals("XX", ipsb.country)
         assertEquals("2001:db8:****:****", ipsb.address(false))
         assertEquals("2001:0db8::5", ipsb.address(true))
         val whois = checkNotNull(parseExit(ExitApi.IPWHOIS,
             """{"success":true,"ip":"2001::5","country":"YY","connection":{"org":"Example"}}"""))
-        assertEquals("YY Example", whois.label(false))
+        assertEquals("YY", whois.country)
         assertEquals("2001:0:****:****", whois.address(false))
         val ipapi = checkNotNull(parseExit(ExitApi.IPAPI,
-            """{"ip":"203.0.113.8","cc":"ZZ","asn_org":null,"company_name":"Example"}"""))
-        assertEquals("ZZ Example", ipapi.label(true))
+            """{"ip":"203.0.113.8","location":{"country":"Japan","country_code":"JP","city":"Tokyo"},"company_name":"Example"}"""))
+        assertEquals("日本", ipapi.country)
+        assertEquals("法国", parseExit(ExitApi.IPAPI, """{"ip":"203.0.113.8","cc":"fr"}""")?.country)
+        assertEquals("", parseExit(ExitApi.IPSB, """{"ip":"192.0.2.1","country":"192.0.2.1"}""")?.country)
         assertEquals("203.0.113.8", ipapi.address(true))
         val bare = checkNotNull(parseExit(ExitApi.IPSB, """{"ip":"192.0.2.1","organization":"192.0.2.1"}"""))
-        assertEquals("", bare.label(false))
-        assertEquals("", bare.label(true))
+        assertEquals("", bare.country)
         assertEquals("***.***.***.***", bare.address(false))
         assertEquals("192.0.2.1", bare.address(true))
     }
@@ -187,6 +187,37 @@ class NetworkCheckTest {
         }
     }
 
+    @Test fun tabsKeepBothResultsAndSourcesButBackgroundForgetsThem() = synthetic {
+        val requests = AtomicInteger()
+        val finish = CompletableDeferred<Unit>()
+        val checks = NetworkChecks { request, _ ->
+            requests.incrementAndGet()
+            if (request.url.host == ExitApi.IPWHOIS.host) {
+                finish.await()
+                """{"success":true,"ip":"192.0.2.10","country":"示例甲"}""".encodeUtf8()
+            } else """{"ip":"192.0.2.11","country":"示例乙"}""".encodeUtf8()
+        }
+        checks.start(this, NetworkRequest.Select(0, ExitApi.IPWHOIS))
+        checks.start(this, NetworkRequest.Select(1, ExitApi.IPAPI))
+        val partial = checks.state.first { it.exits[1].result is ExitResult.Success }
+        checks.start(this, NetworkRequest.ToggleVisibility)
+        assertTrue(checks.state.value.reveal)
+        checks.leaveOverview()
+        assertFalse(checks.state.value.reveal)
+        assertSame(partial.exits[1], checks.state.value.exits[1])
+        finish.complete(Unit)
+        coroutineContext.job.children.toList().joinAll()
+        val complete = checks.state.value
+        assertEquals(listOf(ExitApi.IPWHOIS, ExitApi.IPAPI), complete.exits.map { it.api })
+        assertEquals(listOf("192.0.2.10", "192.0.2.11"),
+            complete.exits.map { (it.result as ExitResult.Success).address(true) })
+        checks.leaveOverview()
+        assertEquals(complete, checks.state.value)
+        checks.stop()
+        assertEquals(NetworkState(), checks.state.value)
+        assertEquals(2, requests.get())
+    }
+
     @Test fun coldLaunchChecksAllTargetsOnlyOnceAcrossForegroundAndModelChanges() = synthetic {
         val requests = ConcurrentLinkedQueue<String>()
         val session = LatencySession()
@@ -212,6 +243,12 @@ class NetworkCheckTest {
         assertTrue(samples.values.all { row -> row.size == NETWORK_ROUNDS && row.all { it > 0 } })
         checks.start(this, NetworkRequest.ToggleVisibility)
         assertTrue(checks.state.value.reveal)
+        checks.leaveOverview()
+        assertFalse(checks.state.value.reveal)
+        val retained = checks.state.value.exits
+        checks.startOnce(this)
+        assertEquals(retained, checks.state.value.exits)
+        assertTrue(retained[1].result is ExitResult.Success)
         checks.stop()
         checks.startOnce(this)
         val reopened = modelChecks()
@@ -241,7 +278,7 @@ class NetworkCheckTest {
         val partial = checks.state.first { it.samples.isNotEmpty() }
         assertTrue(partial.measuring)
         assertTrue(partial.samples.getValue(LatencyTarget.BAIDU).single() > 0)
-        checks.stop()
+        checks.leaveOverview()
         coroutineContext.job.children.toList().joinAll()
         val retained = NetworkState(samples = partial.samples)
         assertEquals(retained, checks.state.value)

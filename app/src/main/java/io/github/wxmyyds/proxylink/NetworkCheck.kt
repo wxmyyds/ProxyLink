@@ -2,6 +2,7 @@ package io.github.wxmyyds.proxylink
 
 import java.io.IOException
 import java.net.Proxy
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
@@ -52,10 +53,8 @@ internal fun latencyStats(samples: List<Int>): LatencyStats? {
 internal sealed interface ExitResult {
     data object Loading : ExitResult
     data object Failed : ExitResult
-    class Success(private val masked: String, private val ip: String,
-                  private val publicLabel: String, private val fullLabel: String) : ExitResult {
+    class Success(private val masked: String, private val ip: String, val country: String) : ExitResult {
         fun address(reveal: Boolean) = if (reveal) ip else masked
-        fun label(reveal: Boolean) = if (reveal) fullLabel else publicLabel
     }
 }
 
@@ -121,12 +120,18 @@ internal class NetworkChecks(
     }
 
     @Synchronized
-    fun stop() {
+    fun leaveOverview() {
         measurements?.cancel()
         measurements = null
+        // A tab change only masks addresses. Already-started lookups may finish in the foreground.
+        mutable.value = state.value.copy(measuring = false, reveal = false)
+    }
+
+    @Synchronized
+    fun stop() {
+        leaveOverview()
         lookups.forEach { it?.cancel() }
         lookups.fill(null)
-        // A partial run is no longer busy. Keep its samples but drop all IPs and visibility state.
         mutable.value = NetworkState(samples = session.samples)
     }
 
@@ -249,24 +254,26 @@ internal fun parseExit(api: ExitApi, json: String): ExitResult.Success? {
     } else root
     val ip = (data.opt("ip") as? String)?.trim() ?: return null
     val masked = maskAddress(ip) ?: return null
-    val labels = when (api) {
-        ExitApi.IPIP -> {
-            val location = data.optJSONArray("location")
-            List(location?.length() ?: 0) { location?.opt(it).field() }
-        }
-        ExitApi.IPSB -> listOf(data.opt("country").field(),
-            data.opt("organization").field().ifEmpty { data.opt("asn_organization").field() })
+    val country = when (api) {
+        ExitApi.IPIP -> data.optJSONArray("location")?.opt(0).field()
+        ExitApi.IPSB -> data.countryName()
         ExitApi.IPWHOIS -> {
             if (data.opt("success") != true) return null
-            listOf(data.opt("country").field(), data.optJSONObject("connection")?.opt("org").field())
+            data.countryName()
         }
         ExitApi.IPAPI -> {
             if (data.has("error")) return null
-            listOf(data.opt("cc").field(), data.opt("asn_org").field().ifEmpty { data.opt("company_name").field() })
+            data.optJSONObject("location")?.countryName().orEmpty().ifBlank { countryCodeName(data.opt("cc").field()) }
         }
     }
-    val clean = labels.map { if (it.contains(ip, ignoreCase = true)) "" else it }
-    val label = clean.filter { it.isNotBlank() }.distinct().joinToString(" ").take(160)
-    val publicLabel = if (api == ExitApi.IPIP) clean.firstOrNull().orEmpty() else label
-    return ExitResult.Success(masked, ip, publicLabel, label)
+    return ExitResult.Success(masked, ip, country.takeUnless { it.contains(ip, ignoreCase = true) }.orEmpty())
+}
+
+private fun JSONObject.countryName() =
+    countryCodeName(opt("country_code").field()).ifBlank { opt("country").field() }
+
+private fun countryCodeName(code: String): String {
+    val region = code.uppercase(Locale.ROOT)
+    if (region.length != 2 || region !in Locale.getISOCountries()) return ""
+    return Locale.Builder().setRegion(region).build().getDisplayCountry(Locale.SIMPLIFIED_CHINESE)
 }
