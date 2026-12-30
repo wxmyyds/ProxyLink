@@ -17,22 +17,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.isActive
 import org.json.JSONException
 
 internal enum class Feed { OVERVIEW, LOGS }
-
-internal data class ProxyTestState(
-    val testingNodes: Set<String> = emptySet(),
-    val testingGroups: Set<String> = emptySet(),
-    val testingAll: Boolean = false,
-    val failedNodes: Set<String> = emptySet(),
-    val completed: Int = 0,
-    val total: Int = 0,
-    val error: String? = null,
-) {
-    val running get() = testingAll || testingGroups.isNotEmpty() || testingNodes.isNotEmpty()
-}
 
 internal data class Dashboard(
     val version: String? = null,
@@ -72,9 +59,8 @@ internal interface DashboardActions {
     fun refresh()
     fun choose(group: Group, node: String)
     fun setRoutingMode(mode: RoutingMode)
-    fun testAllProxies()
-    fun testProxyGroup(group: Group)
-    fun testProxyNode(name: String)
+    fun testProxies(target: ProxyTarget)
+    fun stopProxyTests()
     fun upgrade(target: Update)
     fun observe(feed: Feed?)
     fun clearLogs()
@@ -98,7 +84,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     private var memory: Job? = null
     private var connections: Job? = null
     private var metadata: Job? = null
-    private var proxyTestJob: Job? = null
+    private val proxyTests = ProxyTests(mutable)
     private val checks = NetworkChecks(latencySession)
     private var observing: Feed? = null
     private val historyDirectory = application.noBackupFilesDir
@@ -129,8 +115,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         trackConnections(false)
         history = null
         metadata?.cancel()
-        proxyTestJob?.cancel()
-        proxyTestJob = null
+        proxyTests.stop()
         if (port != state.value.port) {
             settings.port = port
             historyStore = HistoryStore(historyDirectory, port)
@@ -143,7 +128,8 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
 
     private fun perform(writing: Boolean = false, update: Update? = null, block: suspend () -> String) {
         if (state.value.busy) return
-        mutable.update { it.copy(busy = true, updating = update, message = "") }
+        proxyTests.stop()
+        mutable.update { it.copy(busy = true, updating = update, message = "", proxyTesting = ProxyTestState()) }
         viewModelScope.launch {
             val result = try {
                 block()
@@ -153,8 +139,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
                 observe(null)
                 trackConnections(false)
                 metadata?.cancel()
-                mutable.update { it.copy(version = null, routingMode = null, groups = emptyList(), nodes = emptyMap(),
-                proxyTesting = ProxyTestState()) }
+                mutable.update { it.copy(version = null, routingMode = null, groups = emptyList(), nodes = emptyMap()) }
                 describe(e) + if (writing) "。请刷新核实结果，勿重复提交。" else ""
             }
             mutable.update { it.copy(busy = false, updating = null, message = result) }
@@ -163,10 +148,10 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
 
     private suspend fun loadGroups(version: String) {
         metadata?.cancel()
-        val mode = controller.mode()
+        val mode = optional { controller.mode() }
         val proxies = controller.proxies()
         mutable.update { it.copy(version = version, routingMode = mode, groups = proxies.groups, nodes = proxies.nodes,
-            proxyTesting = ProxyTestState(), subscriptions = null, subscriptionError = null) }
+            subscriptions = null, subscriptionError = null) }
         // Providers can report a quota even when /proxies already includes every node.
         metadata = viewModelScope.launch {
             val snapshot = optional { controller.providers() }
@@ -179,9 +164,6 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     }
 
     override fun refresh() {
-        proxyTestJob?.cancel()
-        proxyTestJob = null
-        mutable.update { it.copy(proxyTesting = ProxyTestState()) }
         perform {
             loadGroups(controller.version())
             ""
@@ -190,20 +172,18 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
 
     override fun choose(group: Group, node: String) {
         if (!group.manual || group !in state.value.groups || node !in group.choices || node == group.current) return
-        proxyTestJob?.cancel()
-        proxyTestJob = null
-        mutable.update { it.copy(proxyTesting = ProxyTestState()) }
         perform(writing = true) {
             controller.select(group.name, node)
             val proxies = controller.proxies()
-            mutable.update { it.copy(groups = proxies.groups, nodes = it.nodes + proxies.nodes) }
+            mutable.update { it.copy(groups = proxies.groups,
+                nodes = it.nodes.filterValues { node -> node.provider != null } + proxies.nodes) }
             if (proxies.groups.any { it.name == group.name && it.current == node }) "已切换节点"
             else "已提交，但控制器尚未确认选择，请刷新"
         }
     }
 
     override fun setRoutingMode(mode: RoutingMode) {
-        if (state.value.busy || state.value.routingMode == mode) return
+        if (state.value.routingMode == null || state.value.routingMode == mode) return
         perform(writing = true) {
             controller.setMode(mode)
             val confirmed = controller.mode()
@@ -213,71 +193,13 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    private fun proxyNames(groups: List<Group>): List<String> = groups.flatMap { it.choices }
-        .filter { it.isNotBlank() }.distinct()
+    override fun testProxies(target: ProxyTarget) =
+        proxyTests.start(viewModelScope, target, metadata, controller::delay)
 
-    private fun startProxyTest(all: Boolean, group: Group?, names: List<String>) {
-        if (state.value.busy || proxyTestJob?.isActive == true) return
-        val targets = names.distinct()
-        if (targets.isEmpty()) return
-        val groupName = group?.name
-        proxyTestJob = viewModelScope.launch {
-            mutable.update { it.copy(proxyTesting = ProxyTestState(
-                testingNodes = targets.toSet(), testingGroups = groupName?.let(::setOf).orEmpty(),
-                testingAll = all, total = targets.size)) }
-            var completed = 0
-            val failed = mutableSetOf<String>()
-            try {
-                for (name in targets) {
-                    currentCoroutineContext().ensureActive()
-                    try {
-                        val latency = controller.delay(name)
-                        mutable.update { dashboard ->
-                            val node = dashboard.nodes[name]
-                            dashboard.copy(nodes = if (node == null) dashboard.nodes
-                                else dashboard.nodes + (name to node.copy(delayMs = latency, unavailable = false)))
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        failed += name
-                    }
-                    completed++
-                    mutable.update { it.copy(proxyTesting = it.proxyTesting.copy(
-                        failedNodes = failed.toSet(), completed = completed)) }
-                }
-                val message = if (failed.isEmpty()) "测速完成：${targets.size} 个节点"
-                    else "测速完成：${targets.size - failed.size}/${targets.size} 个节点"
-                mutable.update { it.copy(proxyTesting = it.proxyTesting.copy(
-                    testingNodes = emptySet(), testingGroups = emptySet(), testingAll = false,
-                    failedNodes = failed.toSet(), completed = targets.size, error = message)) }
-            } finally {
-                if (currentCoroutineContext().isActive) proxyTestJob = null
-            }
-        }
-    }
-
-    override fun testAllProxies() {
-        val groups = state.value.groups
-        val names = proxyNames(groups)
-        startProxyTest(all = true, group = null, names = names)
-    }
-
-    override fun testProxyGroup(group: Group) {
-        if (group !in state.value.groups) return
-        startProxyTest(all = false, group = group, names = group.choices)
-    }
-
-    override fun testProxyNode(name: String) {
-        if (name !in state.value.groups.flatMap { it.choices }) return
-        startProxyTest(all = false, group = null, names = listOf(name))
-    }
+    override fun stopProxyTests() = proxyTests.stop()
 
     override fun upgrade(target: Update) {
         val previous = state.value.version ?: return
-        proxyTestJob?.cancel()
-        proxyTestJob = null
-        mutable.update { it.copy(proxyTesting = ProxyTestState()) }
         perform(writing = true, update = target) {
             controller.upgrade(target)
             if (target == Update.PANEL) return@perform "控制器已确认面板更新"
@@ -285,7 +207,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
             trackConnections(false)
             metadata?.cancel()
             mutable.update { it.copy(message = "核心正在重启，等待新版本…", version = null,
-                routingMode = null, groups = emptyList(), nodes = emptyMap(), proxyTesting = ProxyTestState()) }
+                routingMode = null, groups = emptyList(), nodes = emptyMap()) }
             // Only re-read the version. Never retry the upgrade after a disconnect.
             repeat(8) {
                 delay(1500)
@@ -399,7 +321,10 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         if (enabled) checks.startOnce(viewModelScope) else checks.leaveOverview()
     }
 
-    override fun stopNetwork() = checks.stop()
+    override fun stopNetwork() {
+        checks.stop()
+        proxyTests.stop()
+    }
 
     override fun network(request: NetworkRequest) {
         if (observing == Feed.OVERVIEW && state.value.version != null) checks.start(viewModelScope, request)

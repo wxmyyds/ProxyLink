@@ -59,16 +59,14 @@ class DashboardUiTest {
         override fun network(request: NetworkRequest) { probe = request }
         var chosen: String? = null
         var selectedMode = RoutingMode.RULE
-        var testAllCount = 0
-        var testedGroup: Group? = null
-        val testedNodes = mutableListOf<String>()
+        val proxyTargets = mutableListOf<ProxyTarget>()
+        var proxyStops = 0
         var update: Update? = null
         override fun observe(feed: Feed?) { this.feed = feed }
         override fun choose(group: Group, node: String) { chosen = node }
         override fun setRoutingMode(mode: RoutingMode) { selectedMode = mode }
-        override fun testAllProxies() { testAllCount++ }
-        override fun testProxyGroup(group: Group) { testedGroup = group }
-        override fun testProxyNode(name: String) { testedNodes += name }
+        override fun testProxies(target: ProxyTarget) { proxyTargets += target }
+        override fun stopProxyTests() { proxyStops++ }
         override fun upgrade(target: Update) { update = target }
         override fun refresh() = Unit
         val appearance = mutableStateOf(Appearance())
@@ -233,22 +231,41 @@ class DashboardUiTest {
     }
 
     @Test fun proxyPageOffersRoutingModesAndIndependentSpeedTests() {
-        actions.testAllCount = 0
-        actions.testedGroup = null
-        actions.testedNodes.clear()
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample, actions) } }
         compose.onNode(hasText("代理") and hasClickAction()).performClick()
-        compose.onNodeWithText("代理模式").assertIsDisplayed().performClick()
-        compose.onNodeWithText("全局").performClick()
+        compose.onNodeWithText("规则").assertIsOn()
+        compose.onNodeWithText("直连").assertIsOff().performClick()
+        assertEquals(RoutingMode.DIRECT, actions.selectedMode)
+        compose.onNodeWithText("全局").assertIsOff().performClick()
         assertEquals(RoutingMode.GLOBAL, actions.selectedMode)
-
+        // The UI waits for controller confirmation, even after dispatching a request.
+        compose.onNodeWithText("规则").assertIsOn()
         compose.onNodeWithText("全局测速").assertIsEnabled().performClick()
-        assertEquals(1, actions.testAllCount)
-        compose.onNodeWithText("默认线路").performClick()
         compose.onNodeWithContentDescription("测速 默认线路").performClick()
-        assertEquals("默认线路", actions.testedGroup?.name)
+        compose.onNodeWithText("默认线路").assertValueEquals("已收起").performClick()
+        compose.onNodeWithContentDescription("测速 ${nodes[1]}").performClick()
+        assertNull(actions.chosen)
+        compose.onNodeWithContentDescription("全部收起").performClick()
+        compose.onNodeWithText("自动优选").performClick()
         compose.onNodeWithContentDescription("测速 ${nodes[0]}").performClick()
-        assertEquals(listOf(nodes[0]), actions.testedNodes)
+        assertNull(actions.chosen)
+        assertEquals(listOf(ProxyTarget.All, ProxyTarget.Members(sample.groups.first()),
+            ProxyTarget.Single(nodes[1]), ProxyTarget.Single(nodes[0])), actions.proxyTargets)
+    }
+
+    @Test fun proxyProgressCanBeStoppedAndAnUnknownModeNeverLooksSelected() {
+        val data = mutableStateOf(sample.copy(proxyTesting = ProxyTestState(setOf(nodes[0]), 2)))
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
+        compose.onNode(hasText("代理") and hasClickAction()).performClick()
+        compose.onNodeWithContentDescription("测速 默认线路").assertIsNotEnabled()
+        compose.onNodeWithText("停止测速 1/2").performClick()
+        assertEquals(1, actions.proxyStops)
+        assertTrue(actions.proxyTargets.isEmpty())
+        data.value = sample.copy(routingMode = null, groups = emptyList())
+        compose.onNodeWithText("暂无代理组").assertIsDisplayed()
+        for (mode in RoutingMode.entries) compose.onNodeWithText(mode.label).assertIsOff().assertIsNotEnabled()
+        data.value = sample.copy(routingMode = RoutingMode.DIRECT, groups = emptyList())
+        compose.onNodeWithText("直连").assertIsOn().assertIsEnabled()
     }
 
     @Test fun navigateFilterAndRequireConfirmation() {

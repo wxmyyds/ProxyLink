@@ -127,6 +127,44 @@ class ControllerTest {
         assertEquals(1, server.requestCount)
     }
 
+    @Test fun providerProbeUsesTheProviderKeyAndOneEncodedNodeWithoutFallback() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"providers":{
+            "源 /%":{"name":"display","vehicleType":"HTTP","proxies":[{"name":"A /?#"}]}}}"""))
+        val node = api.providers().nodes.getValue("A /?#")
+        assertEquals("源 /%", node.provider)
+        server.takeRequest()
+        server.enqueue(MockResponse().setBody("""{"delay":123}"""))
+        assertEquals(123, api.delay("A /?#", node.provider))
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("Bearer test-only", request.getHeader("Authorization"))
+        val url = checkNotNull(request.requestUrl)
+        assertEquals("/providers/proxies/%E6%BA%90%20%2F%25/A%20%2F%3F%23/healthcheck", url.encodedPath)
+        assertEquals("https://www.gstatic.com/generate_204", url.queryParameter("url"))
+        assertEquals("5000", url.queryParameter("timeout"))
+        server.enqueue(MockResponse().setResponseCode(404))
+        val failure = runCatching { api.delay("A /?#", node.provider) }.exceptionOrNull()
+        assertEquals(404, (failure as ApiError).code)
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test fun ambiguousOrSensitiveProviderKeysAreNotUsedForProbes() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"providers":{
+            "a":{"vehicleType":"HTTP","proxies":[{"name":"same"},{"name":"unique"}]},
+            "b":{"vehicleType":"File","proxies":[{"name":"same"}]},
+            "c":{"vehicleType":"Inline","proxies":[{"name":"same"}]},
+            "https://example.invalid/feed":{"vehicleType":"HTTP","proxies":[{"name":"url"}]}
+        }}"""))
+        val result = api.providers()
+        assertEquals(setOf("unique"), result.nodes.keys)
+        assertEquals(4, result.subscriptions.size)
+        assertFalse(result.toString().contains("example.invalid"))
+        for (key in listOf("", ".", "..", "https://example.invalid/", "src?secret")) {
+            assertTrue(runCatching { api.delay("A", key) }.exceptionOrNull() is IOException)
+        }
+        assertEquals(1, server.requestCount)
+    }
+
     @Test fun delayRejectsPathNavigationAndNonPositiveOrMalformedSamples() {
         for (name in listOf("", ".", "..")) {
             assertThrows(IOException::class.java) { runBlocking { api.delay(name) } }

@@ -154,13 +154,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                                     actions.connect(port, secret)
                                 }
                                 current == Page.HOME -> Overview(state, overviewScroll, actions)
-                                current == Page.PROXIES -> ProxyPage(
-                                    state = state, browser = proxies, choose = actions::choose,
-                                    setMode = actions::setRoutingMode,
-                                    testAll = actions::testAllProxies,
-                                    testGroup = actions::testProxyGroup,
-                                    testNode = actions::testProxyNode,
-                                )
+                                current == Page.PROXIES -> ProxyPage(state, proxies, actions)
                                 else -> SubscriptionsPage(state, subscriptionScroll)
                             }
                         }
@@ -234,10 +228,10 @@ internal fun EmptyState(icon: Int, text: String) {
 }
 
 @Composable
-internal fun ConnectedOptions(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+internal fun ConnectedOptions(labels: List<String>, selected: Int, enabled: Boolean = true, onSelect: (Int) -> Unit) {
     Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         labels.forEachIndexed { index, label ->
-            ToggleButton(checked = index == selected, onCheckedChange = { onSelect(index) },
+            ToggleButton(checked = index == selected, enabled = enabled, onCheckedChange = { onSelect(index) },
                 modifier = Modifier.weight(1f), shapes = when (index) {
                     0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
                     labels.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()

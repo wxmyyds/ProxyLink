@@ -24,9 +24,11 @@ internal data class ProxyProvider(
 // Both timestamps are Unix seconds in the UI model. Ignore Go's zero time and out-of-range dates.
 private const val LAST_SECOND = 253402300799L
 
+internal fun safeProviderName(name: String) = name.isNotBlank() && "://" !in name && '?' !in name &&
+    name.none(Char::isISOControl)
+
 internal fun proxyProvider(label: String, provider: JSONObject, nodes: ProviderNodes?, index: Int): ProxyProvider {
-    val name = label.takeUnless { it.isBlank() || "://" in it || '?' in it || it.any(Char::isISOControl) }
-        ?.take(80) ?: "订阅 $index"
+    val name = label.takeIf(::safeProviderName)?.take(80) ?: "订阅 $index"
     val vehicle = when (val type = provider.optString("vehicleType")) {
         "HTTP", "File", "Inline" -> type
         else -> null

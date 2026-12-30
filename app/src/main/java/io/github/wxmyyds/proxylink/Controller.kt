@@ -36,7 +36,10 @@ internal data class Group(
     val manual get() = type == "Selector"
 }
 
-internal data class Node(val type: String, val delayMs: Int?, val unavailable: Boolean, val current: String)
+internal data class Node(
+    val type: String, val delayMs: Int?, val unavailable: Boolean, val current: String,
+    val provider: String? = null, val delayFailed: Boolean = false,
+)
 internal data class Proxies(val groups: List<Group>, val nodes: Map<String, Node>)
 internal data class Traffic(val up: Long, val down: Long, val upTotal: Long?, val downTotal: Long?)
 internal data class Resources(val connections: Int, val upload: Long?, val download: Long?)
@@ -127,12 +130,16 @@ internal class Controller(private val secret: String, port: Int) {
         exchange<Unit>(singleAttempt, patch, 204) { _, send -> send(Unit) }.single()
     }
 
-    // Only names in /proxies are addressable here, not provider-only members of a group's all list.
-    suspend fun delay(name: String): Int {
+    // Both routes dispatch to getProxyDelay. Do not retry a failed probe against another source.
+    suspend fun delay(name: String, provider: String? = null): Int {
         if (!validProxyName(name)) throw IOException("Invalid proxy name")
-        val get = request("proxies") {
+        if (provider != null && (!validProxyName(provider) || !safeProviderName(provider))) {
+            throw IOException("Invalid provider name")
+        }
+        val get = request(if (provider == null) "proxies" else "providers/proxies") {
+            if (provider != null) addPathSegment(provider)
             addPathSegment(name)
-            addPathSegment("delay")
+            addPathSegment(if (provider == null) "delay" else "healthcheck")
             addQueryParameter("url", "https://www.gstatic.com/generate_204")
             addQueryParameter("timeout", "5000")
         }.build()
@@ -171,6 +178,7 @@ internal class Controller(private val secret: String, port: Int) {
     suspend fun providers() = json(request("providers/proxies").build()) { root ->
         val providers = root.getJSONObject("providers")
         val nodes = mutableMapOf<String, Node>()
+        val seen = mutableSetOf<String>()
         val subscriptions = mutableListOf<ProxyProvider>()
         for (key in providers.keys().asSequence().sorted()) {
             val provider = providers.optJSONObject(key) ?: continue
@@ -189,7 +197,10 @@ internal class Controller(private val secret: String, port: Int) {
                         metadata.delayMs != null -> available++
                     }
                     val name = proxy.optString("name")
-                    if (name.isNotEmpty()) nodes[name] = metadata
+                    // Group membership contains names only. Never pick a provider by iteration order.
+                    if (name.isEmpty()) continue
+                    if (!seen.add(name)) nodes.remove(name)
+                    else if (safeProviderName(key) && validProxyName(key)) nodes[name] = metadata.copy(provider = key)
                 }
                 ProviderNodes(it.length(), available, failed)
             }
