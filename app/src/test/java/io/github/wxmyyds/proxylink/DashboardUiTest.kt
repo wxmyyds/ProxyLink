@@ -407,8 +407,8 @@ class DashboardUiTest {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample, actions) } }
         compose.onNodeWithTag("overview").performScrollToIndex(2)
         compose.onNodeWithText("连接统计").assertIsDisplayed()
-        compose.onNodeWithText("42.9 MB").assertIsDisplayed()
-        compose.onNodeWithText("下载 39.1 MB · 上传 3.82 MB").assertIsDisplayed()
+        compose.onNodeWithText("67.9 MB").assertIsDisplayed()
+        compose.onNodeWithText("下载 64.1 MB · 上传 3.82 MB").assertIsDisplayed()
         compose.onNodeWithText("98").assertIsDisplayed()
         compose.onNodeWithText("来源 IP · 2 项").assertIsDisplayed()
         compose.onNodeWithText("65 次连接").assertIsDisplayed()
