@@ -182,11 +182,18 @@ class NetworkCheckTest {
 
     @Test fun coldLaunchChecksAllTargetsOnlyOnceAcrossForegroundAndModelChanges() = synthetic {
         val requests = ConcurrentLinkedQueue<String>()
-        val startup = AtomicBoolean()
-        fun modelChecks() = NetworkChecks(startup) { request, _ -> requests.add(request.url.host); null }
+        val session = LatencySession()
+        fun modelChecks() = NetworkChecks(session) { request, _ ->
+            requests.add(request.url.host)
+            when (request.url.host) {
+                ExitApi.IPSB.host -> """{"ip":"192.0.2.2"}""".encodeUtf8()
+                ExitApi.IPIP.host -> null
+                else -> "000001000100".decodeHex()
+            }
+        }
         val checks = modelChecks()
         checks.startOnce(CoroutineScope(Job().apply { cancel() }))
-        assertFalse(startup.get())
+        assertFalse(session.startupClaimed.get())
         checks.startOnce(this)
         coroutineContext.job.children.toList().joinAll()
         val expected = LatencyTarget.entries.associate { it.host to NETWORK_ROUNDS } +
@@ -194,9 +201,16 @@ class NetworkCheckTest {
         assertEquals(expected, requests.groupingBy { it }.eachCount())
         assertFalse(checks.state.value.measuring)
         assertFalse(checks.state.value.checking)
+        val samples = checks.state.value.samples
+        assertTrue(samples.values.all { row -> row.size == NETWORK_ROUNDS && row.all { it > 0 } })
+        checks.start(this, NetworkRequest.ToggleVisibility)
+        assertTrue(checks.state.value.reveal)
         checks.stop()
         checks.startOnce(this)
-        modelChecks().startOnce(this)
+        val reopened = modelChecks()
+        reopened.startOnce(this)
+        assertEquals(NetworkState(samples = samples), checks.state.value)
+        assertEquals(NetworkState(samples = samples), reopened.state.value)
         coroutineContext.job.children.toList().joinAll()
         assertEquals(expected, requests.groupingBy { it }.eachCount())
         checks.start(this, NetworkRequest.Lookup)
@@ -204,7 +218,36 @@ class NetworkCheckTest {
         assertEquals(2, requests.count { it == ExitApi.IPIP.host })
     }
 
-    @Test fun stopCancelsAllSixInFlightRequestsAndClearsTheSession() = synthetic {
+    @Test fun partialTimingsSurviveLeavingAndCanBeReplacedByAManualRun() = synthetic {
+        val session = LatencySession()
+        val first = AtomicBoolean(true)
+        val retry = AtomicBoolean(false)
+        val checks = NetworkChecks(session) { request, _ ->
+            when {
+                retry.get() -> null
+                request.url.host == LatencyTarget.BAIDU.host && first.compareAndSet(true, false) ->
+                    "000001000100".decodeHex()
+                else -> awaitCancellation()
+            }
+        }
+        checks.start(this, NetworkRequest.Measure)
+        val partial = checks.state.first { it.samples.isNotEmpty() }
+        assertTrue(partial.measuring)
+        assertTrue(partial.samples.getValue(LatencyTarget.BAIDU).single() > 0)
+        checks.stop()
+        coroutineContext.job.children.toList().joinAll()
+        val retained = NetworkState(samples = partial.samples)
+        assertEquals(retained, checks.state.value)
+        assertEquals(retained, NetworkChecks(session).state.value)
+        assertFalse(checks.state.value.measuring)
+        retry.set(true)
+        checks.start(this, NetworkRequest.Measure)
+        coroutineContext.job.children.toList().joinAll()
+        assertEquals(LatencyTarget.entries.associateWith { List(NETWORK_ROUNDS) { 0 } }, checks.state.value.samples)
+        assertFalse(checks.state.value.measuring)
+    }
+
+    @Test fun stopCancelsAllSixInFlightRequestsBeforeAnySampleArrives() = synthetic {
         val started = Channel<Unit>(6)
         val cancelled = AtomicInteger()
         val checks = NetworkChecks { _, _ ->

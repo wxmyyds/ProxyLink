@@ -7,7 +7,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -41,8 +40,8 @@ private fun Latencies(state: NetworkState, request: (NetworkRequest) -> Unit) {
     OverviewSection("HTTPS 延迟", trailing = {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Hint(when {
-                state.samples.isEmpty() -> "未检测"
                 state.measuring -> "检测中…"
+                state.samples.isEmpty() -> "未检测"
                 else -> "平均值"
             })
             ActionIcon(R.drawable.ic_speed, "检测延迟", enabled = !state.measuring) {
@@ -50,7 +49,7 @@ private fun Latencies(state: NetworkState, request: (NetworkRequest) -> Unit) {
             }
         }
     }) {
-        if (state.samples.isNotEmpty()) BoxWithConstraints(Modifier.fillMaxWidth()) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
             val compact = maxWidth < 328.dp * LocalDensity.current.fontScale
             Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
                 LatencyTarget.entries.forEachIndexed { index, target ->
@@ -63,7 +62,7 @@ private fun Latencies(state: NetworkState, request: (NetworkRequest) -> Unit) {
 
 @Composable
 private fun PublicExits(state: NetworkState, request: (NetworkRequest) -> Unit) {
-    OverviewSection("公共出口", trailing = {
+    OverviewSection("IP", trailing = {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (state.exits.any { it.result is ExitResult.Success }) {
                 TextButton(onClick = { request(NetworkRequest.ToggleVisibility) }) {
@@ -105,36 +104,31 @@ internal fun animatedLatencyBar(sample: Int, peak: Int): State<Float> {
 
 @Composable
 private fun LatencyRow(target: LatencyTarget, index: Int, samples: List<Int>, compact: Boolean) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
     val stats = latencyStats(samples)
     val failures = samples.count { it <= 0 }
-    val label = when {
+    val average = when {
         stats != null -> "${stats.avg} ms"
         failures == NETWORK_ROUNDS -> "全部失败"
-        else -> "${samples.size}/$NETWORK_ROUNDS"
+        else -> "—"
     }
-    ExpandableRow(
-        target.title, expanded, { expanded = !expanded }, index = index, count = LatencyTarget.entries.size,
-        supporting = if (compact || expanded || failures in 1 until NETWORK_ROUNDS) ({
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (compact) LatencyBars(Modifier.fillMaxWidth(), samples, stats?.max ?: 1)
-                if (expanded) {
-                    if (stats != null) Hint("最小 ${stats.min} ms · 最大 ${stats.max} ms")
-                    Hint("已检测 ${samples.size}/$NETWORK_ROUNDS")
-                }
+    val colors = MaterialTheme.colorScheme
+    Surface(shape = rowShapes(index, LatencyTarget.entries.size).shape, color = colors.surfaceBright) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(target.title, style = MaterialTheme.typography.bodyLarge)
+                if (stats != null) Hint("最大 ${stats.max} ms · 最小 ${stats.min} ms")
+                if (compact && samples.isNotEmpty()) LatencyBars(Modifier.fillMaxWidth(), samples, stats?.max ?: 1)
                 if (failures in 1 until NETWORK_ROUNDS) {
-                    Text("$failures 次失败", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error)
+                    Text("$failures 次失败", style = MaterialTheme.typography.bodySmall, color = colors.error)
                 }
             }
-        }) else null,
-        trailing = {
-            if (!compact) LatencyBars(Modifier.width(80.dp), samples, stats?.max ?: 1)
-            Text(label, Modifier.widthIn(min = 64.dp * LocalDensity.current.fontScale), textAlign = TextAlign.End,
-                color = if (failures == NETWORK_ROUNDS) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.labelLarge)
-        },
-    )
+            if (!compact && samples.isNotEmpty()) LatencyBars(Modifier.width(72.dp), samples, stats?.max ?: 1)
+            Text(average, Modifier.widthIn(min = 64.dp * LocalDensity.current.fontScale), textAlign = TextAlign.End,
+                color = if (failures == NETWORK_ROUNDS) colors.error else colors.onSurface,
+                style = MaterialTheme.typography.titleMedium)
+        }
+    }
 }
 
 @Composable

@@ -42,10 +42,12 @@ internal enum class Page(val title: String, private val filled: Int, private val
 internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     val pager = rememberPagerState { Page.entries.size }
     val page = Page.entries[pager.settledPage]
-    var logsOpen by rememberSaveable(page, state.session) { mutableStateOf(false) }
-    val showingLogs = logsOpen && page == Page.SETTINGS && state.version != null
+    var selectedDetail by rememberSaveable(page, state.session, state.version != null) {
+        mutableStateOf<SettingsDetail?>(null)
+    }
+    val detail = selectedDetail?.takeIf { page == Page.SETTINGS && state.version != null }
     val focus = LocalFocusManager.current
-    LaunchedEffect(page, showingLogs) { focus.clearFocus() }
+    LaunchedEffect(page, detail) { focus.clearFocus() }
     val scope = rememberCoroutineScope()
     val navigate: (Page) -> Unit = { target -> scope.launch { pager.animateScrollToPage(target.ordinal) } }
     var paused by rememberSaveable(state.session) { mutableStateOf(false) }
@@ -54,22 +56,20 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     val settingsScroll = rememberLazyListState()
     val subscriptionScroll = rememberLazyListState()
     val logScroll = rememberLazyListState()
+    val historyScroll = rememberLazyListState()
     val messages = remember { SnackbarHostState() }
     val colors = MaterialTheme.colorScheme
     val feed = when {
         state.version == null -> null
         page == Page.HOME -> Feed.OVERVIEW
-        showingLogs && !paused -> Feed.LOGS
+        detail == SettingsDetail.LOGS && !paused -> Feed.LOGS
         else -> null
     }
     val barStates = Page.entries.map { key(it) { rememberTopAppBarState() } }
-    val logBar = rememberTopAppBarState()
-    val behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(if (showingLogs) logBar else barStates[page.ordinal])
-    val title = when {
-        showingLogs -> "日志"
-        page == Page.HOME -> "ProxyLink"
-        else -> page.title
-    }
+    val detailBars = SettingsDetail.entries.map { key(it) { rememberTopAppBarState() } }
+    val bar = if (detail != null) detailBars[detail.ordinal] else barStates[page.ordinal]
+    val behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(bar)
+    val title = detail?.title ?: if (page == Page.HOME) "ProxyLink" else page.title
     // Network checks do not depend on controller login or the lazy card being visible.
     if (page == Page.HOME) LifecycleStartEffect(actions) {
         actions.trackNetwork(true)
@@ -88,12 +88,12 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
         if (state.message.isNotEmpty() && state.version != null) messages.showSnackbar(state.message)
     }
     BackHandler(page != Page.HOME) {
-        if (showingLogs) logsOpen = false else navigate(Page.HOME)
+        if (detail != null) selectedDetail = null else navigate(Page.HOME)
     }
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.background).imePadding()) {
         val wide = maxWidth >= 600.dp
         Row {
-            if (wide && !showingLogs) WideNavigationRail(
+            if (wide && detail == null) WideNavigationRail(
                 colors = WideNavigationRailDefaults.colors(containerColor = colors.background),
                 arrangement = Arrangement.Center,
             ) {
@@ -118,7 +118,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                     )
                 },
                 bottomBar = {
-                    if (!wide && !showingLogs) ShortNavigationBar(containerColor = colors.background) {
+                    if (!wide && detail == null) ShortNavigationBar(containerColor = colors.background) {
                         Page.entries.forEach { item ->
                             val selected = pager.currentPage == item.ordinal
                             ShortNavigationBarItem(selected = selected,
@@ -131,15 +131,18 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                 Box(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize(),
                     contentAlignment = Alignment.TopCenter) {
                     val contentSize = Modifier.widthIn(max = 960.dp).fillMaxSize()
-                    if (showingLogs) Box(contentSize) {
-                        LogsPage(state, actions, logScroll, paused) { paused = !paused }
+                    if (detail != null) Box(contentSize) {
+                        when (detail) {
+                            SettingsDetail.OVERVIEW -> OverviewSettingsPage(state, actions, historyScroll)
+                            SettingsDetail.LOGS -> LogsPage(state, actions, logScroll, paused) { paused = !paused }
+                        }
                     } else HorizontalPager(pager, contentSize, verticalAlignment = Alignment.Top) { index ->
                         val current = Page.entries[index]
                         when {
                             current == Page.SETTINGS || state.version == null -> SettingsPage(
                                 state, actions, connectionOnly = current != Page.SETTINGS, active = current == page,
                                 scroll = if (current == Page.SETTINGS) settingsScroll else rememberLazyListState(),
-                                openLogs = { logsOpen = true },
+                                openDetail = { selectedDetail = it },
                             ) { port, secret ->
                                 proxies.reset()
                                 actions.connect(port, secret)

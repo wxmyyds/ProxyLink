@@ -32,9 +32,14 @@ private class ControllerDraft(port: Int) {
     }
 }
 
+internal enum class SettingsDetail(val title: String, val icon: Int) {
+    OVERVIEW("概览", R.drawable.ic_overview), LOGS("日志", R.drawable.ic_article),
+}
+
 @Composable
 internal fun SettingsPage(state: Dashboard, actions: DashboardActions, connectionOnly: Boolean,
-                          active: Boolean, scroll: LazyListState, openLogs: () -> Unit, connect: (Int, String) -> Unit) {
+                          active: Boolean, scroll: LazyListState, openDetail: (SettingsDetail) -> Unit,
+                          connect: (Int, String) -> Unit) {
     val draft = remember(active, state.session, state.port) { ControllerDraft(state.port) }
     val focus = LocalFocusManager.current
     val cancel = { focus.clearFocus(); draft.reset() }
@@ -55,11 +60,16 @@ internal fun SettingsPage(state: Dashboard, actions: DashboardActions, connectio
             }
         }
         if (!connectionOnly) {
-            item("logs") {
+            item("diagnostics") {
                 Column {
                     SectionTitle("诊断")
-                    SegmentedRow("日志", 0, 1, onClick = openLogs, enabled = active && state.version != null,
-                        leading = { Glyph(R.drawable.ic_article) }, trailing = { Glyph(R.drawable.ic_right) })
+                    Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
+                        SettingsDetail.entries.forEachIndexed { index, detail ->
+                            SegmentedRow(detail.title, index, SettingsDetail.entries.size,
+                                onClick = { openDetail(detail) }, enabled = active && state.version != null,
+                                leading = { Glyph(detail.icon) }, trailing = { Glyph(R.drawable.ic_right) })
+                        }
+                    }
                 }
             }
             item("updates") {

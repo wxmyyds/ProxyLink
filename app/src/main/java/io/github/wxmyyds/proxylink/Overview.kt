@@ -55,17 +55,6 @@ internal fun Overview(state: Dashboard, scroll: LazyListState, actions: Dashboar
                 LiveTraffic(state, wide, stackRates = usable < 296.dp) { actions.observe(Feed.OVERVIEW) }
             }
             item("network") { NetworkCard(state.network, wide, actions::network) }
-            if (state.subscriptions?.isEmpty() != true) {
-                item("usage") {
-                    SubscriptionSection(state.subscriptions, state.subscriptionError, summaryOnly = true)
-                }
-            }
-            item("stats") {
-                StatisticsCard(state.history, state.historyError, actions) {
-                    // Expanding the last row would otherwise leave all its controls below the fold.
-                    scroll.requestScrollToItem(scroll.layoutInfo.totalItemsCount - 1)
-                }
-            }
         }
     }
 }

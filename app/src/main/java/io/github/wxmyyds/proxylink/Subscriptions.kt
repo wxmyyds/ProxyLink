@@ -5,6 +5,7 @@ package io.github.wxmyyds.proxylink
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -16,32 +17,18 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun SubscriptionsPage(state: Dashboard, scroll: LazyListState) {
-    LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(16.dp)) {
-        item {
-            if (state.subscriptions?.isEmpty() == true) {
-                EmptyState(R.drawable.ic_subscriptions, "暂无可用的订阅用量")
-            } else SubscriptionSection(state.subscriptions, state.subscriptionError)
-        }
-    }
-}
-
-@Composable
-internal fun SubscriptionSection(
-    subscriptions: List<SubscriptionUsage>?, error: String?, summaryOnly: Boolean = false,
-) {
-    OverviewSection("机场订阅用量") {
+    val subscriptions = state.subscriptions
+    LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(RowGap)) {
         when {
-            error != null -> Hint(error)
-            subscriptions == null -> Hint("正在读取订阅用量…")
-            summaryOnly -> {
-                val usage = subscriptions.singleOrNull() ?: subscriptions.quotaSummary()
-                if (usage != null) Quota(usage) else Hint("无法合计用量，请到订阅页查看明细")
-            }
+            state.subscriptionError != null -> item { Hint(state.subscriptionError) }
+            subscriptions == null -> item { Hint("正在读取订阅用量…") }
+            subscriptions.isEmpty() -> item { EmptyState(R.drawable.ic_subscriptions, "暂无可用的订阅用量") }
             else -> {
-                subscriptions.quotaSummary()?.let { Quota(it) }
-                Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
-                    subscriptions.forEachIndexed { index, usage -> Quota(usage, index, subscriptions.size) }
+                subscriptions.quotaSummary()?.let { total ->
+                    item("summary") { Box(Modifier.padding(bottom = 6.dp)) { Quota(total) } }
                 }
+                itemsIndexed(subscriptions) { index, usage -> Quota(usage, index, subscriptions.size) }
             }
         }
     }

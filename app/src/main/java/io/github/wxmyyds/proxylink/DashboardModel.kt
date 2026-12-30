@@ -5,7 +5,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
 import java.net.SocketTimeoutException
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -62,8 +61,7 @@ internal interface DashboardActions {
     fun network(request: NetworkRequest)
 }
 
-// Only the one-shot flag is process-wide. Results and jobs stay with their owning screen model.
-private val networkStartupClaimed = AtomicBoolean()
+private val latencySession = LatencySession()
 
 internal class DashboardModel(application: Application) : AndroidViewModel(application), DashboardActions {
     private val settings = ClientSettings(application)
@@ -74,7 +72,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     private var memory: Job? = null
     private var connections: Job? = null
     private var metadata: Job? = null
-    private val checks = NetworkChecks(networkStartupClaimed)
+    private val checks = NetworkChecks(latencySession)
     private var observing: Feed? = null
     private val historyDirectory = application.noBackupFilesDir
     private var historyStore = HistoryStore(historyDirectory, state.value.port)

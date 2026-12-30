@@ -68,27 +68,33 @@ internal sealed interface NetworkRequest {
 
 internal data class NetworkState(
     val samples: Map<LatencyTarget, List<Int>> = emptyMap(),
+    val measuring: Boolean = false,
     val exits: List<ExitSlot> = listOf(ExitSlot(ExitApi.IPIP), ExitSlot(ExitApi.IPSB)),
     val reveal: Boolean = false,
 ) {
-    val measuring get() = samples.values.any { it.size < NETWORK_ROUNDS }
     val checking get() = exits.any { it.result == ExitResult.Loading }
 
     fun withExit(index: Int, slot: ExitSlot) = copy(exits = exits.toMutableList().apply { set(index, slot) })
 }
 
+// Only the launch flag and anonymous timings outlive a screen model. Never retain exit data here.
+internal class LatencySession {
+    val startupClaimed = AtomicBoolean()
+    @Volatile var samples: Map<LatencyTarget, List<Int>> = emptyMap()
+}
+
 internal class NetworkChecks(
-    private val startupClaimed: AtomicBoolean = AtomicBoolean(),
+    private val session: LatencySession = LatencySession(),
     private val fetch: suspend (Request, Int) -> ByteString? = ::fetchPublic,
 ) {
-    private val mutable = MutableStateFlow(NetworkState())
+    private val mutable = MutableStateFlow(NetworkState(samples = session.samples))
     val state: StateFlow<NetworkState> = mutable.asStateFlow()
     private var measurements: Job? = null
     private val lookups = arrayOfNulls<Job>(state.value.exits.size)
 
     @Synchronized
     fun startOnce(scope: CoroutineScope) {
-        if (!scope.isActive || !startupClaimed.compareAndSet(false, true)) return
+        if (!scope.isActive || !session.startupClaimed.compareAndSet(false, true)) return
         start(scope, NetworkRequest.Measure)
         start(scope, NetworkRequest.Lookup)
     }
@@ -118,7 +124,8 @@ internal class NetworkChecks(
         measurements = null
         lookups.forEach { it?.cancel() }
         lookups.fill(null)
-        mutable.value = NetworkState()
+        // A partial run is no longer busy. Keep its samples but drop all IPs and visibility state.
+        mutable.value = NetworkState(samples = session.samples)
     }
 
     // A cancelled worker must not publish between a replacement/stop and its next suspension.
@@ -132,7 +139,8 @@ internal class NetworkChecks(
 
     private fun measure(scope: CoroutineScope) {
         if (state.value.measuring) return
-        mutable.value = state.value.copy(samples = LatencyTarget.entries.associateWith { emptyList() })
+        session.samples = emptyMap()
+        mutable.value = state.value.copy(samples = emptyMap(), measuring = true)
         measurements = scope.launch(Dispatchers.Default) {
             for (target in LatencyTarget.entries) launch {
                 repeat(NETWORK_ROUNDS) {
@@ -146,8 +154,10 @@ internal class NetworkChecks(
                         elapsed.roundToInt().coerceAtLeast(1)
                     } else 0
                     publish { state ->
-                        val values = state.samples.getValue(target) + sample
-                        state.copy(samples = state.samples + (target to values))
+                        val samples = state.samples + (target to (state.samples[target].orEmpty() + sample))
+                        session.samples = samples
+                        val running = LatencyTarget.entries.any { samples[it]?.size != NETWORK_ROUNDS }
+                        state.copy(samples = samples, measuring = running)
                     }
                 }
             }
