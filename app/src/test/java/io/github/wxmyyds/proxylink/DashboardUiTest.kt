@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -73,6 +74,22 @@ class DashboardUiTest {
         logs = listOf(LogEntry("info", "已读取示例配置", 1000), LogEntry("warning", "示例线路暂不可用", 2000),
             LogEntry("info", "正在检查网络状态", 3000)),
     )
+
+    @Test fun closedHistorySurvivesReopeningAndClearRewritesTheFile() = runBlocking {
+        val folder = compose.activity.noBackupFilesDir
+        val store = HistoryStore(folder)
+        val book = ConnectionHistory(store.load())
+        val snapshot = Connection(Route("192.0.2.10", "Match", "DIRECT", "DIRECT"),
+            "example.invalid", "demo", Totals(1, 17, 41))
+        book.update(ConnectionFrame(mapOf("live" to snapshot), null, null))
+        book.update(ConnectionFrame(emptyMap(), null, null))
+        store.save(book.archive())
+        val reopened = ConnectionHistory(HistoryStore(folder).load())
+        assertEquals(book.view(), reopened.view())
+        reopened.clear()
+        store.save(reopened.archive())
+        assertTrue(ConnectionHistory(store.load()).view().rows.isEmpty())
+    }
 
     @Test fun brandPaletteUsesBrightCardsOnTintedPage() {
         for (dark in listOf(false, true)) {
@@ -186,10 +203,18 @@ class DashboardUiTest {
         compose.onNodeWithText("链路入口").assertIsDisplayed()
         compose.onNodeWithText("GeoIP: CN").performClick()
         compose.onNodeWithText("匹配规则 · GeoIP: CN · 31 条连接").assertIsDisplayed()
+        compose.onNodeWithText("192.0.2.7 → GeoIP: CN · 31").assertIsDisplayed()
         compose.onNodeWithText("继续").performClick()
         compose.onNodeWithText("暂停").performClick()
         compose.onNodeWithText("继续").performClick()
         preview("overview-topology")
+        compose.onNodeWithText("全屏").performClick()
+        compose.onNodeWithText("收起").performClick()
+        compose.onNodeWithText("筛选").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("北岸")
+        compose.onNodeWithText("11 条连接").assertIsDisplayed()
+        compose.onNodeWithText("DIRECT").assertDoesNotExist()
+        compose.onNodeWithText("筛选").performClick()
         list.performScrollToIndex(2)
         compose.onNodeWithText("42%").assertIsDisplayed()
         compose.onNodeWithText("剩余流量：58 GiB").assertIsDisplayed()
@@ -217,6 +242,27 @@ class DashboardUiTest {
         assertEquals(NetworkRequest.Lookup, actions.probe)
         assertNull(actions.chosen)
         assertEquals(Feed.OVERVIEW, actions.feed)
+    }
+
+    @Test fun multiProviderSummaryAndPublicNetworkResults() {
+        val network = NetworkState(authorized = true,
+            samples = LatencyTarget.entries.associateWith { site -> List(10) { 47 + site.ordinal * 53 + (it * 97) % 180 } },
+            exits = listOf(ExitSlot(ExitApi.IPIP, parseExit(ExitApi.IPIP,
+                """{"ret":"ok","data":{"ip":"192.0.2.1","location":["示例","示例城市"]}}""")),
+                ExitSlot(ExitApi.IPSB, parseExit(ExitApi.IPSB, """{"ip":"2001:db8::10","country":"示例"}"""))))
+        val data = sample.copy(network = network, subscriptions = sample.subscriptions.orEmpty() +
+            SubscriptionUsage("示例订阅 2", 75L shl 30, 100L shl 30))
+        compose.setContent { ProxyLinkTheme(dark = true) { DashboardScreen(data, actions) } }
+        val list = compose.onNodeWithTag("overview")
+        list.performScrollToIndex(2)
+        compose.onNodeWithText("58.5%").assertIsDisplayed()
+        compose.onNodeWithText("剩余流量：83 GiB").assertIsDisplayed()
+        preview("overview-quotas-dark")
+        list.performScrollToIndex(4)
+        compose.onNodeWithText("192.0.2.1", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("2001:db8:****:****", substring = true).assertExists()
+        preview("overview-network-dark")
+        assertNull(actions.probe)
     }
 
     @Test fun missingMetricsAndZeroConnectionsAreDistinct() {

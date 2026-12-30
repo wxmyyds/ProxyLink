@@ -125,7 +125,7 @@ private fun ConnectionCount(modifier: Modifier, state: Dashboard) {
             Text("活动连接", style = MaterialTheme.typography.labelLarge)
             Text(state.resources.lastOrNull()?.connections?.toString() ?: "—",
                 style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Light)
-            Sparkline(state.resources.map { it.connections.toLong() }, MaterialTheme.colorScheme.primary, 10L)
+            Sparkline(state.resources.map { it.connections.toLong() }, MaterialTheme.colorScheme.primary, rate = false)
             Text("内存占用 ${bytes(state.memory, true)}", style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -151,14 +151,15 @@ private fun RateCard(modifier: Modifier, download: Boolean, samples: List<Long>,
                 if (rate != null) Text(" ${display.substringAfter(' ')}/s", Modifier.alignByBaseline(),
                     style = MaterialTheme.typography.labelMedium, maxLines = 1)
             }
-            Sparkline(samples, LocalContentColor.current, 60000L)
+            Sparkline(samples, LocalContentColor.current, rate = true)
             Text("累计 ${bytes(total)}", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
 
 @Composable
-private fun Sparkline(samples: List<Long>, color: Color, floor: Long) {
+private fun Sparkline(samples: List<Long>, color: Color, rate: Boolean) {
+    val floor = if (rate) 60_000L else 10L
     val intervals = 60
     var pressed by remember { mutableStateOf<Float?>(null) }
     val progress = remember { Animatable(1f) }
@@ -166,7 +167,7 @@ private fun Sparkline(samples: List<Long>, color: Color, floor: Long) {
         if (samples.size > intervals) {
             progress.snapTo(0f)
             progress.animateTo(1f, tween(900, easing = LinearEasing))
-        }
+        } else progress.snapTo(1f)
     }
     Box(Modifier.fillMaxWidth().height(56.dp).clipToBounds().pointerInput(Unit) {
         detectTapGestures(onPress = { point ->
@@ -174,35 +175,35 @@ private fun Sparkline(samples: List<Long>, color: Color, floor: Long) {
             try { tryAwaitRelease() } finally { pressed = null }
         })
     }) {
-    Canvas(Modifier.fillMaxSize().padding(vertical = 3.dp)) {
-        if (samples.size < 2) return@Canvas
-        val ceiling = samples.max().coerceAtLeast(floor) * 1.05f
-        // Anchor the latest sample on the right and leave unsampled seconds blank.
-        val step = size.width / intervals
-        val start = size.width - (samples.lastIndex - 1f + progress.value) * step
-        val line = Path()
-        var previous = 0f
-        samples.forEachIndexed { i, sample ->
-            val x = start + step * i
-            val y = size.height * (1 - sample / ceiling)
-            if (i == 0) line.moveTo(x, y)
-            else line.cubicTo(x - step / 2, previous, x - step / 2, y, x, y)
-            previous = y
+        Canvas(Modifier.fillMaxSize().padding(vertical = 3.dp)) {
+            if (samples.size < 2) return@Canvas
+            val ceiling = samples.max().coerceAtLeast(floor) * 1.05f
+            // Anchor the latest sample on the right and leave unsampled seconds blank.
+            val step = size.width / intervals
+            val start = size.width - (samples.lastIndex - 1f + progress.value) * step
+            val line = Path()
+            var previous = 0f
+            samples.forEachIndexed { i, sample ->
+                val x = start + step * i
+                val y = size.height * (1 - sample / ceiling)
+                if (i == 0) line.moveTo(x, y)
+                else line.cubicTo(x - step / 2, previous, x - step / 2, y, x, y)
+                previous = y
+            }
+            drawPath(line, color, style = Stroke(1.6.dp.toPx()))
+            line.lineTo(start + samples.lastIndex * step, size.height)
+            line.lineTo(start, size.height)
+            line.close()
+            drawPath(line, Brush.verticalGradient(listOf(color.copy(alpha = .24f), Color.Transparent)))
         }
-        drawPath(line, color, style = Stroke(1.6.dp.toPx()))
-        line.lineTo(start + samples.lastIndex * step, size.height)
-        line.lineTo(start, size.height)
-        line.close()
-        drawPath(line, Brush.verticalGradient(listOf(color.copy(alpha = .24f), Color.Transparent)))
-    }
-    pressed?.let { position ->
-        val seconds = ((1f - position) * intervals).roundToInt()
-        samples.getOrNull(samples.lastIndex - seconds)?.let { value ->
-            Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.inverseSurface) {
-                val label = if (floor == 10L) value.toString() else bytes(value) + "/s"
-                Text("$seconds 秒前 · $label", Modifier.padding(5.dp), style = MaterialTheme.typography.labelSmall)
+        pressed?.let { position ->
+            val seconds = ((1f - position) * intervals).roundToInt()
+            samples.getOrNull(samples.lastIndex - seconds)?.let { value ->
+                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.inverseSurface) {
+                    val label = if (rate) bytes(value) + "/s" else value.toString()
+                    Text("$seconds 秒前 · $label", Modifier.padding(5.dp), style = MaterialTheme.typography.labelSmall)
+                }
             }
         }
-    }
     }
 }

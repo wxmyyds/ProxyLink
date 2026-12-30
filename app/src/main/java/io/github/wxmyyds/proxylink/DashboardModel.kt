@@ -178,12 +178,14 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         connections = null
         if (!enabled || state.value.version == null) {
             saveHistory()
-            mutable.update { it.copy(paths = emptyMap(), resources = emptyList(), history = HistoryView()) }
+            mutable.update { it.copy(paths = emptyMap(), resources = emptyList(), history = HistoryView(),
+                resourcesError = null) }
             return
         }
         mutable.update { it.copy(resourcesError = null) }
         connections = viewModelScope.launch {
             val book = history ?: loadHistory().also { history = it }
+            currentCoroutineContext().ensureActive()
             val flush = launch {
                 while (true) {
                     delay(30_000)
@@ -271,7 +273,10 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         stream?.cancel()
         memory?.cancel()
         observing = feed
-        if (feed != Feed.OVERVIEW) checks.stop()
+        if (feed != Feed.OVERVIEW) {
+            checks.stop()
+            mutable.update { it.copy(memory = null, traffic = emptyList()) }
+        }
         if (feed == null || state.value.version == null) return
         if (feed == Feed.OVERVIEW) {
             if (state.value.resourcesError != null) trackConnections(true)

@@ -2,6 +2,7 @@ package io.github.wxmyyds.proxylink
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -89,8 +90,15 @@ internal fun TopologyCard(paths: Map<Route, Int>, count: Int?) {
                 val matches = filtered.filterKeys { vertex in it.vertices() }.values.sum()
                 "${layers[vertex.layer]} · ${vertex.label} · $matches 条连接"
             }
-            if (detail != null) Text(detail, style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (detail != null) {
+                Text(detail, style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for (edge in highlighted.filter { it.from == focus || it.to == focus }) {
+                        Hint("${edge.from.label} → ${edge.to.label} · ${edge.count}")
+                    }
+                }
+            }
             Sankey(links, highlighted, expanded) { vertex ->
                 if (selected == vertex) {
                     selected = null
@@ -149,6 +157,21 @@ private fun Sankey(links: List<Link>, highlighted: List<Link>, expanded: Boolean
         height to positions
     }
     val (height, positions) = lanes
+    // A wide scrollable surface makes long node labels legible on portrait phones.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val viewport = if (expanded && maxWidth < 720.dp) Modifier.horizontalScroll(rememberScrollState()).width(720.dp)
+            else Modifier.fillMaxWidth()
+        Column(viewport) {
+            GraphLayers(links, active, positions, height, expanded, tints, select)
+        }
+    }
+}
+
+@Composable
+private fun GraphLayers(links: List<Link>, active: Set<Pair<Vertex, Vertex>>, positions: Map<Vertex, Lane>,
+                        height: Float, expanded: Boolean, tints: List<androidx.compose.ui.graphics.Color>,
+                        select: (Vertex) -> Unit) {
+    val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth()) {
         layers.forEach { Text(it, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
             color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
