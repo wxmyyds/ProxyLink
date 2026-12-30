@@ -44,8 +44,18 @@ internal data class LogEntry(val level: String, val message: String, val receive
 internal enum class Update { PANEL, CORE }
 internal class ApiError(val code: Int) : IOException()
 
-internal class Controller(private val secret: String, port: Int = 9090) {
-    private val base = "http://127.0.0.1:$port/".toHttpUrl()
+internal const val CONTROLLER_HOST = "127.0.0.1"
+internal const val DEFAULT_PORT = 9090
+internal val CONTROLLER_PORTS = 1..65535
+
+internal fun parseControllerPort(input: String): Int? = input
+    .takeIf { it.length in 1..5 && it.all { digit -> digit in '0'..'9' } }
+    ?.toIntOrNull()?.takeIf { it in CONTROLLER_PORTS }
+
+internal fun validControllerSecret(secret: String) = secret.all { it in '!'..'~' }
+
+internal class Controller(private val secret: String, port: Int) {
+    private val base = "http://$CONTROLLER_HOST:$port/".toHttpUrl()
 
     private fun request(path: String, group: String? = null): Request.Builder {
         val url = base.newBuilder().addPathSegments(path)

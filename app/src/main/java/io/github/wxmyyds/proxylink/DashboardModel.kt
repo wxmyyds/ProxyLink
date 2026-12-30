@@ -25,6 +25,8 @@ internal enum class Feed { OVERVIEW, LOGS }
 internal data class Dashboard(
     val version: String? = null,
     val session: Long = 0,
+    val port: Int = DEFAULT_PORT,
+    val appearance: Appearance = Appearance(),
     val groups: List<Group> = emptyList(),
     val nodes: Map<String, Node> = emptyMap(),
     val busy: Boolean = false,
@@ -46,7 +48,8 @@ internal data class Dashboard(
 )
 
 internal interface DashboardActions {
-    fun connect(secret: String)
+    fun connect(port: Int, secret: String)
+    fun setAppearance(value: Appearance)
     fun refresh()
     fun choose(group: Group, node: String)
     fun upgrade(target: Update)
@@ -63,16 +66,18 @@ internal interface DashboardActions {
 private val networkStartupClaimed = AtomicBoolean()
 
 internal class DashboardModel(application: Application) : AndroidViewModel(application), DashboardActions {
-    private val mutable = MutableStateFlow(Dashboard())
+    private val settings = ClientSettings(application)
+    private val mutable = MutableStateFlow(Dashboard(port = settings.port, appearance = settings.appearance))
     val state = mutable.asStateFlow()
-    private var controller = Controller("")
+    private var controller = Controller("", state.value.port)
     private var stream: Job? = null
     private var memory: Job? = null
     private var connections: Job? = null
     private var metadata: Job? = null
     private val checks = NetworkChecks(networkStartupClaimed)
     private var observing: Feed? = null
-    private val historyStore = HistoryStore(application.noBackupFilesDir)
+    private val historyDirectory = application.noBackupFilesDir
+    private var historyStore = HistoryStore(historyDirectory, state.value.port)
     private var history: ConnectionHistory? = null
     private var historyUnreadable = false
 
@@ -81,9 +86,18 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         refresh()
     }
 
-    override fun connect(secret: String) {
+    override fun setAppearance(value: Appearance) {
+        settings.appearance = value
+        mutable.update { it.copy(appearance = value) }
+    }
+
+    override fun connect(port: Int, secret: String) {
         if (state.value.busy) return
-        if (secret.any { it !in '!'..'~' }) {
+        if (port !in CONTROLLER_PORTS) {
+            mutable.update { it.copy(message = "控制器端口应为 1–65535") }
+            return
+        }
+        if (!validControllerSecret(secret)) {
             mutable.update { it.copy(message = "密钥不能包含空格、换行或非 ASCII 字符") }
             return
         }
@@ -91,8 +105,13 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         trackConnections(false)
         history = null
         metadata?.cancel()
-        mutable.value = Dashboard(session = state.value.session + 1, network = checks.state.value)
-        controller = Controller(secret)
+        if (port != state.value.port) {
+            settings.port = port
+            historyStore = HistoryStore(historyDirectory, port)
+        }
+        controller = Controller(secret, port)
+        mutable.update { Dashboard(session = it.session + 1, port = port, appearance = it.appearance,
+            network = checks.state.value) }
         refresh()
     }
 
@@ -241,11 +260,12 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     private fun saveHistory() {
         val book = history ?: return
         if (!book.dirty || historyUnreadable) return
+        val store = historyStore
         val archive = book.archive()
         book.markSaved()
         viewModelScope.launch {
             try {
-                withContext(NonCancellable) { historyStore.save(archive) }
+                withContext(NonCancellable) { store.save(archive) }
                 if (book === history) mutable.update { it.copy(historyError = null) }
             } catch (_: IOException) {
                 book.markFailed()

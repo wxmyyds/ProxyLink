@@ -11,8 +11,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 // Store closed aggregates only. Live IDs and controller credentials are never serialized.
-internal class HistoryStore(directory: File) {
-    private val file = AtomicFile(File(directory, "connection-history-v1.json"))
+internal class HistoryStore(directory: File, port: Int = DEFAULT_PORT) {
+    // Keep existing 9090 data in place; never combine snapshots from different controllers.
+    private val file = AtomicFile(File(directory,
+        if (port == DEFAULT_PORT) "connection-history-v1.json" else "connection-history-v1-$port.json"))
 
     suspend fun load(): HistoryArchive = lock.withLock {
         withContext(Dispatchers.IO) {
