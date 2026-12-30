@@ -40,7 +40,7 @@ jobs:
           grep -F "package: name='io.github.wxmyyds.proxylink' versionCode='1' versionName='test-${BUILD_SHA:0:7}'" "$RUNNER_TEMP/badging.txt"
           if grep -q '^application-debuggable' "$RUNNER_TEMP/badging.txt"; then exit 1; fi
           unzip -p "$apk" assets/licenses/ProxyLink.txt | cmp - LICENSE
-          for name in zashboard ColdFront MaterialKolor colormath; do
+          for name in zashboard ColdFront MaterialKolor colormath MaterialSymbols; do
             unzip -p "$apk" "assets/licenses/$name.txt" | cmp - "app/src/main/assets/licenses/$name.txt"
           done
           unzip -Z1 "$apk" | grep -Fx okhttp3/internal/publicsuffix/publicsuffixes.gz

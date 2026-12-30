@@ -1,5 +1,7 @@
+<!-- Google Material Symbols Rounded: palette, FILL 1. Converted from SVG. Apache-2.0. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FF000000" android:fillType="evenOdd"
-        android:pathData="M12,2A10,10 0,0 0,12 22C15.2,22 15.9,19.8 14.7,17.9C14,16.7 14.5,16 16,16H18C21,16 22,13.9 22,11.5C22,6.3 17.5,2 12,2Z M6.5,11m-1.5,0a1.5,1.5 0,1 0,3 0a1.5,1.5 0,1 0,-3 0 M10,7m-1.5,0a1.5,1.5 0,1 0,3 0a1.5,1.5 0,1 0,-3 0 M15,7m-1.5,0a1.5,1.5 0,1 0,3 0a1.5,1.5 0,1 0,-3 0 M18,11m-1.5,0a1.5,1.5 0,1 0,3 0a1.5,1.5 0,1 0,-3 0" />
+    android:width="24dp" android:height="24dp" android:viewportWidth="960" android:viewportHeight="960">
+    <group android:translateY="960">
+        <path android:fillColor="#FF000000" android:pathData="M480-80q-82 0-155-31.5t-127.5-86Q143-252 111.5-325T80-480q0-83 32.5-156t88-127Q256-817 330-848.5T488-880q80 0 151 27.5t124.5 76q53.5 48.5 85 115T880-518q0 115-70 176.5T640-280h-74q-9 0-12.5 5t-3.5 11q0 12 15 34.5t15 51.5q0 50-27.5 74T480-80ZM303-457q17-17 17-43t-17-43q-17-17-43-17t-43 17q-17 17-17 43t17 43q17 17 43 17t43-17Zm120-160q17-17 17-43t-17-43q-17-17-43-17t-43 17q-17 17-17 43t17 43q17 17 43 17t43-17Zm200 0q17-17 17-43t-17-43q-17-17-43-17t-43 17q-17 17-17 43t17 43q17 17 43 17t43-17Zm120 160q17-17 17-43t-17-43q-17-17-43-17t-43 17q-17 17-17 43t17 43q17 17 43 17t43-17Z" />
+    </group>
 </vector>

@@ -24,7 +24,7 @@ internal fun StatisticsCard(view: HistoryView, error: String?, actions: Dashboar
     val group = view.dimension
     val interval = view.cleanup
     val sum = remember(view.rows) { view.rows.values.reduceOrNull { a, b -> a + b } }
-    OverviewCard("连接统计", trailing = {
+    OverviewSection("连接统计", trailing = {
         TextButton({ confirming = true }, enabled = view.since != 0L) { Text("清空") }
     }) {
         if (error != null) Hint(error)
@@ -50,7 +50,7 @@ internal fun StatisticsCard(view: HistoryView, error: String?, actions: Dashboar
                     for (chunk in figures.chunked(if (wide) 5 else 2)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             for ((label, value) in chunk) Surface(Modifier.weight(1f),
-                                shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+                                shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceBright) {
                                 Column(Modifier.padding(12.dp)) {
                                     Hint(label)
                                     Text(value, style = MaterialTheme.typography.titleLarge, maxLines = 1,
