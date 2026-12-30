@@ -93,7 +93,7 @@ private fun LatencyTile(modifier: Modifier, target: LatencyTarget, values: List<
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(target.title, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                Hint("${samples.size}/$NETWORK_ROUNDS")
+                if (values != null) Hint("${samples.size}/$NETWORK_ROUNDS")
             }
             Canvas(Modifier.fillMaxWidth().height(32.dp).semantics {
                 if (samples.isNotEmpty()) {
@@ -125,7 +125,7 @@ private fun LatencyTile(modifier: Modifier, target: LatencyTarget, values: List<
                         Text(value.toString(), color = tint(value), style = MaterialTheme.typography.labelMedium)
                     }
                 }
-            } else if (samples.isEmpty()) Hint(if (values == null) "未检测" else "检测中…")
+            } else if (values != null && samples.isEmpty()) Hint("检测中…")
             if (failures > 0) Text(if (failures == NETWORK_ROUNDS) "全部失败" else "$failures 次失败",
                 style = MaterialTheme.typography.bodySmall, color = colors.error)
         }

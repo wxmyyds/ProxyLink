@@ -243,6 +243,24 @@ class DashboardUiTest {
         assertEquals(Feed.OVERVIEW, actions.feed)
     }
 
+    @Test fun selectingTheCurrentExitApiClosesTheMenuWithoutRequesting() {
+        compose.setContent { ProxyLinkTheme(dark = false) { DashboardScreen(sample, actions) } }
+        compose.onNodeWithTag("overview").performScrollToIndex(3)
+        val row = compose.onNodeWithText("出口 1")
+        row.performScrollTo().assertHeightIsAtLeast(48.dp).performTouchInput { click() }
+        val current = compose.onNode(hasText("IPIP.net") and isSelected())
+        current.assertIsDisplayed()
+        val item = current.fetchSemanticsNode()
+        with(item.layoutInfo.density) {
+            assertTrue(item.touchBoundsInRoot.height >= 48.dp.toPx())
+            assertTrue(item.touchBoundsInRoot.width >= 48.dp.toPx())
+        }
+        assertNull(actions.probe)
+        current.performClick()
+        compose.onNode(isPopup()).assertDoesNotExist()
+        assertNull(actions.probe)
+    }
+
     @Test fun multiProviderSummaryAndPublicNetworkResults() {
         val network = NetworkState(
             samples = LatencyTarget.entries.associateWith { site -> List(10) { 47 + site.ordinal * 53 + (it * 97) % 180 } },
@@ -279,6 +297,21 @@ class DashboardUiTest {
         compose.onNodeWithText("网络信息").assertIsDisplayed()
         assertNull(actions.probe)
         compose.onNodeWithText("0 B").assertDoesNotExist()
+    }
+
+    @Test fun invalidSecretReplacesTheHintAndBlocksConnecting() {
+        compose.setContent { ProxyLinkTheme(dark = false) { DashboardScreen(Dashboard(), actions) } }
+        compose.onNodeWithText("设置密钥").performClick()
+        val field = compose.onNode(hasSetTextAction())
+        val hint = compose.onNodeWithText("未启用鉴权", substring = true)
+        hint.assertIsDisplayed()
+        field.performTextInput("a b")
+        hint.assertDoesNotExist()
+        compose.onNodeWithText("不能包含空格", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("连接").assertIsNotEnabled()
+        field.performTextClearance()
+        hint.assertIsDisplayed()
+        compose.onNodeWithText("连接").assertIsEnabled()
     }
 
     @Test fun authErrorOffersPairingInsteadOfFakeMetrics() {

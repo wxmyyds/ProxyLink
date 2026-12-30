@@ -21,6 +21,20 @@ APK 启用 R8 代码压缩、优化、混淆与资源裁剪。CI 核对 mapping 
 - 模块检查使用隔离目录和合成发布件，覆盖禁用、服务冲突、配置生成、文件权限、占位订阅、锁竞争、过期 PID 和保留用户文件。模拟 curl 和 wget，检查离线、两次摘要校验各自失败、符号链接、下载时禁用或目标已出现、失败清理和重试。CI 不下载真实核心；ZIP 逐项比对文件清单并限制在 128 KiB 以内。
 - 初始核心版本、源码提交和两个 SHA-256 固定在 [module/core.sh](../module/core.sh)。变更前须独立核对官方发布件及解压后的摘要、源码版本、许可证、API 和设备兼容性。模拟下载不证明上游文件仍然可用。
 
+## Material 3 Expressive 核对表
+
+以 [Material 3 官网](https://m3.material.io/components) 的 Guidelines、Specs 和项目锁定的 [Compose Material 3](https://developer.android.com/jetpack/androidx/releases/compose-material3) API 为准。核对的是客户端，不含模块 WebUI。组件名称在不同版本间可能变化，重点复核交互、布局和可访问性。
+
+|组件与官方规格|客户端检查点|
+|---|---|
+|[顶栏](https://m3.material.io/components/app-bars/specs) · [导航栏](https://m3.material.io/components/navigation-bar/specs) · [侧栏](https://m3.material.io/components/navigation-rail/specs)|大号灵活标题按页折叠；四个带标签的目的地。600dp 以下用短导航栏，其余用折叠侧栏，不同时显示。|
+|[列表](https://m3.material.io/components/lists/specs) · [菜单](https://m3.material.io/components/menus/specs)|分段行间隔 2dp，外角 16dp、内角 4dp，单项四角 16dp；整行打开单选菜单，当前值、选中语义和勾选一致。短屏菜单可滚动。只读行不伪造点击。|
+|[按钮](https://m3.material.io/components/buttons/specs) · [按钮组](https://m3.material.io/components/button-groups/specs) · [图标按钮](https://m3.material.io/components/icon-buttons/specs) · [提示](https://m3.material.io/components/tooltips/guidelines)|主次操作按强调程度分层，筛选用连接式单选组；图标按钮有可读名称、长按提示和至少 48dp 触控区。|
+|[卡片](https://m3.material.io/components/cards/specs) · [分隔线](https://m3.material.io/components/divider/guidelines) · [进度](https://m3.material.io/components/progress-indicators/specs) · [加载](https://m3.material.io/components/loading-indicator/guidelines)|卡片按主题分区，表头下用分隔线。订阅额度用确定进度，超额仍显示实际百分比；等待连接或更新用不确定加载指示。|
+|[搜索](https://m3.material.io/components/search/specs) · [输入框](https://m3.material.io/components/text-fields/specs) · [对话框](https://m3.material.io/components/dialogs/guidelines) · [消息条](https://m3.material.io/components/snackbar/guidelines)|页内过滤用带清除按钮的输入框，不打开搜索页；密钥遮罩输入，错误替换辅助文字。更新和清空统计需确认，普通反馈用消息条。|
+
+速率曲线、延迟柱图、节点网格和横向统计表是业务视图，不是 Material 标准组件。单独检查数值、状态、滚动、深浅色对比及大字体下的可读性。
+
 ## 授权后的实机回归清单
 
 1. 在测试机上验证优化后的 app-release.apk 能冷启动，管理页版本与构建提交一致。独立验证客户端连接、密钥错误、中文与特殊字符组名、搜索和切换回读、浅色与深色、宽屏导航及大字体。确认四页顶栏无图标，滚动折叠，管理页可刷新与设置密钥。核对实时曲线、订阅额度、统计排序和清理，切页时已结束统计保留，退后台取消所有实时流和网络检测。打开网络信息卡不触发外部请求。实机第三方检测须单独授权后再点按；确认无二次弹窗、默认遮罩、切换接口只更新对应行。

@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.Instant
@@ -91,7 +92,7 @@ private fun StatisticsTable(view: HistoryView) {
             Row {
                 listOf(view.dimension.label, "下载", "上传", "总流量", "连接数").forEachIndexed { index, label ->
                     val arrow = if (sort != index) "" else if (descending) " ↓" else " ↑"
-                    Text(label + arrow, Modifier.weight(if (index == 0) 2f else 1f).clickable {
+                    Text(label + arrow, Modifier.weight(if (index == 0) 2f else 1f).clickable(role = Role.Button) {
                         descending = if (sort == index) !descending else index != 0
                         sort = index
                     }.heightIn(min = 48.dp).wrapContentHeight(), color = MaterialTheme.colorScheme.primary,

@@ -42,14 +42,14 @@ internal fun ManagePage(state: Dashboard, actions: DashboardActions, pair: () ->
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 6.dp, 16.dp, 24.dp)) {
         item {
             Card(shape = MaterialTheme.shapes.extraLarge, colors = CardDefaults.cardColors(containerColor = colors.primaryContainer)) {
-                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionTitle("本机控制器")
                     Text("127.0.0.1:9090", style = MaterialTheme.typography.headlineSmall)
                     Text(state.version?.let { "核心版本  $it" } ?: state.message.ifBlank { "正在连接…" },
                         style = MaterialTheme.typography.bodyMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(pair, shapes = ButtonDefaults.shapes(), enabled = !state.busy) {
-                            Glyph(R.drawable.ic_key, size = ButtonDefaults.IconSize)
+                            Glyph(R.drawable.ic_key, size = ButtonDefaults.SmallIconSize)
                             Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                             Text("设置密钥")
                         }
@@ -108,15 +108,15 @@ internal fun SecretDialog(onDismiss: () -> Unit, onConnect: (String) -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text("控制器密钥") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("未启用鉴权可留空。密钥仅本次会话有效。")
-                OutlinedTextField(
-                    value = secret, onValueChange = { secret = it }, singleLine = true, isError = !valid,
-                    label = { Text("密钥") }, visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                )
-                if (!valid) Text("不能包含空格、换行或非 ASCII 字符", color = MaterialTheme.colorScheme.error)
-            }
+            OutlinedTextField(
+                value = secret, onValueChange = { secret = it }, singleLine = true, isError = !valid,
+                shape = MaterialTheme.shapes.large, label = { Text("密钥") },
+                supportingText = {
+                    Text(if (valid) "未启用鉴权可留空。仅本次会话有效。" else "不能包含空格、换行或非 ASCII 字符")
+                },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            )
         },
         confirmButton = { TextButton(onClick = { onConnect(secret) }, enabled = valid) { Text("连接") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
