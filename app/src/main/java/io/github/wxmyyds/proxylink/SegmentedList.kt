@@ -19,7 +19,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -31,6 +30,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -93,9 +93,9 @@ internal fun SegmentedRow(
     leading: (@Composable () -> Unit)? = null,
     supporting: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
-    groupTitle: Boolean = false,
+    groupTitle: (@Composable (String) -> Unit)? = null,
 ) {
-    val source = if (groupTitle) remember { MutableInteractionSource() } else null
+    val source = if (groupTitle != null) remember { MutableInteractionSource() } else null
     val shapes = if (source == null) rowShapes(index, count) else animatedHeaderShapes(index, count,
         source.collectIsPressedAsState().value, source.collectIsFocusedAsState().value,
         source.collectIsHoveredAsState().value)
@@ -105,7 +105,7 @@ internal fun SegmentedRow(
         colors = rowColors(),
         leadingContent = leading, supportingContent = supporting, trailingContent = trailing,
     ) {
-        if (groupTitle) SectionTitle(title, inset = 0.dp)
+        if (groupTitle != null) groupTitle(title)
         else Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -145,7 +145,7 @@ internal fun SwitchRow(
 internal fun <T> ChoiceRow(
     title: String, index: Int, count: Int, options: List<T>, selected: T, label: (T) -> String,
     supporting: (@Composable () -> Unit)? = null, leading: (@Composable () -> Unit)? = null,
-    showArrow: Boolean = false, onSelect: (T) -> Unit,
+    valueStyle: TextStyle = MaterialTheme.typography.bodySmall, onSelect: (T) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf<IntOffset?>(null) }
@@ -160,13 +160,8 @@ internal fun <T> ChoiceRow(
             }.onPreviewKeyEvent { anchor = null; false },
             leading = leading, supporting = supporting,
             trailing = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(label(selected), style = if (showArrow) MaterialTheme.typography.bodyMedium
-                        else MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (showArrow) Glyph(R.drawable.ic_right, modifier = Modifier.rotate(90f),
-                        size = 18.dp, color = MaterialTheme.colorScheme.primary)
-                }
+                Text(label(selected), style = valueStyle, color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             },
         )
         val position = anchor
@@ -179,7 +174,7 @@ internal fun <T> ChoiceRow(
 }
 
 @Composable
-private fun <T> ChoiceMenu(
+internal fun <T> ChoiceMenu(
     expanded: Boolean, dismiss: () -> Unit, options: List<T>, selected: T, label: (T) -> String,
     onSelect: (T) -> Unit,
 ) {

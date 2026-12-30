@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -24,7 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 internal class ProxyBrowser(val grid: LazyGridState) {
-    var sortByDelay by mutableStateOf(false)
+    var sort by mutableStateOf(ProxySort.CONFIG)
     var expanded by mutableStateOf(emptySet<String>())
 
     fun reset() {
@@ -47,14 +48,40 @@ private val Group.label: String get() = when (type) {
     else -> type
 }
 
-internal fun Group.orderedChoices(sortByDelay: Boolean, nodes: Map<String, Node>): List<String> {
-    return if (!sortByDelay) choices else choices.sortedBy {
-        val node = nodes[it]
+internal enum class ProxySort(val label: String) {
+    CONFIG("按配置排序"), NAME_ASC("名称升序"), NAME_DESC("名称降序"),
+    DELAY_ASC("延迟升序"), DELAY_DESC("延迟降序"),
+}
+
+internal fun Group.orderedChoices(sort: ProxySort, nodes: Map<String, Node>): List<String> = when (sort) {
+    ProxySort.CONFIG -> choices
+    ProxySort.NAME_ASC -> choices.sortedWith(String.CASE_INSENSITIVE_ORDER)
+    ProxySort.NAME_DESC -> choices.sortedWith(String.CASE_INSENSITIVE_ORDER.reversed())
+    // Only reverse measured values. Keep unmeasured and failed members last in both directions.
+    ProxySort.DELAY_ASC, ProxySort.DELAY_DESC -> choices.sortedBy { name ->
+        val node = nodes[name]
         when {
             node?.unavailable == true || node?.delayFailed == true -> Int.MAX_VALUE
             node?.delayMs == null -> Int.MAX_VALUE - 1
+            sort == ProxySort.DELAY_DESC -> -node.delayMs
             else -> node.delayMs
         }
+    }
+}
+
+@Composable
+private fun ProxySortMenu(sort: ProxySort, modifier: Modifier, onSelect: (ProxySort) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier) {
+        OutlinedButton(
+            onClick = { expanded = true }, modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+        ) {
+            Text(sort.label, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.width(4.dp))
+            Glyph(R.drawable.ic_right, modifier = Modifier.rotate(if (expanded) -90f else 90f), size = 18.dp)
+        }
+        ChoiceMenu(expanded, { expanded = false }, ProxySort.entries, sort, ProxySort::label, onSelect)
     }
 }
 
@@ -99,23 +126,9 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, actions: Dashboa
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                Glyph(if (testing.running) R.drawable.ic_close else R.drawable.ic_speed, size = 20.dp)
-                Spacer(Modifier.width(8.dp))
                 Text(if (testing.running) "停止测速 ${testing.completed}/${testing.total}" else "全局测速")
             }
-            IconHint("全部收起") {
-                FilledTonalIconButton(
-                    onClick = browser::reset,
-                    enabled = groups.any { it.name in browser.expanded },
-                    shapes = IconButtonDefaults.shapes(),
-                ) { Glyph(R.drawable.ic_collapse, "全部收起") }
-            }
-            IconHint("按延迟排序") {
-                FilledTonalIconToggleButton(browser.sortByDelay, { browser.sortByDelay = it },
-                    shapes = IconButtonDefaults.toggleableShapes()) {
-                    Glyph(R.drawable.ic_sort, "按延迟排序")
-                }
-            }
+            ProxySortMenu(browser.sort, Modifier.weight(1f)) { browser.sort = it }
         }
         if (testing.total > 0 && !testing.running) {
             val success = testing.total - testing.failed - testing.skipped
@@ -139,6 +152,7 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, actions: Dashboa
                     item(key = "group:${group.name}", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
                         GroupHeader(
                             group = group, node = state.nodes[group.current], expanded = open,
+                            available = group.availableCount(state.nodes),
                             index = index - section.first, count = count,
                             testing = testing.running && group.name == testing.groupName,
                             enabled = testEnabled,
@@ -151,7 +165,7 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, actions: Dashboa
                         )
                     }
                     if (!open) continue
-                    val choices = group.orderedChoices(browser.sortByDelay, state.nodes)
+                    val choices = group.orderedChoices(browser.sort, state.nodes)
                     items(choices, key = { "node:${group.name.length}:${group.name}:$it" }, contentType = { "node" }) { name ->
                         NodeTile(
                             name = name, node = state.nodes[name], selected = name == group.current,
@@ -171,13 +185,20 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, actions: Dashboa
 
 @Composable
 private fun GroupHeader(
-    group: Group, node: Node?, expanded: Boolean, index: Int, count: Int,
+    group: Group, node: Node?, expanded: Boolean, available: Int, index: Int, count: Int,
     testing: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit, onTest: () -> Unit,
 ) {
     val angle by animateFloatAsState(if (expanded) -90f else 90f,
         MaterialTheme.motionScheme.defaultSpatialSpec(), label = "expand")
     SegmentedRow(
-        group.name, index, count, onClick, groupTitle = true,
+        group.name, index, count, onClick,
+        groupTitle = { title ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionTitle(title, Modifier.weight(1f, fill = false).alignByBaseline(), inset = 0.dp)
+                Text("$available/${group.choices.size}", Modifier.alignByBaseline(), maxLines = 1,
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
         modifier = modifier.semantics { stateDescription = if (expanded) "已展开" else "已收起" },
         supporting = {
             val current = group.current.ifBlank { "未选择" }
@@ -185,14 +206,8 @@ private fun GroupHeader(
         },
         trailing = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                ActionIcon(
-                    R.drawable.ic_speed,
-                    if (testing) "正在测速 ${group.name}" else "测速 ${group.name}",
-                    enabled = enabled && group.choices.isNotEmpty(), tonal = testing,
-                    tint = MaterialTheme.colorScheme.primary, onClick = onTest,
-                )
-                if (node?.delayMs != null || node?.unavailable == true || node?.delayFailed == true) Delay(node, false)
-                Text(group.choices.size.toString(), style = MaterialTheme.typography.bodySmall)
+                DelayButton(group.name, node, selected = false, testing = testing,
+                    enabled = enabled && group.choices.isNotEmpty(), onTest = onTest)
                 Glyph(R.drawable.ic_right, modifier = Modifier.rotate(angle))
             }
         },
@@ -223,20 +238,16 @@ private fun NodeTile(
                 Text(node?.current?.ifBlank { node.type }.orEmpty(), Modifier.weight(1f), maxLines = 1,
                     overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall,
                     color = LocalContentColor.current.copy(alpha = .8f))
-                Delay(node, selected, testing)
-                ActionIcon(
-                    R.drawable.ic_speed,
-                    if (testing) "正在测速 $name" else "测速 $name",
-                    enabled = testEnabled, tonal = testing, tint = if (selected) colors.onPrimary else colors.primary,
-                    onClick = onTest,
-                )
+                DelayButton(name, node, selected, testing, testEnabled, onTest)
             }
         }
     }
 }
 
 @Composable
-private fun Delay(node: Node?, selected: Boolean, testing: Boolean = false) {
+private fun DelayButton(
+    name: String, node: Node?, selected: Boolean, testing: Boolean, enabled: Boolean, onTest: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < .5f
     val delay = node?.delayMs
@@ -248,11 +259,21 @@ private fun Delay(node: Node?, selected: Boolean, testing: Boolean = false) {
         delay >= 400 -> if (dark) Color(0xFFFFCA80) else Color(0xFF895000)
         else -> if (dark) Color(0xFF88DFAE) else Color(0xFF006D42)
     }
-    Text(when {
+    val label = when {
         testing -> "测速中…"
         node?.delayFailed == true -> "失败"
         node?.unavailable == true -> "不可用"
-        delay == null -> "—"
+        delay == null -> "未测速"
         else -> "$delay ms"
-    }, color = color, style = MaterialTheme.typography.labelMedium)
+    }
+    TextButton(
+        onClick = onTest, enabled = enabled,
+        modifier = Modifier.heightIn(min = 48.dp).semantics {
+            contentDescription = if (testing) "正在测速 $name" else "测速 $name"
+            stateDescription = label
+        },
+        contentPadding = PaddingValues(horizontal = 6.dp),
+    ) {
+        Text(label, color = color, style = MaterialTheme.typography.labelMedium)
+    }
 }

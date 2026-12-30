@@ -67,9 +67,6 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     }
     val barStates = Page.entries.map { key(it) { rememberTopAppBarState() } }
     val detailBars = SettingsDetail.entries.map { key(it) { rememberTopAppBarState() } }
-    val bar = if (detail != null) detailBars[detail.ordinal] else barStates[page.ordinal]
-    val behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(bar)
-    val title = detail?.title ?: if (page == Page.HOME) "ProxyLink" else page.title
     // An app stop must forget addresses even if the user left Home first.
     LifecycleStartEffect(actions) {
         onStopOrDispose { actions.stopNetwork() }
@@ -108,19 +105,9 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                 }
             }
             Scaffold(
-                modifier = Modifier.weight(1f).nestedScroll(behavior.nestedScrollConnection),
+                modifier = Modifier.weight(1f),
                 containerColor = colors.background,
                 snackbarHost = { SnackbarHost(messages) },
-                topBar = {
-                    LargeFlexibleTopAppBar(
-                        modifier = Modifier.testTag("page-title"),
-                        title = { Text(title,
-                            Modifier.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background,
-                            scrolledContainerColor = colors.background),
-                        scrollBehavior = behavior,
-                    )
-                },
                 bottomBar = {
                     if (!wide && detail == null) ShortNavigationBar(containerColor = colors.background) {
                         Page.entries.forEach { item ->
@@ -132,18 +119,20 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                     }
                 },
             ) { padding ->
-                Box(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize(),
-                    contentAlignment = Alignment.TopCenter) {
-                    val contentSize = Modifier.widthIn(max = 1120.dp).fillMaxSize()
-                    if (detail != null) Box(Modifier.widthIn(max = 960.dp).fillMaxSize()) {
+                val body = Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()
+                if (detail != null) {
+                    PageLayout(detail.title, detailBars[detail.ordinal], 960.dp, body) {
                         when (detail) {
                             SettingsDetail.OVERVIEW -> OverviewSettingsPage(state, actions, overviewSettingsScroll)
                             SettingsDetail.LOGS -> LogsPage(state, actions, logScroll, paused) { paused = !paused }
                         }
-                    } else HorizontalPager(pager, contentSize, verticalAlignment = Alignment.Top) { index ->
+                    }
+                } else {
+                    HorizontalPager(pager, body, verticalAlignment = Alignment.Top) { index ->
                         val current = Page.entries[index]
                         val maxPageWidth = if (current == Page.HOME && state.version != null) 1120.dp else 960.dp
-                        Box(Modifier.fillMaxSize().wrapContentSize(Alignment.TopCenter).widthIn(max = maxPageWidth)) {
+                        val title = if (current == Page.HOME) "ProxyLink" else current.title
+                        PageLayout(title, barStates[index], maxPageWidth) {
                             when {
                                 current == Page.SETTINGS || state.version == null -> SettingsPage(
                                     state, actions, connectionOnly = current != Page.SETTINGS, active = current == page,
@@ -162,6 +151,26 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                 }
             }
         }
+    }
+}
+
+// The title and body share the pager's translation, including a drag that snaps back.
+@Composable
+private fun PageLayout(
+    title: String, barState: TopAppBarState, contentWidth: Dp, modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(barState)
+    val background = MaterialTheme.colorScheme.background
+    Column(modifier.fillMaxSize().nestedScroll(behavior.nestedScrollConnection),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        LargeFlexibleTopAppBar(
+            modifier = Modifier.testTag("page-title"),
+            title = { Text(title, Modifier.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = background, scrolledContainerColor = background),
+            scrollBehavior = behavior,
+        )
+        Box(Modifier.widthIn(max = contentWidth).fillMaxSize()) { content() }
     }
 }
 

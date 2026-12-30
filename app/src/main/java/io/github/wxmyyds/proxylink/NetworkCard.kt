@@ -89,7 +89,8 @@ private fun PublicExits(state: NetworkState, request: (NetworkRequest) -> Unit) 
                         is ExitResult.Success -> result.country.ifBlank { "未知国家" }
                     }
                     ChoiceRow(title, index, state.exits.size, ExitApi.entries, slot.api, ExitApi::title,
-                        leading = if (showIcon) ({ Glyph(R.drawable.ic_globe) }) else null, showArrow = true,
+                        leading = if (showIcon) ({ Glyph(R.drawable.ic_globe) }) else null,
+                        valueStyle = MaterialTheme.typography.bodyMedium,
                         supporting = if (result is ExitResult.Success) ({ Text(result.address(state.reveal)) }) else null,
                     ) { request(NetworkRequest.Select(index, it)) }
                 }

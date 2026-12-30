@@ -241,16 +241,69 @@ class DashboardUiTest {
         // The UI waits for controller confirmation, even after dispatching a request.
         compose.onNodeWithText("规则").assertIsOn()
         compose.onNodeWithText("全局测速").assertIsEnabled().performClick()
-        compose.onNodeWithContentDescription("测速 默认线路").performClick()
+        compose.onNode(hasContentDescription("测速 默认线路") and hasText("48 ms"))
+            .assertHeightIsAtLeast(48.dp).performTouchInput { click() }
         compose.onNodeWithText("默认线路").assertValueEquals("已收起").performClick()
-        compose.onNodeWithContentDescription("测速 ${nodes[1]}").performClick()
+        compose.onNode(hasContentDescription("测速 ${nodes[1]}") and hasText("83 ms"))
+            .assertHeightIsAtLeast(48.dp).performTouchInput { click() }
         assertNull(actions.chosen)
-        compose.onNodeWithContentDescription("全部收起").performClick()
+        compose.onNodeWithText("默认线路").performClick()
         compose.onNodeWithText("自动优选").performClick()
         compose.onNodeWithContentDescription("测速 ${nodes[0]}").performClick()
         assertNull(actions.chosen)
         assertEquals(listOf(ProxyTarget.All, ProxyTarget.Members(sample.groups.first()),
             ProxyTarget.Single(nodes[1]), ProxyTarget.Single(nodes[0])), actions.proxyTargets)
+    }
+
+    @Test fun proxyHeaderCountsLiveResultsAndUnknownOrFailedDelaysAreStillButtons() {
+        val group = sample.groups.first()
+        val idle = sample.nodes.getValue(nodes[0]).copy(delayMs = null)
+        val data = mutableStateOf(sample.copy(groups = listOf(group), nodes = sample.nodes + mapOf(
+            nodes[0] to idle, nodes[1] to idle.copy(delayFailed = true), nodes[2] to idle.copy(unavailable = true),
+        )))
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
+        compose.onNode(hasText("代理") and hasClickAction()).performClick()
+        compose.onNode(hasText(group.name) and hasText("3/6")).assertIsDisplayed()
+        val title = compose.onNodeWithText(group.name, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val count = compose.onNodeWithText("3/6", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(title.right <= count.left && count.left - title.right <= 8.dp)
+        compose.onNodeWithText("未测速").performClick()
+        compose.onNodeWithText(group.name).assertValueEquals("已收起").performClick()
+        compose.onNodeWithText("失败").performTouchInput { click() }
+        assertEquals(listOf(ProxyTarget.Members(group), ProxyTarget.Single(nodes[1])), actions.proxyTargets)
+        assertNull(actions.chosen)
+        data.value = data.value.copy(nodes = sample.nodes)
+        compose.onNode(hasText(group.name) and hasText("6/6")).assertIsDisplayed()
+    }
+
+    @Test fun proxyMenuChangesTheOrderWithoutChangingSelectionOrExpandingOtherGroups() {
+        val group = Group("手动", "B", listOf("B", "C", "A"))
+        val data = sample.copy(groups = listOf(group), nodes = mapOf(
+            "A" to Node("Demo", 30, false, ""), "B" to Node("Demo", 10, false, ""),
+            "C" to Node("Demo", 20, false, ""),
+        ))
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data, actions) } }
+        compose.onNode(hasText("代理") and hasClickAction()).performClick()
+        compose.onNodeWithText(group.name).performClick()
+        var current = "按配置排序"
+        fun select(label: String, expected: List<String>) {
+            compose.onNodeWithText(current).performClick()
+            compose.onNode(hasText(current) and isSelected()).assertIsDisplayed()
+            compose.onNodeWithText(label).performClick()
+            compose.onNode(isPopup()).assertDoesNotExist()
+            current = label
+            val position = group.choices.associateWith { compose.onNodeWithText(it).getUnclippedBoundsInRoot() }
+            assertEquals(expected, group.choices.sortedWith(compareBy({ position.getValue(it).top },
+                { position.getValue(it).left })))
+            compose.onNodeWithText("B").assertIsSelected()
+        }
+        select("名称升序", listOf("A", "B", "C"))
+        select("名称降序", listOf("C", "B", "A"))
+        select("延迟升序", listOf("B", "C", "A"))
+        select("延迟降序", listOf("A", "C", "B"))
+        select("按配置排序", group.choices)
+        assertNull(actions.chosen)
+        assertTrue(actions.proxyTargets.isEmpty())
     }
 
     @Test fun proxyProgressCanBeStoppedAndAnUnknownModeNeverLooksSelected() {
@@ -286,7 +339,7 @@ class DashboardUiTest {
         compose.waitForIdle()
         assertEquals(nodes[1], actions.chosen)
         compose.onNodeWithText(nodes[0]).assertIsSelected()
-        compose.onNodeWithContentDescription("全部收起").performClick()
+        compose.onNodeWithText("默认线路").performClick()
         compose.onNodeWithText("自动策略").assertDoesNotExist()
         compose.onNodeWithText("手动选择").assertDoesNotExist()
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
@@ -387,18 +440,19 @@ class DashboardUiTest {
         compose.onNodeWithText("代理组", substring = true).assertDoesNotExist()
         compose.onNodeWithText("自动优选").assertIsDisplayed()
         preview("proxies-wide-dark")
-        val sort = compose.onNodeWithContentDescription("按延迟排序")
-        sort.assertIsOff().performClick()
-        sort.assertIsOn()
+        compose.onNodeWithContentDescription("全部收起").assertDoesNotExist()
+        compose.onNodeWithContentDescription("按延迟排序").assertDoesNotExist()
+        compose.onNodeWithText("按配置排序").performClick()
+        compose.onNode(hasText("按配置排序") and isSelected()).assertIsDisplayed()
+        compose.onNodeWithText("延迟降序").performClick()
+        compose.onNodeWithText("延迟降序").assertIsDisplayed()
         group.assertValueEquals("已展开")
         compose.onNodeWithText("自动优选").performClick()
         compose.onNodeWithText("自动优选").assertValueEquals("已展开")
         group.assertValueEquals("已展开")
-        val collapse = compose.onNodeWithContentDescription("全部收起")
-        collapse.performClick()
-        group.assertValueEquals("已收起")
+        group.performClick().assertValueEquals("已收起")
+        compose.onNodeWithText("自动优选").assertValueEquals("已展开").performClick()
         compose.onNodeWithText("自动优选").assertValueEquals("已收起")
-        collapse.assertIsNotEnabled()
         compose.onNodeWithText(nodes[3]).assertDoesNotExist()
         assertNull(actions.chosen)
         compose.onNodeWithText("订阅").performClick()
@@ -496,6 +550,36 @@ class DashboardUiTest {
         preview("proxies-middle")
         middle.performClick().assertValueEquals("已收起")
         compose.onNodeWithText(nodes[2]).assertDoesNotExist()
+    }
+
+    @Test fun topBarsTravelWithBothPagesDuringAnUnfinishedHorizontalSwipe() {
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample, actions) } }
+        val root = compose.onRoot()
+        val body = compose.onNodeWithTag("overview")
+        val initial = compose.onNodeWithTag("page-title").getUnclippedBoundsInRoot()
+        val bodyStart = body.getUnclippedBoundsInRoot().left
+        val tab = compose.onNode(hasText("代理") and hasClickAction())
+        val tabStart = tab.getUnclippedBoundsInRoot()
+        root.performTouchInput {
+            val start = center.copy(x = center.x * 1.8f, y = center.y * .18f)
+            down(start)
+            moveTo(start.copy(x = center.x * 1.55f))
+            moveTo(start.copy(x = center.x * .95f))
+        }
+        val bars = compose.onAllNodesWithTag("page-title").assertCountEquals(2)
+        val (outgoing, incoming) = (0..1).map { bars[it].getUnclippedBoundsInRoot() }.sortedBy { it.left }
+        assertTrue(outgoing.left < initial.left && incoming.left < initial.right)
+        assertEquals(outgoing.right, incoming.left)
+        assertEquals(outgoing.left - initial.left, body.getUnclippedBoundsInRoot().left - bodyStart)
+        assertEquals(tabStart, tab.getUnclippedBoundsInRoot())
+        assertEquals(Feed.OVERVIEW, actions.feed)
+        root.performTouchInput {
+            moveTo(center.copy(x = center.x * .2f, y = center.y * .18f))
+            up()
+        }
+        compose.onNodeWithText("全局测速").assertIsDisplayed()
+        compose.onNodeWithTag("page-title").assertIsDisplayed()
+        assertNull(actions.feed)
     }
 
     @Test fun navigationUsesDistinctRoundedIconsForSelectedDestinations() {

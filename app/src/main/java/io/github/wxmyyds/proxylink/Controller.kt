@@ -34,12 +34,15 @@ internal data class Group(
     val type: String = "Selector",
 ) {
     val manual get() = type == "Selector"
+    fun availableCount(nodes: Map<String, Node>) = choices.count { nodes[it]?.available == true }
 }
 
 internal data class Node(
     val type: String, val delayMs: Int?, val unavailable: Boolean, val current: String,
     val provider: String? = null, val delayFailed: Boolean = false,
-)
+) {
+    val available get() = !unavailable && !delayFailed && delayMs != null && delayMs > 0
+}
 internal data class Proxies(val groups: List<Group>, val nodes: Map<String, Node>)
 internal data class Traffic(val up: Long, val down: Long, val upTotal: Long?, val downTotal: Long?)
 internal data class Resources(val connections: Int, val upload: Long?, val download: Long?)
@@ -194,7 +197,7 @@ internal class Controller(private val secret: String, port: Int) {
                     val metadata = node(proxy)
                     when {
                         metadata.unavailable -> failed++
-                        metadata.delayMs != null -> available++
+                        metadata.available -> available++
                     }
                     val name = proxy.optString("name")
                     // Group membership contains names only. Never pick a provider by iteration order.

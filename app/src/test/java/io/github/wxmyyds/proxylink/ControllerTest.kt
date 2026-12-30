@@ -249,8 +249,25 @@ class ControllerTest {
         assertTrue(nodes.getValue("a").unavailable)
         assertNull(nodes.getValue("c").delayMs)
         val group = Group("Test", "a", listOf("a", "c", "b"))
-        assertEquals(listOf("b", "c", "a"), group.orderedChoices(true, nodes))
-        assertEquals(group.choices, group.orderedChoices(false, nodes))
+        assertEquals(1, group.availableCount(nodes))
+        assertEquals(listOf("b", "c", "a"), group.orderedChoices(ProxySort.DELAY_ASC, nodes))
+        assertEquals(group.choices, group.orderedChoices(ProxySort.CONFIG, nodes))
+    }
+
+    @Test fun proxySortPreservesTiesAndKeepsUnknownAndFailedValuesLast() {
+        val original = listOf("D", "c", "B", "A", "f", "E", "G")
+        val group = Group("test", "B", original)
+        val node = Node("Example", 50, false, "")
+        val nodes = mapOf(
+            "D" to node.copy(unavailable = true), "c" to node, "B" to node.copy(delayMs = 100),
+            "A" to node, "f" to node.copy(delayMs = null), "G" to node.copy(delayFailed = true),
+        )
+        assertEquals(3, group.availableCount(nodes))
+        assertEquals(listOf("A", "B", "c", "D", "E", "f", "G"), group.orderedChoices(ProxySort.NAME_ASC, nodes))
+        assertEquals(listOf("G", "f", "E", "D", "c", "B", "A"), group.orderedChoices(ProxySort.NAME_DESC, nodes))
+        assertEquals(listOf("c", "A", "B", "f", "E", "D", "G"), group.orderedChoices(ProxySort.DELAY_ASC, nodes))
+        assertEquals(listOf("B", "c", "A", "f", "E", "D", "G"), group.orderedChoices(ProxySort.DELAY_DESC, nodes))
+        assertEquals(original, group.orderedChoices(ProxySort.CONFIG, nodes))
     }
 
     @Test fun quotasAreIndependentOfProxyListsAndNeverInventMissingLimits() = runBlocking {
