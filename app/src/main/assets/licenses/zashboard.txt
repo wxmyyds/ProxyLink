@@ -3,7 +3,7 @@ https://github.com/Zephyruso/zashboard/tree/bf4f00bb8d905f8a78f627af7cf84457c4db
 
 Adapted for ProxyLink's native Android overview: src/assembly/{connections,overview}.ts,
 src/assembly/driver/clash.ts, src/store/conn-history.ts, src/components/overview/
-(ChartsCard, topology, TopologyCharts, ProviderTrafficOverview, ConnectionHistory,
+(ChartsCard, ProviderTrafficOverview, ConnectionHistory,
 ConnectionStatus, LatencyChart and IPCheck), src/api/{geoip,latency}.ts.
 
 Copyright 2024 Zephyruso

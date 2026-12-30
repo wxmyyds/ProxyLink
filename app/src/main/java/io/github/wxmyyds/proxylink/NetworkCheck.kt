@@ -59,27 +59,20 @@ internal sealed interface ExitResult {
 internal data class ExitSlot(val api: ExitApi, val result: ExitResult? = null)
 
 internal sealed interface NetworkRequest {
-    sealed interface Probe : NetworkRequest
-    data object Measure : Probe
-    data object Lookup : Probe
-    data class Select(val slot: Int, val api: ExitApi) : Probe
-    data class Confirm(val consent: NetworkConsent) : NetworkRequest
-    data object Dismiss : NetworkRequest
+    data object Measure : NetworkRequest
+    data object Lookup : NetworkRequest
+    data class Select(val slot: Int, val api: ExitApi) : NetworkRequest
     data object ToggleVisibility : NetworkRequest
-    data object Revoke : NetworkRequest
+    data object Clear : NetworkRequest
 }
 
-// Identity ties approval to one displayed prompt, even across stop() and a new session.
-internal class NetworkConsent(val probe: NetworkRequest.Probe)
-
 internal data class NetworkState(
-    val authorized: Boolean = false,
-    val pending: NetworkConsent? = null,
     val samples: Map<LatencyTarget, List<Int>> = emptyMap(),
     val exits: List<ExitSlot> = listOf(ExitSlot(ExitApi.IPIP), ExitSlot(ExitApi.IPSB)),
     val reveal: Boolean = false,
 ) {
     val measuring get() = samples.values.any { it.size < NETWORK_ROUNDS }
+    val checking get() = exits.any { it.result == ExitResult.Loading }
 
     fun withExit(index: Int, slot: ExitSlot) = copy(exits = exits.toMutableList().apply { set(index, slot) })
 }
@@ -96,37 +89,19 @@ internal class NetworkChecks(
     fun start(scope: CoroutineScope, request: NetworkRequest) {
         if (!scope.isActive) return
         val current = state.value
-        val probe: NetworkRequest.Probe = when (request) {
-            NetworkRequest.Revoke -> return stop()
-            NetworkRequest.Dismiss -> {
-                mutable.value = current.copy(pending = null)
-                return
-            }
-            NetworkRequest.ToggleVisibility -> {
-                if (current.exits.any { it.result is ExitResult.Success }) {
-                    mutable.value = current.copy(reveal = !current.reveal)
-                }
-                return
-            }
-            is NetworkRequest.Confirm -> {
-                if (current.pending !== request.consent) return
-                mutable.value = current.copy(authorized = true, pending = null)
-                request.consent.probe
-            }
-            is NetworkRequest.Probe -> {
-                if (request is NetworkRequest.Select && (request.slot !in current.exits.indices ||
-                        current.exits[request.slot].api == request.api)) return
-                if (!current.authorized) {
-                    mutable.value = current.copy(pending = NetworkConsent(request))
-                    return
-                }
-                request
-            }
-        }
-        when (probe) {
+        when (request) {
             NetworkRequest.Measure -> measure(scope)
-            NetworkRequest.Lookup -> current.exits.forEachIndexed { index, slot -> lookup(scope, index, slot.api) }
-            is NetworkRequest.Select -> lookup(scope, probe.slot, probe.api)
+            NetworkRequest.Lookup -> if (!current.checking) {
+                current.exits.forEachIndexed { index, slot -> lookup(scope, index, slot.api) }
+            }
+            is NetworkRequest.Select -> {
+                val slot = current.exits.getOrNull(request.slot) ?: return
+                if (request.api != slot.api) lookup(scope, request.slot, request.api)
+            }
+            NetworkRequest.ToggleVisibility -> if (current.exits.any { it.result is ExitResult.Success }) {
+                mutable.value = current.copy(reveal = !current.reveal)
+            }
+            NetworkRequest.Clear -> stop()
         }
     }
 

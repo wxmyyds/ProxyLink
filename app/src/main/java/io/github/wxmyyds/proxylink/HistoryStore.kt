@@ -10,7 +10,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-// Store closed aggregates only. Neither live IDs and paths nor controller credentials are serialized.
+// Store closed aggregates only. Live IDs and controller credentials are never serialized.
 internal class HistoryStore(directory: File) {
     private val file = AtomicFile(File(directory, "connection-history-v1.json"))
 

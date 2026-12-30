@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -24,23 +23,22 @@ internal fun StatisticsCard(view: HistoryView, error: String?, actions: Dashboar
     val group = view.dimension
     val interval = view.cleanup
     val sum = remember(view.rows) { view.rows.values.reduceOrNull { a, b -> a + b } }
-    OverviewCard("连接统计", R.drawable.ic_stats) {
+    OverviewCard("连接统计", R.drawable.ic_stats, trailing = {
+        TextButton({ confirming = true }, enabled = view.since != 0L) { Text("清空") }
+    }) {
         if (error != null) Hint(error)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OptionMenu(group.label, Dimension.entries.map { it.label }) {
-                actions.configureHistory(Dimension.entries[it], interval)
+        Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
+            ChoiceRow("统计分组", 0, 2, Dimension.entries, group, Dimension::label) {
+                actions.configureHistory(it, interval)
             }
-            OptionMenu("清理：${interval.label}", Cleanup.entries.map { it.label }) {
-                actions.configureHistory(group, Cleanup.entries[it])
+            ChoiceRow("自动清理", 1, 2, Cleanup.entries, interval, Cleanup::label) {
+                actions.configureHistory(group, it)
             }
-            Spacer(Modifier.weight(1f))
-            TextButton({ confirming = true }, enabled = view.since != 0L) { Text("清空") }
         }
         if (view.since != 0L) {
             val start = remember(view.since) { Instant.ofEpochMilli(view.since).atZone(ZoneId.systemDefault())
                 .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) }
-            Hint("从 $start 开始 · 仅统计应用前台期间观察到的连接")
+            Hint("自 $start 起")
         }
         if (sum == null) Hint("暂无连接统计数据") else {
             val figures = listOf(group.label to view.rows.size.toString(), "总流量" to bytes(sum.total),
@@ -51,7 +49,7 @@ internal fun StatisticsCard(view: HistoryView, error: String?, actions: Dashboar
                     for (chunk in figures.chunked(if (wide) 5 else 2)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             for ((label, value) in chunk) Surface(Modifier.weight(1f),
-                                shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                                shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
                                 Column(Modifier.padding(12.dp)) {
                                     Hint(label)
                                     Text(value, style = MaterialTheme.typography.titleLarge, maxLines = 1,
@@ -68,24 +66,9 @@ internal fun StatisticsCard(view: HistoryView, error: String?, actions: Dashboar
     if (confirming) AlertDialog(
         onDismissRequest = { confirming = false }, title = { Text("清空连接统计？") },
         text = { Text("清除本机已结束连接的全部分组统计。活动连接仍计入当前数据，不会断开连接。") },
-        confirmButton = { Button({ confirming = false; actions.clearHistory() }) { Text("确认清空") } },
+        confirmButton = { TextButton({ confirming = false; actions.clearHistory() }) { Text("确认清空") } },
         dismissButton = { TextButton({ confirming = false }) { Text("取消") } },
     )
-}
-
-@Composable
-private fun OptionMenu(label: String, options: List<String>, select: (Int) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        FilledTonalButton({ open = true }, contentPadding = PaddingValues(horizontal = 10.dp)) {
-            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            options.forEachIndexed { index, title ->
-                DropdownMenuItem(text = { Text(title) }, onClick = { open = false; select(index) })
-            }
-        }
-    }
 }
 
 @Composable
@@ -111,7 +94,7 @@ private fun StatisticsTable(view: HistoryView) {
                     Text(label + arrow, Modifier.weight(if (index == 0) 2f else 1f).clickable {
                         descending = if (sort == index) !descending else index != 0
                         sort = index
-                    }.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.primary,
+                    }.heightIn(min = 48.dp).wrapContentHeight(), color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.labelLarge)
                 }
             }

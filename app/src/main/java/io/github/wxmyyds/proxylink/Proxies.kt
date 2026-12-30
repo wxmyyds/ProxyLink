@@ -8,7 +8,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -16,7 +15,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -24,12 +22,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-
-internal fun groupedShape(index: Int, count: Int): Shape {
-    val top = if (index == 0) 22.dp else 6.dp
-    val bottom = if (index == count - 1) 22.dp else 6.dp
-    return RoundedCornerShape(top, top, bottom, bottom)
-}
 
 internal class ProxyBrowser(val grid: LazyGridState) {
     var manual by mutableStateOf(true)
@@ -91,17 +83,16 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, choose: (Group, 
                     browser.grid.requestScrollToItem(0)
                 }
             }
-            FilledTonalIconToggleButton(browser.sortByDelay, { browser.sortByDelay = it }) {
-                Glyph(R.drawable.ic_sort, "按延迟排序")
+            IconHint("按延迟排序") {
+                FilledTonalIconToggleButton(browser.sortByDelay, { browser.sortByDelay = it },
+                    shapes = IconButtonDefaults.toggleableShapes()) { Glyph(R.drawable.ic_sort, "按延迟排序") }
             }
-            IconButton({
+            ActionIcon(R.drawable.ic_collapse, "全部收起", enabled = visible.any { (group, _) ->
+                if (query.isEmpty()) group.name in browser.expanded else group.name !in collapsedMatches
+            }) {
                 if (query.isEmpty()) browser.expanded = emptySet()
                 else collapsedMatches = visible.map { it.first.name }.toSet()
                 browser.grid.requestScrollToItem(0)
-            }, enabled = visible.any { (group, _) ->
-                if (query.isEmpty()) group.name in browser.expanded else group.name !in collapsedMatches
-            }) {
-                Glyph(R.drawable.ic_collapse, "全部收起")
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -109,30 +100,36 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, choose: (Group, 
             browser.manual = it == 0
             browser.grid.requestScrollToItem(0)
         }
-        if (!browser.manual || browser.sortByDelay) {
-            Text(if (browser.manual) "按上次检测延迟排列，未检测和不可用的节点置后" else "由控制器自动选择，仅供查看",
-                Modifier.padding(start = 8.dp, top = 6.dp), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
         if (visible.isEmpty()) EmptyState(R.drawable.ic_search, if (query.isBlank()) "暂无此类代理组" else "没有匹配的代理组或节点")
         LazyVerticalGrid(columns = GridCells.Adaptive(142.dp), state = browser.grid,
             contentPadding = PaddingValues(top = 10.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            visible.forEach { (group, choices) ->
-                val expanded = if (query.isEmpty()) group.name in browser.expanded else group.name !in collapsedMatches
-                item(key = "group:${group.name}", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
-                    GroupHeader(group, state.nodes[group.current], expanded, Modifier.animateItem()) {
-                        if (query.isNotEmpty()) {
-                            collapsedMatches = if (expanded) collapsedMatches + group.name else collapsedMatches - group.name
-                        } else {
-                            browser.expanded = if (expanded) browser.expanded - group.name else browser.expanded + group.name
+            verticalArrangement = Arrangement.spacedBy(RowGap), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // A grid of nodes ends the current run of adjacent list rows.
+            var start = 0
+            visible.forEachIndexed { end, (last, choices) ->
+                val expanded = if (query.isEmpty()) last.name in browser.expanded else last.name !in collapsedMatches
+                if (!expanded && end != visible.lastIndex) return@forEachIndexed
+                val first = start
+                start = end + 1
+                for (index in first..end) {
+                    val group = visible[index].first
+                    val open = index == end && expanded
+                    item(key = "group:${group.name}", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
+                        GroupHeader(group, state.nodes[group.current], open, index - first, end - first + 1,
+                            Modifier.animateItem()) {
+                            if (query.isNotEmpty()) {
+                                collapsedMatches = if (open) collapsedMatches + group.name else collapsedMatches - group.name
+                            } else {
+                                browser.expanded = if (open) browser.expanded - group.name else browser.expanded + group.name
+                            }
                         }
                     }
                 }
+                val group = last
                 if (expanded) {
                     items(choices, key = { "node:${group.name.length}:${group.name}:$it" }, contentType = { "node" }) { name ->
                         NodeTile(name, state.nodes[name], name == group.current, group.manual && !state.busy,
-                            Modifier.animateItem()) { choose(group, name) }
+                            Modifier.animateItem().padding(vertical = 2.dp)) { choose(group, name) }
                     }
                 }
             }
@@ -141,31 +138,25 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, choose: (Group, 
 }
 
 @Composable
-private fun GroupHeader(group: Group, node: Node?, expanded: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
+private fun GroupHeader(group: Group, node: Node?, expanded: Boolean, index: Int, count: Int,
+                        modifier: Modifier, onClick: () -> Unit) {
     val angle by animateFloatAsState(if (expanded) -90f else 90f,
         MaterialTheme.motionScheme.defaultSpatialSpec(), label = "expand")
-    Surface(onClick, modifier.fillMaxWidth().semantics {
-        stateDescription = if (expanded) "已展开" else "已收起"
-    }, shape = RoundedCornerShape(22.dp),
-        color = if (expanded) colors.secondaryContainer else colors.surfaceBright) {
-        Row(Modifier.padding(horizontal = 15.dp, vertical = 13.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(group.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                val current = group.current.ifBlank { "未选择" }
-                Text("${group.label} · $current", style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    SegmentedRow(
+        group.name, index, count, onClick,
+        modifier = modifier.semantics { stateDescription = if (expanded) "已展开" else "已收起" },
+        supporting = {
+            val current = group.current.ifBlank { "未选择" }
+            Text("${group.label} · $current", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (node?.delayMs != null || node?.unavailable == true) Delay(node, false)
+                Text(group.choices.size.toString(), style = MaterialTheme.typography.bodySmall)
+                Glyph(R.drawable.ic_right, modifier = Modifier.rotate(angle))
             }
-            if (node?.delayMs != null || node?.unavailable == true) Delay(node, false)
-            Surface(shape = CircleShape, color = colors.surface) {
-                Text(group.choices.size.toString(), Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.labelMedium)
-            }
-            Glyph(R.drawable.ic_right, modifier = Modifier.rotate(angle), size = 18.dp)
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -177,7 +168,7 @@ private fun NodeTile(name: String, node: Node?, selected: Boolean, enabled: Bool
         motion.fastEffectsSpec(), label = "selection")
     val content by animateColorAsState(if (selected) colors.onPrimary else colors.onSurface,
         motion.fastEffectsSpec(), label = "selectionContent")
-    val radius by animateDpAsState(if (selected) 22.dp else 14.dp, motion.fastSpatialSpec(), label = "corner")
+    val radius by animateDpAsState(if (selected) 16.dp else 12.dp, motion.fastSpatialSpec(), label = "corner")
     Surface(modifier, shape = RoundedCornerShape(radius), color = container, contentColor = content) {
         Column(Modifier.selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
             .heightIn(min = 88.dp).padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {

@@ -1,7 +1,8 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package io.github.wxmyyds.proxylink
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -19,14 +20,16 @@ internal fun SubscriptionCard(subscriptions: List<SubscriptionUsage>?, error: St
             subscriptions == null -> Hint("正在读取订阅用量…")
             else -> {
                 subscriptions.quotaSummary()?.let { Quota(it) }
-                subscriptions.forEach { Quota(it) }
+                Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
+                    subscriptions.forEachIndexed { index, usage -> Quota(usage, index, subscriptions.size) }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun Quota(usage: SubscriptionUsage) {
+private fun Quota(usage: SubscriptionUsage, index: Int = 0, count: Int = 1) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < .5f
     val percent = usage.percentage.toFloat()
@@ -35,8 +38,8 @@ private fun Quota(usage: SubscriptionUsage) {
         percent >= 70 -> if (dark) Color(0xFFFFCA80) else Color(0xFF895000)
         else -> if (dark) Color(0xFF88DFAE) else Color(0xFF006D42)
     }
-    Surface(shape = RoundedCornerShape(20.dp), color = colors.surfaceContainer) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Surface(shape = rowShapes(index, count).shape, color = colors.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(usage.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelLarge)
@@ -48,7 +51,7 @@ private fun Quota(usage: SubscriptionUsage) {
                     style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             }
             LinearProgressIndicator(progress = { (percent / 100).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(6.dp), color = color, trackColor = colors.outlineVariant)
+                modifier = Modifier.fillMaxWidth(), color = color, trackColor = colors.outlineVariant)
             Hint("剩余流量：${bytes(usage.remaining, true)}")
         }
     }

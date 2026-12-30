@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package io.github.wxmyyds.proxylink
 
 import androidx.compose.foundation.layout.*
@@ -55,11 +57,10 @@ internal fun LogsPage(state: Dashboard, actions: DashboardActions, scroll: LazyL
                 state.logError != null -> "日志流中断"
                 else -> "实时日志"
             } + " · ${results.size}", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-            IconButton({ actions.observe(Feed.LOGS) }, enabled = !paused) { Glyph(R.drawable.ic_refresh, "重连日志") }
-            IconButton(actions::clearLogs, enabled = state.logs.isNotEmpty()) { Glyph(R.drawable.ic_clear, "清空日志") }
-            FilledTonalIconButton(togglePause) {
-                if (paused) Glyph(R.drawable.ic_play, "继续日志") else Glyph(R.drawable.ic_pause, "暂停日志")
-            }
+            ActionIcon(R.drawable.ic_refresh, "重连日志", enabled = !paused) { actions.observe(Feed.LOGS) }
+            ActionIcon(R.drawable.ic_clear, "清空日志", enabled = state.logs.isNotEmpty(), onClick = actions::clearLogs)
+            ActionIcon(if (paused) R.drawable.ic_play else R.drawable.ic_pause,
+                if (paused) "继续日志" else "暂停日志", tonal = true, onClick = togglePause)
         }
         if (state.logError != null && !paused) Text(state.logError, Modifier.padding(8.dp),
             color = colors.error, style = MaterialTheme.typography.bodySmall)
@@ -77,14 +78,14 @@ internal fun LogsPage(state: Dashboard, actions: DashboardActions, scroll: LazyL
             state.logs.isNotEmpty() -> "没有匹配的日志"
             paused -> "继续后接收新日志"
             state.logError != null -> "请重新连接日志流"
-            else -> "等待日志，最多保留 200 条"
+            else -> "等待日志"
         })
         LazyColumn(state = scroll, contentPadding = PaddingValues(vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            verticalArrangement = Arrangement.spacedBy(RowGap)) {
             itemsIndexed(results) { index, entry ->
-                Surface(Modifier.fillMaxWidth(), shape = groupedShape(index, results.size),
+                Surface(Modifier.fillMaxWidth(), shape = rowShapes(index, results.size).shape,
                     color = colors.surfaceBright) {
-                    Column(Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             val tint = when (entry.severity()) {
