@@ -14,7 +14,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun ConnectionPrompt(state: Dashboard, actions: DashboardActions, pair: () -> Unit) {
+internal fun ConnectionPrompt(state: Dashboard, actions: DashboardActions,
+                              editor: (@Composable () -> Unit)?, pair: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         item {
@@ -27,7 +28,8 @@ internal fun ConnectionPrompt(state: Dashboard, actions: DashboardActions, pair:
             Text("127.0.0.1:9090", Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (state.message.isNotBlank()) Text(state.message, Modifier.padding(vertical = 10.dp),
                 color = if (state.busy) LocalContentColor.current else MaterialTheme.colorScheme.error)
-            if (!state.busy) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (editor != null) editor()
+            else if (!state.busy) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(actions::refresh, shapes = ButtonDefaults.shapes()) { Text("重试") }
                 Button(pair, shapes = ButtonDefaults.shapes()) { Text("设置密钥") }
             }
@@ -36,18 +38,20 @@ internal fun ConnectionPrompt(state: Dashboard, actions: DashboardActions, pair:
 }
 
 @Composable
-internal fun ManagePage(state: Dashboard, actions: DashboardActions, pair: () -> Unit) {
+internal fun ManagePage(state: Dashboard, actions: DashboardActions,
+                        editor: (@Composable () -> Unit)?, pair: () -> Unit) {
     var confirmation by remember { mutableStateOf<Update?>(null) }
     val colors = MaterialTheme.colorScheme
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 6.dp, 16.dp, 24.dp)) {
         item {
-            Card(shape = MaterialTheme.shapes.extraLarge, colors = CardDefaults.cardColors(containerColor = colors.primaryContainer)) {
+            Card(shape = MaterialTheme.shapes.extraLarge, colors = CardDefaults.cardColors(
+                containerColor = if (editor == null) colors.primaryContainer else colors.surfaceBright)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionTitle("本机控制器")
                     Text("127.0.0.1:9090", style = MaterialTheme.typography.headlineSmall)
                     Text(state.version?.let { "核心版本  $it" } ?: state.message.ifBlank { "正在连接…" },
                         style = MaterialTheme.typography.bodyMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (editor != null) editor() else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(pair, shapes = ButtonDefaults.shapes(), enabled = !state.busy) {
                             Glyph(R.drawable.ic_key, size = ButtonDefaults.SmallIconSize)
                             Spacer(Modifier.width(ButtonDefaults.IconSpacing))
@@ -67,7 +71,7 @@ internal fun ManagePage(state: Dashboard, actions: DashboardActions, pair: () ->
                 if (index > 0) Spacer(Modifier.height(RowGap))
                 SegmentedRow(
                     title = if (core) "更新核心" else "更新面板", index = index, count = Update.entries.size,
-                    onClick = { confirmation = target }, enabled = state.version != null && !state.busy,
+                    onClick = { confirmation = target }, enabled = editor == null && state.version != null && !state.busy,
                     leading = { Glyph(if (core) R.drawable.ic_chip else R.drawable.ic_globe) },
                     trailing = {
                         if (state.updating == target) LoadingIndicator(Modifier.size(24.dp))
@@ -101,24 +105,23 @@ internal fun ManagePage(state: Dashboard, actions: DashboardActions, pair: () ->
 }
 
 @Composable
-internal fun SecretDialog(onDismiss: () -> Unit, onConnect: (String) -> Unit) {
+internal fun SecretEditor(onDismiss: () -> Unit, onConnect: (String) -> Unit) {
     var secret by remember { mutableStateOf("") }
     val valid = secret.all { it in '!'..'~' }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("控制器密钥") },
-        text = {
-            OutlinedTextField(
-                value = secret, onValueChange = { secret = it }, singleLine = true, isError = !valid,
-                shape = MaterialTheme.shapes.large, label = { Text("密钥") },
-                supportingText = {
-                    Text(if (valid) "未启用鉴权可留空。仅本次会话有效。" else "不能包含空格、换行或非 ASCII 字符")
-                },
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            )
-        },
-        confirmButton = { TextButton(onClick = { onConnect(secret) }, enabled = valid) { Text("连接") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = secret, onValueChange = { secret = it }, singleLine = true, isError = !valid,
+            modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
+            label = { Text("控制器密钥") },
+            supportingText = {
+                Text(if (valid) "未启用鉴权可留空。仅本次会话有效。" else "不能包含空格、换行或非 ASCII 字符")
+            },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        )
+        Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = onDismiss) { Text("取消") }
+            Button(onClick = { onConnect(secret) }, shapes = ButtonDefaults.shapes(), enabled = valid) { Text("连接") }
+        }
+    }
 }

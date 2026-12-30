@@ -144,8 +144,13 @@ class DashboardUiTest {
         assertNull(actions.feed)
         compose.onNodeWithText("管理").performClick()
         compose.onNodeWithText("刷新").assertIsDisplayed()
-        compose.onNodeWithText("设置密钥").assertIsDisplayed()
-        compose.onNodeWithText("更新核心").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("设置密钥").performClick()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNodeWithText("更新面板").assertIsNotEnabled()
+        preview("manage-key")
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText("更新核心").performScrollTo().assertIsDisplayed().assertIsEnabled()
         preview("manage")
         assertEquals(1, BuildConfig.VERSION_CODE)
         assertTrue(BuildConfig.VERSION_NAME.matches(Regex("test-[0-9a-f]{7}")))
@@ -312,6 +317,9 @@ class DashboardUiTest {
         field.performTextClearance()
         hint.assertIsDisplayed()
         compose.onNodeWithText("连接").assertIsEnabled()
+        compose.onNodeWithText("取消").performClick()
+        field.assertDoesNotExist()
+        compose.onNodeWithText("设置密钥").assertIsDisplayed()
     }
 
     @Test fun authErrorOffersPairingInsteadOfFakeMetrics() {

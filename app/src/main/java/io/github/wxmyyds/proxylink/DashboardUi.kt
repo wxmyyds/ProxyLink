@@ -43,7 +43,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     LaunchedEffect(page) { focus.clearFocus() }
     val scope = rememberCoroutineScope()
     val navigate: (Page) -> Unit = { target -> scope.launch { pager.animateScrollToPage(target.ordinal) } }
-    var pairing by remember { mutableStateOf(false) }
+    var pairing by remember(page) { mutableStateOf(false) }
     var paused by rememberSaveable { mutableStateOf(false) }
     val proxies = rememberProxyBrowser()
     val overviewScroll = rememberLazyListState()
@@ -70,7 +70,9 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     LaunchedEffect(state.message) {
         if (state.message.isNotEmpty() && state.version != null) messages.showSnackbar(state.message)
     }
-    BackHandler(page != Page.HOME) { navigate(Page.HOME) }
+    BackHandler(pairing || page != Page.HOME) {
+        if (pairing) pairing = false else navigate(Page.HOME)
+    }
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.background).imePadding()) {
         val wide = maxWidth >= 600.dp
         Row {
@@ -112,22 +114,24 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                     HorizontalPager(pager, Modifier.widthIn(max = 960.dp).fillMaxSize(),
                         verticalAlignment = Alignment.Top) { index ->
                         val current = Page.entries[index]
+                        val editor: (@Composable () -> Unit)? = if (pairing && current == page) ({
+                            SecretEditor(onDismiss = { pairing = false }) {
+                                pairing = false
+                                proxies.reset()
+                                actions.connect(it)
+                            }
+                        }) else null
                         when {
-                            state.version == null && current != Page.MANAGE -> ConnectionPrompt(state, actions) { pairing = true }
+                            state.version == null && current != Page.MANAGE -> ConnectionPrompt(state, actions, editor) { pairing = true }
                             current == Page.HOME -> Overview(state, overviewScroll, actions)
                             current == Page.PROXIES -> ProxyPage(state, proxies, actions::choose)
                             current == Page.LOGS -> LogsPage(state, actions, logScroll, paused) { paused = !paused }
-                            else -> ManagePage(state, actions) { pairing = true }
+                            else -> ManagePage(state, actions, editor) { pairing = true }
                         }
                     }
                 }
             }
         }
-    }
-    if (pairing) SecretDialog(onDismiss = { pairing = false }) {
-        pairing = false
-        proxies.reset()
-        actions.connect(it)
     }
 }
 
