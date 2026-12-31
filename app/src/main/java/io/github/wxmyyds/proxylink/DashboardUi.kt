@@ -114,7 +114,18 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
             Scaffold(
                 modifier = Modifier.weight(1f),
                 containerColor = colors.background,
-                snackbarHost = { SnackbarHost(messages) },
+                snackbarHost = {
+                    SnackbarHost(messages) { data ->
+                        Snackbar(
+                            snackbarData = data,
+                            containerColor = colors.surfaceContainerHighest,
+                            contentColor = colors.onSurface,
+                            actionColor = colors.primary,
+                            actionContentColor = colors.primary,
+                            dismissActionContentColor = colors.onSurfaceVariant,
+                        )
+                    }
+                },
                 bottomBar = {
                     if (!wide && detail == null) ShortNavigationBar(containerColor = colors.background) {
                         Page.entries.forEach { item ->

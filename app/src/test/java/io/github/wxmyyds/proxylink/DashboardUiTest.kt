@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import com.materialkolor.PaletteStyle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.unit.dp
 import androidx.activity.ComponentActivity
@@ -226,7 +227,7 @@ class DashboardUiTest {
         assertEquals(PaletteStyle.Content, actions.appearance.value.palette)
     }
 
-    private fun preview(name: String) {
+    private fun preview(name: String): Bitmap {
         compose.onNodeWithTag("page-title").assertIsDisplayed()
         compose.onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag("page-title"))).assertCountEquals(0)
         compose.onNodeWithContentDescription("密钥").assertDoesNotExist()
@@ -242,6 +243,7 @@ class DashboardUiTest {
         val file = File("build/ui-previews/$name.png")
         file.parentFile!!.mkdirs()
         file.outputStream().use { assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        return image
     }
 
     @Test fun proxyPageOffersRoutingModesAndIndependentSpeedTests() {
@@ -426,7 +428,9 @@ class DashboardUiTest {
         val percent = compose.onNodeWithText("42%").assertIsDisplayed().getUnclippedBoundsInRoot()
         val bar = compose.onNodeWithContentDescription("流量使用进度").getUnclippedBoundsInRoot()
         assertEquals(percent.right, bar.right)
-        assertTrue(percent.bottom < bar.top)
+        // Material expands the accessibility bounds equally above and below the 8dp track.
+        val trackTop = (bar.top + bar.bottom) / 2f - 4.dp
+        assertTrue(percent.bottom < trackTop)
         val card = compose.onNodeWithTag("subscription-card").getUnclippedBoundsInRoot()
         val expiry = compose.onNodeWithText("到期时间：", substring = true).getUnclippedBoundsInRoot()
         val updated = compose.onNodeWithText("更新于：2 小时前").getUnclippedBoundsInRoot()
@@ -437,7 +441,7 @@ class DashboardUiTest {
         assertEquals(8.dp, updated.top - expiry.bottom)
         assertTrue(percent.left > expiry.right && percent.left > updated.right)
         assertEquals(((expiry.top + updated.bottom) / 2f).value, ((percent.top + percent.bottom) / 2f).value, .5f)
-        assertEquals(8.dp, bar.top - updated.bottom)
+        assertEquals(8.dp, trackTop - updated.bottom)
         assertEquals(16.dp, bar.left - card.left)
         assertEquals(16.dp, card.right - bar.right)
         compose.onNodeWithContentDescription("流量使用进度").assertIsDisplayed()
@@ -1151,6 +1155,33 @@ class DashboardUiTest {
         compose.onNodeWithContentDescription("正在更新订阅 另一订阅").assertIsDisplayed()
         button.assertDoesNotExist()
         assertNull(actions.update)
+    }
+
+    @Test fun subscriptionFeedbackFollowsThemeWhileTheMessageIsVisible() {
+        val data = mutableStateOf(sample.copy(appearance = dark))
+        var expected = 0
+        compose.setContent {
+            ProxyLinkTheme(data.value.appearance) {
+                expected = MaterialTheme.colorScheme.surfaceContainerHighest.toArgb()
+                DashboardScreen(data.value, actions)
+            }
+        }
+        compose.onNodeWithText("订阅").performClick()
+        compose.onNodeWithContentDescription("更新订阅 示例订阅").performClick()
+        compose.onNodeWithText("确认更新").performClick()
+        assertEquals(sample.subscriptions, actions.subscriptionUpdates)
+        compose.runOnIdle { data.value = data.value.copy(message = "订阅已更新") }
+        fun checkBar(name: String) {
+            val text = compose.onNodeWithText("订阅已更新").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val image = preview(name)
+            // The right half of this short message has only the snackbar background.
+            assertEquals(expected, image.getPixel(image.width * 3 / 4, text.center.y.toInt()))
+        }
+        checkBar("subscriptions-feedback-dark")
+        val night = expected
+        compose.runOnIdle { data.value = data.value.copy(appearance = light) }
+        checkBar("subscriptions-feedback-light")
+        assertNotEquals(night, expected)
     }
 
     @Test fun subscriptionUpdateAgeUsesWholeMinutesHoursAndDays() {
