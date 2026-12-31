@@ -287,7 +287,7 @@ class DashboardUiTest {
         compose.onNodeWithText(group.name).performClick()
         var current = "按配置排序"
         fun select(label: String, expected: List<String>) {
-            compose.onNodeWithText(current).performClick()
+            compose.onNodeWithContentDescription("选择排序方案").performClick()
             compose.onNode(hasText(current) and isSelected()).assertIsDisplayed()
             compose.onNodeWithText(label).performClick()
             compose.onNode(isPopup()).assertDoesNotExist()
@@ -442,7 +442,7 @@ class DashboardUiTest {
         preview("proxies-wide-dark")
         compose.onNodeWithContentDescription("全部收起").assertDoesNotExist()
         compose.onNodeWithContentDescription("按延迟排序").assertDoesNotExist()
-        compose.onNodeWithText("按配置排序").performClick()
+        compose.onNodeWithContentDescription("选择排序方案").performClick()
         compose.onNode(hasText("按配置排序") and isSelected()).assertIsDisplayed()
         compose.onNodeWithText("延迟降序").performClick()
         compose.onNodeWithText("延迟降序").assertIsDisplayed()

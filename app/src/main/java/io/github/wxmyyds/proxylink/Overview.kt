@@ -91,6 +91,7 @@ internal fun OverviewSection(
 }
 
 @Composable
-internal fun Hint(text: String) {
-    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+internal fun Hint(text: String, modifier: Modifier = Modifier) {
+    Text(modifier = modifier, text = text, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall)
 }

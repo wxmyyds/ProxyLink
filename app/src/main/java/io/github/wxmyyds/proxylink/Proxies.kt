@@ -72,15 +72,35 @@ internal fun Group.orderedChoices(sort: ProxySort, nodes: Map<String, Node>): Li
 @Composable
 private fun ProxySortMenu(sort: ProxySort, modifier: Modifier, onSelect: (ProxySort) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
+    val size = SplitButtonDefaults.MediumContainerHeight
     Box(modifier) {
-        OutlinedButton(
-            onClick = { expanded = true }, modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
-        ) {
-            Text(sort.label, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.width(4.dp))
-            Glyph(R.drawable.ic_right, modifier = Modifier.rotate(if (expanded) -90f else 90f), size = 18.dp)
-        }
+        SplitButtonLayout(
+            leadingButton = {
+                SplitButtonDefaults.LeadingButton(
+                    onClick = { onSelect(ProxySort.CONFIG) },
+                    modifier = Modifier.heightIn(min = size),
+                    shapes = SplitButtonDefaults.leadingButtonShapesFor(size),
+                    contentPadding = SplitButtonDefaults.leadingButtonContentPaddingFor(size),
+                ) {
+                    Text(sort.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            },
+            trailingButton = {
+                SplitButtonDefaults.TrailingButton(
+                    checked = expanded,
+                    onCheckedChange = { expanded = it },
+                    modifier = Modifier.fillMaxHeight().heightIn(min = size).semantics {
+                        contentDescription = "选择排序方案"
+                        stateDescription = sort.label
+                    },
+                    shapes = SplitButtonDefaults.trailingButtonShapesFor(size),
+                    contentPadding = SplitButtonDefaults.trailingButtonContentPaddingFor(size),
+                ) {
+                    Glyph(R.drawable.ic_right,
+                        modifier = Modifier.rotate(if (expanded) -90f else 90f), size = 18.dp)
+                }
+            },
+        )
         ChoiceMenu(expanded, { expanded = false }, ProxySort.entries, sort, ProxySort::label, onSelect)
     }
 }
@@ -128,7 +148,7 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, actions: Dashboa
             ) {
                 Text(if (testing.running) "停止测速 ${testing.completed}/${testing.total}" else "全局测速")
             }
-            ProxySortMenu(browser.sort, Modifier.weight(1f)) { browser.sort = it }
+            ProxySortMenu(browser.sort, Modifier) { browser.sort = it }
         }
         if (testing.total > 0 && !testing.running) {
             val success = testing.total - testing.failed - testing.skipped
