@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import com.materialkolor.PaletteStyle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.unit.dp
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
@@ -104,8 +105,8 @@ class DashboardUiTest {
         memory = 56789012L,
         history = HistoryView(since = 1800000000000L, rows = mapOf("192.0.2.7" to Totals(65, 2843601L, 35710032L),
             "192.0.2.8" to Totals(33, 981020L, 28359292L))),
-        subscriptions = listOf(ProxyProvider("示例订阅", "HTTP", ProviderNodes(12, 9, 1),
-            SubscriptionUsage(42L shl 30, 100L shl 30), updatedAt = 1798761600L, expire = 1893456000L)),
+        subscriptions = listOf(ProxyProvider("示例订阅", "HTTP", SubscriptionUsage(42L shl 30, 100L shl 30),
+            updatedAt = System.currentTimeMillis() / 1_000 - 9_000, expire = 1893456000L)),
         logs = listOf(LogEntry("info", "已读取示例配置", 1000), LogEntry("warning", "示例线路暂不可用", 2000),
             LogEntry("info", "正在检查网络状态", 3000)),
     )
@@ -351,13 +352,19 @@ class DashboardUiTest {
         compose.onNodeWithText("日志").assertDoesNotExist()
         compose.onNodeWithText("订阅").performClick()
         compose.onNodeWithText("示例订阅").assertIsDisplayed()
-        compose.onNodeWithText("剩余流量：58 GiB").assertIsDisplayed()
         assertNull(actions.feed)
-        compose.onNodeWithText("机场订阅用量").assertDoesNotExist()
         compose.onNodeWithText("HTTP").assertIsDisplayed()
-        compose.onNodeWithText("可用节点 9/12").assertIsDisplayed()
-        compose.onNodeWithText("更新于：", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("到期时间：", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("可用节点", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("节点状态", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("流量额度").assertDoesNotExist()
+        compose.onNodeWithText("GiB", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("42%").assertDoesNotExist()
+        val expiry = compose.onNodeWithText("到期时间：", substring = true).getUnclippedBoundsInRoot()
+        val updated = compose.onNodeWithText("更新于：2 小时前").getUnclippedBoundsInRoot()
+        assertTrue(expiry.right <= updated.left && expiry.top == updated.top)
+        compose.onNodeWithContentDescription("流量使用进度").assertIsDisplayed()
+            .assertRangeInfoEquals(ProgressBarRangeInfo(.42f, 0f..1f))
+            .assert(hasStateDescription("已用 42 GiB / 100 GiB（42%），剩余 58 GiB"))
         compose.onNodeWithContentDescription("添加订阅").assertIsDisplayed().assertIsNotEnabled()
         preview("subscriptions")
         compose.onNodeWithText("设置").performClick()
@@ -782,8 +789,7 @@ class DashboardUiTest {
         list.performScrollToIndex(1)
         compose.onNodeWithText("网络布局").assertDoesNotExist()
         compose.onNodeWithText("机场订阅用量").assertDoesNotExist()
-        compose.onNodeWithText("42%").assertDoesNotExist()
-        compose.onNodeWithText("剩余流量：58 GiB").assertDoesNotExist()
+        compose.onNodeWithContentDescription("流量使用进度").assertDoesNotExist()
         compose.onNodeWithText("公共出口").assertDoesNotExist()
         compose.onNodeWithText("IP").assertIsDisplayed()
         compose.onNodeWithText("延迟").assertIsDisplayed()
@@ -918,14 +924,14 @@ class DashboardUiTest {
 
     @Test fun multiProviderSummaryIsOnlyOnSubscriptionsAndExitsRemainMasked() {
         val data = sample.copy(network = measured, subscriptions = sample.subscriptions.orEmpty() +
-            ProxyProvider("示例订阅 2", "HTTP", ProviderNodes(8, 6, 2),
-                SubscriptionUsage(75L shl 30, 100L shl 30), expire = 0L))
+            ProxyProvider("示例订阅 2", "HTTP", SubscriptionUsage(75L shl 30, 100L shl 30),
+                updatedAt = System.currentTimeMillis() / 1_000 - 330, expire = 0L))
         compose.setContent { ProxyLinkTheme(dark) { DashboardScreen(data, actions) } }
         val list = compose.onNodeWithTag("overview")
         list.performScrollToIndex(1)
         compose.onNodeWithText("机场订阅用量").assertDoesNotExist()
-        compose.onNodeWithText("58.5%").assertDoesNotExist()
-        compose.onNodeWithText("剩余流量：83 GiB").assertDoesNotExist()
+        compose.onNodeWithText("已知额度合计").assertDoesNotExist()
+        compose.onNodeWithContentDescription("流量使用进度").assertDoesNotExist()
         compose.onNodeWithText("示例订阅").assertDoesNotExist()
         compose.onNodeWithText("示例订阅 2").assertDoesNotExist()
         compose.onNodeWithText("新加坡").assertIsDisplayed()
@@ -948,21 +954,50 @@ class DashboardUiTest {
         compose.onNodeWithText("到期时间：不限时").assertIsDisplayed()
         preview("subscriptions-dark")
         compose.onNodeWithTag("subscriptions").performScrollToIndex(2)
-        compose.onNodeWithText("58.5%").assertIsDisplayed()
-        compose.onNodeWithText("剩余流量：83 GiB").assertIsDisplayed()
-        compose.onNodeWithText("机场订阅用量").assertDoesNotExist()
+        compose.onNodeWithText("已知额度合计").assertIsDisplayed()
+        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(.585f, 0f..1f))).assertIsDisplayed()
+            .assert(hasStateDescription("已用 117 GiB / 200 GiB（58.5%），剩余 83 GiB"))
+        compose.onNodeWithText("58.5%").assertDoesNotExist()
+        compose.onNodeWithText("GiB", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun subscriptionUpdateAgeUsesWholeMinutesHoursAndDays() {
+        val now = 1_800_000_000L
+        assertNull(relativeUpdateTime(now + 1, now))
+        assertEquals("刚刚", relativeUpdateTime(now - 59, now))
+        assertEquals("1 分钟前", relativeUpdateTime(now - 60, now))
+        assertEquals("59 分钟前", relativeUpdateTime(now - 3_599, now))
+        assertEquals("1 小时前", relativeUpdateTime(now - 3_600, now))
+        assertEquals("23 小时前", relativeUpdateTime(now - 86_399, now))
+        assertEquals("1 天前", relativeUpdateTime(now - 86_400, now))
+    }
+
+    @Test fun subscriptionProgressSkipsMissingLimitsAndCapsOnlyTheBarOnOverrun() {
+        val cards = listOf(ProxyProvider("本地示例"),
+            ProxyProvider("无总量", usage = SubscriptionUsage(9, null)),
+            ProxyProvider("超额", usage = SubscriptionUsage(9, 8)))
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample.copy(subscriptions = cards), actions) } }
+        compose.onNodeWithText("订阅").performClick()
+        compose.onNodeWithText("本地示例").assertIsDisplayed()
+        compose.onNodeWithText("无总量").assertIsDisplayed()
+        compose.onNodeWithText("未提供额度信息").assertDoesNotExist()
+        compose.onNodeWithText("已用流量", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("更新于", substring = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("流量使用进度").assertIsDisplayed()
+            .assertRangeInfoEquals(ProgressBarRangeInfo(1f, 0f..1f))
+            .assert(hasStateDescription("已用 9 B / 8 B（112.5%），剩余 0 B"))
     }
 
     @Test fun subscriptionFabShrinksOnScrollAndReexpandsAtTheTop() {
         val cards = List(8) { index ->
-            if (index == 0) ProxyProvider("本地示例", "File", ProviderNodes(0, 0, 0))
+            if (index == 0) ProxyProvider("本地示例", "File")
             else sample.subscriptions!!.single().copy(name = "订阅 $index")
         }
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample.copy(subscriptions = cards), actions) } }
         compose.onNodeWithContentDescription("添加订阅").assertDoesNotExist()
         compose.onNodeWithText("订阅").performClick()
         compose.onNodeWithText("本地示例").assertIsDisplayed()
-        compose.onNodeWithText("可用节点 0/0").assertIsDisplayed()
+        compose.onNodeWithText("FILE").assertIsDisplayed()
         val list = compose.onNodeWithTag("subscriptions")
         val button = compose.onNodeWithContentDescription("添加订阅")
         val expanded = button.assertIsNotEnabled().getUnclippedBoundsInRoot()
@@ -1013,7 +1048,7 @@ class DashboardUiTest {
         compose.onNodeWithText("订阅").performClick()
         compose.onNodeWithText("已知额度合计").assertDoesNotExist()
         compose.onNodeWithText("大额度").assertIsDisplayed()
-        compose.onNodeWithText("42%").assertIsDisplayed()
+        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(.42f, 0f..1f))).assertIsDisplayed()
     }
 
     @Test fun missingMetricsAndZeroConnectionsAreDistinct() {

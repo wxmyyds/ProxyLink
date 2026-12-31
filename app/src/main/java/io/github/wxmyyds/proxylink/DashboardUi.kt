@@ -144,7 +144,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                                 }
                                 current == Page.HOME -> Overview(state, overviewScroll, actions)
                                 current == Page.PROXIES -> ProxyPage(state, proxies, actions)
-                                else -> SubscriptionsPage(state, subscriptionScroll)
+                                else -> SubscriptionsPage(state, subscriptionScroll, active = current == page)
                             }
                         }
                     }

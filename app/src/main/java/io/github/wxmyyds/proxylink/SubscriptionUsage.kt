@@ -8,14 +8,9 @@ import org.json.JSONObject
 
 internal data class Providers(val nodes: Map<String, Node>, val subscriptions: List<ProxyProvider>)
 
-internal data class ProviderNodes(val total: Int, val available: Int, val failed: Int) {
-    val untested get() = total - available - failed
-}
-
 internal data class ProxyProvider(
     val name: String,
     val vehicle: String? = null,
-    val nodes: ProviderNodes? = null,
     val usage: SubscriptionUsage? = null,
     val updatedAt: Long? = null,
     val expire: Long? = null,
@@ -27,7 +22,7 @@ private const val LAST_SECOND = 253402300799L
 internal fun safeProviderName(name: String) = name.isNotBlank() && "://" !in name && '?' !in name &&
     name.none(Char::isISOControl)
 
-internal fun proxyProvider(label: String, provider: JSONObject, nodes: ProviderNodes?, index: Int): ProxyProvider {
+internal fun proxyProvider(label: String, provider: JSONObject, index: Int): ProxyProvider {
     val name = label.takeIf(::safeProviderName)?.take(80) ?: "订阅 $index"
     val vehicle = when (val type = provider.optString("vehicleType")) {
         "HTTP", "File", "Inline" -> type
@@ -40,7 +35,7 @@ internal fun proxyProvider(label: String, provider: JSONObject, nodes: ProviderN
     val info = provider.optJSONObject("subscriptionInfo")
     val usage = subscriptionUsage(info)
     val expire = info?.optLong("Expire", -1)?.takeIf { it in 1..LAST_SECOND || (it == 0L && usage != null) }
-    return ProxyProvider(name, vehicle, nodes, usage, updated, expire)
+    return ProxyProvider(name, vehicle, usage, updated, expire)
 }
 
 internal data class SubscriptionUsage(

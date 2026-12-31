@@ -243,8 +243,7 @@ class ControllerTest {
         val providers = api.providers()
         val nodes = providers.nodes
         val source = providers.subscriptions.single()
-        assertEquals(ProxyProvider("source", "HTTP", ProviderNodes(3, 1, 1)), source)
-        assertEquals(1, source.nodes!!.untested)
+        assertEquals(ProxyProvider("source", "HTTP"), source)
         assertEquals("/providers/proxies", server.takeRequest().path)
         assertTrue(nodes.getValue("a").unavailable)
         assertNull(nodes.getValue("c").delayMs)
@@ -292,12 +291,11 @@ class ControllerTest {
         assertEquals(SubscriptionUsage(3, null), cards[1].usage)
         assertNull(cards[1].usage?.percentage)
         assertEquals(0L, cards[1].expire)
-        assertNull(cards[2].nodes)
         assertEquals(1704067200L, cards[2].updatedAt)
         assertEquals(2000000000L, cards[2].expire)
         assertEquals(5368709120L, cards[2].usage?.used)
         assertEquals(5368709120L, cards[2].usage?.remaining)
-        assertEquals(ProxyProvider("static", "File", ProviderNodes(0, 0, 0)), cards.last())
+        assertEquals(ProxyProvider("static", "File"), cards.last())
         assertFalse(result.toString().contains("example.invalid"))
         assertEquals(1, server.requestCount)
     }

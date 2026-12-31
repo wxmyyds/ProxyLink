@@ -188,26 +188,17 @@ internal class Controller(private val secret: String, port: Int) {
             val vehicle = provider.optString("vehicleType")
             val label = (provider.opt("name") as? String) ?: key
             if (vehicle == "Compatible" || label == "default") continue
-            val proxies = provider.optJSONArray("proxies")
-            val counts = proxies?.let {
-                var available = 0
-                var failed = 0
-                for (i in 0 until it.length()) {
-                    val proxy = it.optJSONObject(i) ?: continue
-                    val metadata = node(proxy)
-                    when {
-                        metadata.unavailable -> failed++
-                        metadata.available -> available++
-                    }
-                    val name = proxy.optString("name")
-                    // Group membership contains names only. Never pick a provider by iteration order.
-                    if (name.isEmpty()) continue
-                    if (!seen.add(name)) nodes.remove(name)
-                    else if (safeProviderName(key) && validProxyName(key)) nodes[name] = metadata.copy(provider = key)
-                }
-                ProviderNodes(it.length(), available, failed)
+            subscriptions += proxyProvider(label, provider, subscriptions.size + 1)
+            val proxies = provider.optJSONArray("proxies") ?: continue
+            val validSource = safeProviderName(key) && validProxyName(key)
+            for (i in 0 until proxies.length()) {
+                val proxy = proxies.optJSONObject(i) ?: continue
+                val name = proxy.optString("name")
+                // Group membership contains names only. Never pick a provider by iteration order.
+                if (name.isEmpty()) continue
+                if (!seen.add(name)) nodes.remove(name)
+                else if (validSource) nodes[name] = node(proxy).copy(provider = key)
             }
-            subscriptions += proxyProvider(label, provider, counts, subscriptions.size + 1)
         }
         Providers(nodes, subscriptions)
     }

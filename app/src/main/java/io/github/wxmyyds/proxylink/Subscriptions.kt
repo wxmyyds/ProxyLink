@@ -9,8 +9,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -21,18 +20,46 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
-private val updateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+internal fun relativeUpdateTime(updatedAt: Long, now: Long): String? {
+    val seconds = now - updatedAt
+    return when {
+        seconds < 0 -> null
+        seconds < 60 -> "刚刚"
+        seconds < 3_600 -> "${seconds / 60} 分钟前"
+        seconds < 86_400 -> "${seconds / 3_600} 小时前"
+        else -> "${seconds / 86_400} 天前"
+    }
+}
 
 @Composable
-internal fun SubscriptionsPage(state: Dashboard, scroll: LazyListState) {
+internal fun SubscriptionsPage(state: Dashboard, scroll: LazyListState, active: Boolean) {
     val subscriptions = state.subscriptions
+    // One foreground clock for the whole list. Never refresh the controller to age a label.
+    var now by remember { mutableLongStateOf(System.currentTimeMillis() / 1_000) }
+    if (active && subscriptions?.any { it.updatedAt != null } == true) {
+        val scope = rememberCoroutineScope()
+        LifecycleStartEffect(Unit) {
+            val clock = scope.launch {
+                while (isActive) {
+                    now = System.currentTimeMillis() / 1_000
+                    delay(60_000)
+                }
+            }
+            onStopOrDispose { clock.cancel() }
+        }
+    }
     val total = remember(subscriptions) { subscriptions?.mapNotNull { it.usage }?.quotaSummary() }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -50,7 +77,7 @@ internal fun SubscriptionsPage(state: Dashboard, scroll: LazyListState) {
                     itemsIndexed(subscriptions, key = { index, provider ->
                         "provider:$index:${provider.name}"
                     }) { _, provider ->
-                        ProviderCard(provider)
+                        ProviderCard(provider, now)
                     }
                     if (total != null) item("summary") {
                         QuotaSummary(total)
@@ -73,9 +100,9 @@ internal fun SubscriptionsPage(state: Dashboard, scroll: LazyListState) {
 
 // Read-only adaptation of zashboard's ProxyProvider card. All metadata comes from the same snapshot.
 @Composable
-private fun ProviderCard(provider: ProxyProvider) {
+private fun ProviderCard(provider: ProxyProvider, now: Long) {
     val colors = MaterialTheme.colorScheme
-    val zone = ZoneId.systemDefault()
+    val updated = provider.updatedAt?.let { relativeUpdateTime(it, now) }
     Surface(
         Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
         color = colors.surfaceBright,
@@ -104,95 +131,41 @@ private fun ProviderCard(provider: ProxyProvider) {
                         color = colors.onSecondaryContainer, style = MaterialTheme.typography.labelMedium)
                 }
             }
-            if (provider.expire != null || provider.updatedAt != null) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    provider.updatedAt?.let {
-                        Hint("更新于：${updateFormat.format(Instant.ofEpochSecond(it).atZone(zone))}",
-                            Modifier.weight(1f))
-                    }
+            if (provider.expire != null || updated != null) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     provider.expire?.let {
                         val date = if (it == 0L) "不限时"
-                        else Instant.ofEpochSecond(it).atZone(zone).toLocalDate().toString()
-                        Hint("到期时间：$date", Modifier.weight(1f))
+                        else Instant.ofEpochSecond(it).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+                        Hint("到期时间：$date")
                     }
+                    if (updated != null) Hint("更新于：$updated")
                 }
             }
-            HorizontalDivider(color = colors.outlineVariant)
-            QuotaBlock(provider.usage)
-            provider.nodes?.let { NodeSummary(it) } ?: MissingNodes()
+            provider.usage?.let { QuotaProgress(it) }
         }
     }
 }
 
 @Composable
-private fun MissingNodes() {
-    Text("节点状态暂不可用", color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.bodySmall)
-}
-
-@Composable
-private fun QuotaBlock(usage: SubscriptionUsage?) {
-    if (usage == null) {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("流量额度", style = MaterialTheme.typography.labelLarge)
-            Hint("未提供额度信息")
-        }
-        return
-    }
-    val colors = MaterialTheme.colorScheme
-    val percentage = usage.percentage
-    if (percentage == null) {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("流量额度", style = MaterialTheme.typography.labelLarge)
-            Hint("已用流量：${bytes(usage.used, true)}")
-        }
-        return
-    }
+private fun QuotaProgress(usage: SubscriptionUsage) {
+    val percentage = usage.percentage ?: return
     val percent = percentage.toFloat()
+    val colors = MaterialTheme.colorScheme
     val tint = when {
         percent >= 90 -> colors.error
         percent >= 70 -> if (colors.surface.luminance() < .5f) Color(0xFFFFCA80) else Color(0xFF895000)
         else -> colors.primary
     }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("流量额度", style = MaterialTheme.typography.labelLarge)
-                Text("${bytes(usage.used, true)} / ${bytes(usage.total, true)}",
-                    style = MaterialTheme.typography.titleMedium)
-            }
-            Text("${percentage.toPlainString()}%", color = tint,
-                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        }
-        LinearProgressIndicator(progress = { (percent / 100).coerceIn(0f, 1f) },
-            Modifier.fillMaxWidth().height(6.dp), color = tint, trackColor = colors.outlineVariant)
-        Hint("剩余流量：${bytes(usage.remaining, true)}")
-    }
-}
-
-@Composable
-private fun NodeSummary(nodes: ProviderNodes) {
-    val colors = MaterialTheme.colorScheme
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("可用节点 ${nodes.available}/${nodes.total}", Modifier.weight(1f),
-                style = MaterialTheme.typography.labelLarge)
-            val other = listOfNotNull(
-                if (nodes.failed > 0) "${nodes.failed} 不可用" else null,
-                if (nodes.untested > 0) "${nodes.untested} 未测" else null,
-            )
-            if (other.isNotEmpty()) Hint(other.joinToString(" · "))
-        }
-        if (nodes.total > 0) Row(Modifier.fillMaxWidth().height(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            if (nodes.available > 0) Spacer(Modifier.weight(nodes.available.toFloat()).fillMaxHeight()
-                .background(colors.primary, CircleShape))
-            if (nodes.failed > 0) Spacer(Modifier.weight(nodes.failed.toFloat()).fillMaxHeight()
-                .background(colors.error, CircleShape))
-            if (nodes.untested > 0) Spacer(Modifier.weight(nodes.untested.toFloat()).fillMaxHeight()
-                .background(colors.outlineVariant, CircleShape))
-        }
-    }
+    LinearProgressIndicator(
+        progress = { (percent / 100).coerceIn(0f, 1f) },
+        modifier = Modifier.fillMaxWidth().height(6.dp).semantics {
+            contentDescription = "流量使用进度"
+            stateDescription = "已用 ${bytes(usage.used, true)} / ${bytes(usage.total, true)}" +
+                "（${percentage.toPlainString()}%），剩余 ${bytes(usage.remaining, true)}"
+        },
+        color = tint, trackColor = colors.outlineVariant,
+    )
 }
 
 @Composable
@@ -203,7 +176,7 @@ private fun QuotaSummary(usage: SubscriptionUsage) {
     ) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("已知额度合计", style = MaterialTheme.typography.titleMedium)
-            QuotaBlock(usage)
+            QuotaProgress(usage)
         }
     }
 }
