@@ -23,7 +23,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 internal class ProxyBrowser(val grid: LazyGridState) {
@@ -50,9 +49,9 @@ private val Group.label: String get() = when (type) {
     else -> type
 }
 
-internal enum class ProxySort(val label: String, val compact: String) {
-    CONFIG("按配置排序", "按配置"), NAME_ASC("名称升序", "名称↑"), NAME_DESC("名称降序", "名称↓"),
-    DELAY_ASC("延迟升序", "延迟↑"), DELAY_DESC("延迟降序", "延迟↓"),
+internal enum class ProxySort(val label: String) {
+    CONFIG("按配置排序"), NAME_ASC("名称升序"), NAME_DESC("名称降序"),
+    DELAY_ASC("延迟升序"), DELAY_DESC("延迟降序"),
 }
 
 internal fun Group.orderedChoices(sort: ProxySort, nodes: Map<String, Node>): List<String> = when (sort) {
@@ -72,21 +71,19 @@ internal fun Group.orderedChoices(sort: ProxySort, nodes: Map<String, Node>): Li
 }
 
 @Composable
-private fun ProxySortMenu(sort: ProxySort, leadingWidth: Dp, onSelect: (ProxySort) -> Unit) {
+private fun ProxySortMenu(sort: ProxySort, onSelect: (ProxySort) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    val compact = leadingWidth < 80.dp * LocalDensity.current.fontScale
     Box {
         SplitButtonLayout(
             leadingButton = {
                 SplitButtonDefaults.LeadingButton(
                     onClick = { onSelect(ProxySort.CONFIG) },
-                    modifier = Modifier.width(leadingWidth).semantics {
+                    modifier = Modifier.widthIn(min = 100.dp).semantics {
                         contentDescription = "恢复配置顺序"
                         stateDescription = sort.label
                     },
-                    contentPadding = PaddingValues(horizontal = 4.dp),
                 ) {
-                    Text(if (compact) sort.compact else sort.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(sort.label, maxLines = 1)
                 }
             },
             trailingButton = {
@@ -138,25 +135,20 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, actions: Dashboa
             return@Column
         }
         Spacer(Modifier.height(6.dp))
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val gap = 8.dp
-            // SplitButtonLayout measures its leading part first, so reserve the arrow before sizing it.
-            val leadingWidth = ((maxWidth - gap) / 3f - SplitButtonDefaults.Spacing - 48.dp)
-                .coerceAtLeast(44.dp * LocalDensity.current.fontScale.coerceAtLeast(1f) + 8.dp)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(gap)) {
-                FilledTonalButton(
-                    onClick = {
-                        if (testing.running) actions.stopProxyTests() else actions.testProxies(ProxyTarget.All)
-                    },
-                    enabled = !state.busy && groups.any { it.choices.isNotEmpty() },
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                ) {
-                    Text(if (testing.running) "停止测速 ${testing.completed}/${testing.total}" else "全局测速")
-                }
-                ProxySortMenu(browser.sort, leadingWidth) { browser.sort = it }
+        // Measure the complete split button first. Speed takes the rest, or its own line at large font scales.
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            FilledTonalButton(
+                onClick = {
+                    if (testing.running) actions.stopProxyTests() else actions.testProxies(ProxyTarget.All)
+                },
+                enabled = !state.busy && groups.any { it.choices.isNotEmpty() },
+                modifier = Modifier.weight(1f).widthIn(min = 112.dp * LocalDensity.current.fontScale),
+                contentPadding = PaddingValues(horizontal = 8.dp),
+            ) {
+                Text(if (testing.running) "停止测速 ${testing.completed}/${testing.total}" else "全局测速")
             }
+            ProxySortMenu(browser.sort) { browser.sort = it }
         }
         if (testing.total > 0 && !testing.running) {
             val success = testing.total - testing.failed - testing.skipped

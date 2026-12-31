@@ -246,8 +246,9 @@ class DashboardUiTest {
         val speed = compose.onNodeWithText("全局测速").getUnclippedBoundsInRoot()
         val reset = compose.onNodeWithContentDescription("恢复配置顺序").getUnclippedBoundsInRoot()
         val arrow = compose.onNodeWithContentDescription("选择排序方案").getUnclippedBoundsInRoot()
-        val splitWidth = arrow.right - reset.left
-        assertTrue(speed.right - speed.left in (splitWidth * 2f - 2.dp)..(splitWidth * 2f + 2.dp))
+        val caption = compose.onNodeWithText("按配置排序", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(caption.left - reset.left >= 12.dp && reset.right - caption.right >= 10.dp)
+        assertTrue(speed.right < reset.left && speed.right - speed.left > arrow.right - reset.left)
         assertTrue(speed.bottom - speed.top <= 48.dp)
         assertEquals(40.dp, reset.bottom - reset.top)
         assertEquals(reset.top, arrow.top)
@@ -265,6 +266,32 @@ class DashboardUiTest {
         assertNull(actions.chosen)
         assertEquals(listOf(ProxyTarget.All, ProxyTarget.Members(sample.groups.first()),
             ProxyTarget.Single(nodes[1]), ProxyTarget.Single(nodes[0])), actions.proxyTargets)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h720dp-port-xhdpi")
+    fun narrowPhoneKeepsTheFullSortLabelAndDoesNotCrowdTheSubscriptionHeader() {
+        val longName = "示例订阅名称较长时依然保留类型与更新入口"
+        val card = sample.subscriptions!!.single().copy(name = longName)
+        val data = sample.copy(subscriptions = listOf(card))
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data, actions) } }
+        compose.onNode(hasText("代理") and hasClickAction()).performClick()
+        val speed = compose.onNodeWithText("全局测速").getUnclippedBoundsInRoot()
+        val reset = compose.onNodeWithText("按配置排序").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val arrow = compose.onNodeWithContentDescription("选择排序方案").getUnclippedBoundsInRoot()
+        assertTrue(speed.right < reset.left && speed.bottom > reset.top)
+        assertTrue(reset.right - reset.left >= 96.dp && arrow.right - arrow.left >= 48.dp)
+        preview("proxies-compact")
+        compose.onNodeWithContentDescription("选择排序方案").performClick()
+        compose.onNodeWithText("延迟升序").performClick()
+        compose.onNodeWithText("延迟升序").assertIsDisplayed()
+        compose.onNodeWithText("订阅").performClick()
+        val name = compose.onNodeWithText(longName).getUnclippedBoundsInRoot()
+        val type = compose.onNodeWithTag("subscription-type").getUnclippedBoundsInRoot()
+        val update = compose.onNodeWithContentDescription("更新订阅 $longName").getUnclippedBoundsInRoot()
+        assertTrue(name.right < type.left && type.right < update.left)
+        compose.onNodeWithText("2 小时前").assertIsDisplayed()
+        compose.onNodeWithText("42%").assertIsDisplayed()
+        preview("subscriptions-compact")
     }
 
     @Test fun proxyHeaderCountsLiveResultsAndUnknownOrFailedDelaysAreStillButtons() {
@@ -304,6 +331,7 @@ class DashboardUiTest {
             compose.onNodeWithText(label).performClick()
             compose.onNode(isPopup()).assertDoesNotExist()
             current = label
+            compose.onNodeWithText(label).assertIsDisplayed()
             val position = group.choices.associateWith { compose.onNodeWithText(it).getUnclippedBoundsInRoot() }
             assertEquals(expected, group.choices.sortedWith(compareBy({ position.getValue(it).top },
                 { position.getValue(it).left })))
@@ -380,9 +408,11 @@ class DashboardUiTest {
         val percent = compose.onNodeWithText("42%").assertIsDisplayed().getUnclippedBoundsInRoot()
         val bar = compose.onNodeWithContentDescription("流量使用进度").getUnclippedBoundsInRoot()
         assertTrue(bar.right < percent.left)
-        val expiry = compose.onNodeWithText("到期时间：", substring = true).getUnclippedBoundsInRoot()
-        val updated = compose.onNodeWithText("更新于：2 小时前").getUnclippedBoundsInRoot()
-        assertTrue(expiry.right <= updated.left && expiry.top == updated.top)
+        val expiry = compose.onNodeWithText("到期时间").getUnclippedBoundsInRoot()
+        val updated = compose.onNode(hasText("更新于") and hasText("2 小时前")).getUnclippedBoundsInRoot()
+        assertTrue(expiry.right < updated.left && expiry.top == updated.top)
+        assertTrue(expiry.top - providerName.bottom >= 16.dp)
+        assertTrue(percent.top - updated.bottom >= 16.dp)
         compose.onNodeWithContentDescription("流量使用进度").assertIsDisplayed()
             .assertRangeInfoEquals(ProgressBarRangeInfo(.42f, 0f..1f))
             .assert(hasStateDescription("已用 42 GiB / 100 GiB（42%），剩余 58 GiB"))
@@ -972,7 +1002,7 @@ class DashboardUiTest {
         compose.onNodeWithText("订阅").performClick()
         compose.onNodeWithText("示例订阅").assertIsDisplayed()
         compose.onNodeWithText("示例订阅 2").assertIsDisplayed()
-        compose.onNodeWithText("到期时间：不限时").assertIsDisplayed()
+        compose.onNode(hasText("到期时间") and hasText("不限时")).assertIsDisplayed()
         preview("subscriptions-dark")
         compose.onNodeWithTag("subscriptions").performScrollToIndex(2)
         compose.onNodeWithText("已知额度合计").assertIsDisplayed()
