@@ -112,7 +112,7 @@ internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actio
             } else {
                 // One horizontal scroll container keeps the header and all visible rows aligned.
                 val tableWidth = 48.dp + options.columns.sumOf { it.columnWidth }.dp
-                val content = if (table) Modifier.horizontalScroll(horizontal).width(maxOf(maxWidth, tableWidth))
+                val content = if (table) Modifier.horizontalScroll(horizontal).width(maxOf(this@BoxWithConstraints.maxWidth, tableWidth))
                     else Modifier.fillMaxWidth()
                 Column(content.weight(1f)) {
                     if (table) ConnectionTableHeader(options, browser::update)

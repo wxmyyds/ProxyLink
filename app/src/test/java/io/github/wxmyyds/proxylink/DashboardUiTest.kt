@@ -1032,6 +1032,85 @@ class DashboardUiTest {
         assertNull(actions.feed)
     }
 
+    private fun connectionSample(): ConnectionSnapshot {
+        fun row(id: String, host: String, closed: Boolean = false) = ConnectionRow(id,
+            Connection("192.0.2.1", host, "demo", "线路 A", "默认线路", Totals(1, 2400, 91000),
+                type = "Tun", network = "tcp", destinationPort = "443", rule = "Match"),
+            1000L, ended = if (closed) 4000L else null, downRate = 1024L, upRate = 500L)
+        return ConnectionSnapshot(listOf(row("one", "api.example.org"), row("two", "cdn.example.org")),
+            listOf(row("old", "old.example.org", true)), 6000L)
+    }
+
+    @Test fun connectionsAreIndependentOfTheReadOnlyGaugeAndOnlyCloseConfirmedMatches() {
+        val original = connectionSample()
+        val data = mutableStateOf(sample.copy(connections = original))
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
+        compose.onNodeWithText("活动连接").assertHasNoClickAction()
+        compose.onNodeWithText("订阅").assertDoesNotExist()
+        compose.onNodeWithText("连接").performClick()
+        compose.onNodeWithText("api.example.org:443").assertIsDisplayed()
+        compose.onNodeWithText("old.example.org:443").assertDoesNotExist()
+        preview("connections")
+        compose.onNodeWithContentDescription("暂停显示连接").performClick()
+        compose.runOnIdle { data.value = sample.copy(connections = original.copy(active = original.active.take(1))) }
+        compose.onNodeWithText("cdn.example.org:443").assertIsDisplayed()
+        compose.onNodeWithContentDescription("继续显示连接").performClick()
+        compose.onNodeWithText("cdn.example.org:443").assertDoesNotExist()
+        compose.onNodeWithText("已关闭").performClick()
+        compose.onNodeWithText("old.example.org:443").assertIsDisplayed()
+        compose.onNodeWithContentDescription("断开筛选结果").assertIsNotEnabled()
+        compose.onNodeWithText("全部").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("api 443")
+        compose.onNodeWithText("old.example.org:443").assertDoesNotExist()
+        compose.onNodeWithContentDescription("断开筛选结果").performClick()
+        compose.onNodeWithText("取消").performClick()
+        assertNull(actions.closing)
+        compose.onNodeWithContentDescription("断开 api.example.org:443").performClick()
+        compose.onNodeWithText("确认断开").performClick()
+        assertEquals(setOf("one"), actions.closing)
+        assertNull(actions.feed)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w960dp-h800dp-land-mdpi")
+    fun wideConnectionTableSupportsOrderingAndDetail() {
+        compose.setContent { ProxyLinkTheme(dark) { DashboardScreen(sample.copy(connections = connectionSample()), actions) } }
+        compose.onNodeWithText("连接").performClick()
+        compose.onNodeWithText("主机 ↑").performClick()
+        compose.onNodeWithText("主机 ↓").assertIsDisplayed()
+        preview("connections-wide-dark")
+        compose.onNodeWithText("api.example.org:443").performClick()
+        compose.onNodeWithText("连接 ID").assertIsDisplayed()
+        compose.onNodeWithText("数据").performClick()
+        compose.onNodeWithText("metadata", substring = true).assertExists()
+    }
+
+    @Test fun logLongPressAndRawSelectionKeepTheDisplayedSnapshot() {
+        val data = mutableStateOf(sample)
+        compose.setContent { ProxyLinkTheme(dark) { DashboardScreen(data.value, actions) } }
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("日志").performScrollTo().performClick()
+        val clipboard = checkNotNull(compose.activity.getSystemService(android.content.ClipboardManager::class.java))
+        compose.onNodeWithText("示例线路暂不可用").performTouchInput { longClick() }
+        compose.runOnIdle {
+            val clip = checkNotNull(clipboard.primaryClip)
+            assertTrue(clip.getItemAt(0).text.endsWith("[WARNING] 示例线路暂不可用"))
+            assertTrue(clip.description.extras?.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE) == true)
+        }
+        compose.onNodeWithText("原始视图").performClick().assertIsOn()
+        compose.runOnIdle { data.value = sample.copy(logs = listOf(LogEntry("info", "新记录", 9000))) }
+        compose.onNodeWithTag("raw-logs").assert(hasText("正在检查网络状态", substring = true))
+            .assert(hasText("示例线路暂不可用", substring = true))
+        compose.onNodeWithText("复制筛选结果").performClick()
+        compose.runOnIdle { assertEquals(3, clipboard.primaryClip!!.getItemAt(0).text.lines().size) }
+        compose.onNodeWithContentDescription("导出日志").assertIsEnabled()
+        preview("logs-raw-dark", detail = true)
+        compose.onNodeWithText("原始视图").performClick()
+        compose.onNodeWithText("新记录").assertIsDisplayed()
+        compose.onNodeWithText("错误").performClick()
+        compose.onNodeWithContentDescription("导出日志").assertIsNotEnabled()
+        compose.onNodeWithText("复制筛选结果").assertIsNotEnabled()
+    }
+
     private fun openSubscriptions() {
         compose.onNodeWithText("设置").performClick()
         compose.onNodeWithText("订阅").performScrollTo().assertIsEnabled().performClick()
