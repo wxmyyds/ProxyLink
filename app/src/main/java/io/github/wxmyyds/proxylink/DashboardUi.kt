@@ -173,7 +173,10 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                                     current == Page.HOME -> Overview(state, overviewScroll, actions)
                                     current == Page.PROXIES -> ProxyPage(state, proxies, actions)
                                     else -> CompositionLocalProvider(LocalMessages provides messages) {
-                                        ConnectionsPage(state, browser, actions, active = current == page)
+                                        ConnectionsPage(state, browser, actions, active = current == page) { group ->
+                                            proxies.reveal(state.groups, group)
+                                            navigate(Page.PROXIES)
+                                        }
                                     }
                                 }
                             }

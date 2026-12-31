@@ -121,6 +121,43 @@ class ConnectionRowsTest {
         assertEquals(listOf("done"), before.closed.map { it.id })
     }
 
+    @Test fun onlyContinuousObservationsShareTheSameCloseTarget() {
+        val tracker = ConnectionTracker()
+        fun step(start: Int) = tracker.update(frame("""{"id":"a","start":"1970-01-01T00:00:0${start}Z"}"""))
+        val original = step(1).active.single().target
+        assertTrue(original in step(1).liveTargets)
+        val reused = step(2)
+        assertFalse(original in reused.liveTargets)
+        assertSame(original, reused.closed.single().target)
+        val second = reused.active.single().target
+        tracker.interrupt()
+        assertFalse(second in step(2).liveTargets)
+        tracker.update(frame())
+        assertFalse(second in step(2).liveTargets)
+    }
+
+    @Test fun filtersRespectSourceVisibleFieldsRegexAndNumericOrdering() {
+        val active = ConnectionTracker().update(frame("""{"id":"a","download":99,"chains":["DIRECT"],
+            "metadata":{"host":"api.example.org","sourceIP":"192.0.2.1","process":"reader"}},
+            {"id":"b","download":1000,"metadata":{"host":"cdn.example.org","sourceIP":"192.0.2.2"}},
+            {"id":"c","metadata":{"host":"empty.example.org"}}""")).active
+        val defaults = ConnectionOptions()
+        fun filter(query: String, options: ConnectionOptions = defaults, source: String? = null) =
+            ConnectionFilter(query, source, options, table = false)
+        fun ConnectionFilter.ids() = rows(active, 1).map { it.id }
+        assertEquals(listOf("a"), filter("API reader").ids())
+        assertTrue(filter("reader", defaults.copy(searchAll = false)).ids().isEmpty())
+        assertEquals(listOf("b"), filter(".org", source = "192.0.2.2").ids())
+        assertTrue(filter("^cdn").ids().isEmpty())
+        assertEquals(listOf("b"), filter("^(cdn|api)", defaults.copy(regex = true, hide = true,
+            searchAll = false, cards = listOf(ConnectionField.HOST))).ids())
+        assertTrue(filter("[", defaults.copy(regex = true)).invalid)
+        assertTrue(filter("", defaults.copy(hide = true, exclude = "[")).invalid)
+        val order = defaults.sortBy(ConnectionField.DOWNLOAD)
+        assertEquals(listOf("b", "a", "c"), filter("", order).ids())
+        assertEquals(listOf("a", "b", "c"), filter("", order.sortBy(ConnectionField.DOWNLOAD)).ids())
+    }
+
     @Test fun onlyLatestFiveHundredClosuresSurvive() {
         val tracker = ConnectionTracker()
         val item = Connection("", "", "", "", "", Totals(1, 1, 1))

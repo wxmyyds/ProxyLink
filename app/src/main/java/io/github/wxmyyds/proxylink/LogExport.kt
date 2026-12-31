@@ -22,7 +22,7 @@ internal fun writeLogDocument(resolver: ContentResolver, uri: Uri, snapshot: Str
 }
 
 @Composable
-internal fun LogExportButton(text: String) {
+internal fun rememberLogExport(text: String): (() -> Unit)? {
     val resolver = LocalContext.current.contentResolver
     val messages = LocalMessages.current
     val scope = rememberCoroutineScope()
@@ -49,7 +49,8 @@ internal fun LogExportButton(text: String) {
             messages?.showSnackbar(message)
         }
     }
-    ActionIcon(R.drawable.ic_save, "导出日志", enabled = text.isNotEmpty() && pending == null) {
+    if (text.isEmpty() || pending != null) return null
+    return {
         pending = text
         val time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
         try {

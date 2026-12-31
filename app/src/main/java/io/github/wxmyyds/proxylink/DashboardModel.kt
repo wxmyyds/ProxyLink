@@ -72,7 +72,7 @@ internal interface DashboardActions {
     fun upgrade(target: Update)
     fun observe(feed: Feed?)
     fun clearLogs()
-    fun closeConnections(session: Long, ids: Set<String>)
+    fun closeConnections(session: Long, targets: Set<ConnectionTarget>)
     fun trackConnections(enabled: Boolean)
     fun trackNetwork(enabled: Boolean)
     fun stopNetwork()
@@ -344,17 +344,17 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    override fun closeConnections(session: Long, ids: Set<String>) {
+    override fun closeConnections(session: Long, targets: Set<ConnectionTarget>) {
         val current = state.value
-        if (current.busy || current.session != session || current.version == null || ids.isEmpty()) return
-        val targets = current.connections.active.map { it.id }.filter { it in ids }
-        if (targets.isEmpty()) return
+        if (current.busy || current.session != session || current.version == null || targets.isEmpty()) return
         perform(writing = true) {
             var sent = 0
-            for (id in targets) {
-                if (state.value.connections.time == 0L) break
+            for (target in targets) {
+                val latest = state.value
+                if (latest.session != session || latest.connections.time == 0L) break
+                if (target !in latest.connections.liveTargets) continue
                 try {
-                    controller.closeConnection(id)
+                    controller.closeConnection(target.id)
                     sent++
                 } catch (_: IOException) {
                     return@perform "已提交 $sent 条，后续断开失败，请核对列表"

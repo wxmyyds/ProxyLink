@@ -17,7 +17,13 @@ internal data class ConnectionSnapshot(
     val active: List<ConnectionRow> = emptyList(),
     val closed: List<ConnectionRow> = emptyList(),
     val time: Long = 0,
-)
+) {
+    val liveTargets by lazy { active.mapTo(hashSetOf()) { it.target } }
+}
+
+// Reuse the same token only for uninterrupted observations of this connection.
+// Even if a backend recycles an ID, an old confirmation cannot follow it.
+internal class ConnectionTarget(val id: String)
 
 private const val CLOSED_LIMIT = 500
 
@@ -38,11 +44,11 @@ internal class ConnectionTracker {
         val active = frame.active.mapValues { (id, item) ->
             val last = previous[id]?.takeIf { it.item.start == item.start }
             val started = if (last != null) last.started else startMillis(item.start)
-            ConnectionRow(id, item, started,
+            ConnectionRow(last?.target ?: ConnectionTarget(id), item, started,
                 downRate = rate(last?.item?.bytes?.down, item.bytes.down),
                 upRate = rate(last?.item?.bytes?.up, item.bytes.up))
         }
-        val ended = previous.values.asSequence().filter { it.id !in active }.take(CLOSED_LIMIT)
+        val ended = previous.values.asSequence().filter { active[it.id]?.target !== it.target }.take(CLOSED_LIMIT)
             .map { it.copy(ended = now, downRate = null, upRate = null) }.toList()
         if (ended.isNotEmpty()) closed = ended + closed.take(CLOSED_LIMIT - ended.size)
         previous = active
@@ -59,9 +65,10 @@ private fun startMillis(start: String): Long? {
 }
 
 internal data class ConnectionRow(
-    val id: String, val item: Connection, val started: Long?, val ended: Long? = null,
+    val target: ConnectionTarget, val item: Connection, val started: Long?, val ended: Long? = null,
     val downRate: Long? = null, val upRate: Long? = null,
 ) {
+    val id get() = target.id
     val chains: List<String> get() = item.chains
 
     private val address: String get() = with(item) {
@@ -90,7 +97,7 @@ internal data class ConnectionRow(
             ConnectionField.INBOUND -> inboundUser.ifEmpty { inboundName }.ifEmpty { inboundPort }
             ConnectionField.SOURCE -> source
             ConnectionField.SOURCE_PORT -> sourcePort
-            ConnectionField.DESTINATION -> address
+            ConnectionField.DESTINATION -> address.ifEmpty { host }.ifEmpty { sniffHost }
             ConnectionField.ADDRESS_TYPE -> when {
                 ':' in address -> "IPv6"
                 address.isNotEmpty() && address.all { it.isDigit() || it == '.' } -> "IPv4"

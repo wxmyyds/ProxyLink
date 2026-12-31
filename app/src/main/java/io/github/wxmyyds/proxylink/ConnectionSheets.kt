@@ -5,7 +5,6 @@ package io.github.wxmyyds.proxylink
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
@@ -107,8 +106,8 @@ internal fun ConnectionSettings(browser: ConnectionBrowser, data: List<Connectio
 }
 
 @Composable
-internal fun ConnectionDetail(row: ConnectionRow, time: Long, state: Dashboard, actions: DashboardActions,
-                              clipboard: Clipboard, dismiss: () -> Unit) {
+internal fun ConnectionDetail(row: ConnectionRow, time: Long, state: Dashboard,
+                              clipboard: Clipboard, openGroup: (Group) -> Unit, dismiss: () -> Unit) {
     val tabs = if (row.chains.isEmpty()) listOf("详情", "数据") else listOf("详情", "数据", "代理链")
     var tab by remember(row.id, tabs.size) { mutableIntStateOf(0) }
     val path = row.chains.asReversed()
@@ -137,7 +136,7 @@ internal fun ConnectionDetail(row: ConnectionRow, time: Long, state: Dashboard, 
                                 }
                             }
                             1 -> item {
-                                Hint("仅展示允许的连接字段，已省略敏感信息")
+                                Hint("仅展示部分字段，仍含访问记录，请谨慎分享")
                                 SelectionContainer { Text(row.json(), Modifier.padding(vertical = 12.dp),
                                     style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
                             }
@@ -145,11 +144,10 @@ internal fun ConnectionDetail(row: ConnectionRow, time: Long, state: Dashboard, 
                                 item { Text(path.joinToString(" → "), Modifier.padding(12.dp)) }
                                 if (group != null) {
                                     item { ChoiceRow("策略组", 0, 1, groups.map { it.name }, group.name, { it }) { groupName = it } }
-                                    items(group.choices) { name ->
-                                        NodeTile(name, state.nodes[name], group.current == name, group.manual && !state.busy,
-                                            name in state.proxyTesting.pending, !state.proxyTesting.running && !state.busy,
-                                            Modifier.fillMaxWidth(), { actions.choose(group, name) },
-                                            { actions.testProxies(ProxyTarget.Single(name)) })
+                                    item {
+                                        TextButton(onClick = { dismiss(); openGroup(group) }) {
+                                            Text("在代理页查看策略组")
+                                        }
                                     }
                                 }
                             }

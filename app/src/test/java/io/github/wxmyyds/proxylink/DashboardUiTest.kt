@@ -87,7 +87,9 @@ class DashboardUiTest {
         }
         override fun setAppearance(value: Appearance) { appearance.value = value }
         var closing: Set<String>? = null
-        override fun closeConnections(session: Long, ids: Set<String>) { closing = ids }
+        override fun closeConnections(session: Long, targets: Set<ConnectionTarget>) {
+            closing = targets.mapTo(mutableSetOf()) { it.id }
+        }
         override fun clearLogs() = Unit
     }
 
@@ -1033,7 +1035,7 @@ class DashboardUiTest {
     }
 
     private fun connectionSample(): ConnectionSnapshot {
-        fun row(id: String, host: String, closed: Boolean = false) = ConnectionRow(id,
+        fun row(id: String, host: String, closed: Boolean = false) = ConnectionRow(ConnectionTarget(id),
             Connection("192.0.2.1", host, "demo", "线路 A", "默认线路", Totals(1, 2400, 91000),
                 type = "Tun", network = "tcp", destinationPort = "443", rule = "Match"),
             1000L, ended = if (closed) 4000L else null, downRate = 1024L, upRate = 500L)
@@ -1071,6 +1073,22 @@ class DashboardUiTest {
         assertNull(actions.feed)
     }
 
+    @Test fun batchConfirmationNeverFollowsReusedIdsOrNewArrivals() {
+        val original = connectionSample()
+        val data = mutableStateOf(sample.copy(connections = original))
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
+        compose.onNodeWithText("连接").performClick()
+        compose.onNodeWithContentDescription("断开筛选结果").performClick()
+        compose.onNodeWithText("断开 2 条连接？").assertIsDisplayed()
+        val first = original.active.first()
+        val fresh = listOf(first.copy(downRate = 4096), first.copy(target = ConnectionTarget("two")),
+            first.copy(target = ConnectionTarget("new")))
+        compose.runOnIdle { data.value = sample.copy(connections = original.copy(active = fresh)) }
+        compose.onNodeWithText("断开 1 条连接？").assertIsDisplayed()
+        compose.onNodeWithText("确认断开").performClick()
+        assertEquals(setOf("one"), actions.closing)
+    }
+
     @Test @Config(qualifiers = "zh-rCN-w960dp-h800dp-land-mdpi")
     fun wideConnectionTableSupportsOrderingAndDetail() {
         compose.setContent { ProxyLinkTheme(dark) { DashboardScreen(sample.copy(connections = connectionSample()), actions) } }
@@ -1082,6 +1100,28 @@ class DashboardUiTest {
         compose.onNodeWithText("连接 ID").assertIsDisplayed()
         compose.onNodeWithText("数据").performClick()
         compose.onNodeWithText("metadata", substring = true).assertExists()
+        compose.onNode(hasText("代理链") and hasAnySibling(hasText("数据"))).performClick()
+        compose.onNodeWithText("在代理页查看策略组").performClick()
+        compose.onNodeWithText("默认线路").assertValueEquals("已展开")
+        assertNull(actions.chosen)
+        assertTrue(actions.proxyTargets.isEmpty())
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h720dp-port-xhdpi")
+    fun narrowLogPageKeepsAllActionsAndHandlesDuplicateTimestamps() {
+        val repeated = LogEntry("warn", "同一时刻", 1000)
+        val data = sample.copy(logs = listOf(repeated, repeated, LogEntry("panic", "故障", 1000)))
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data, actions) } }
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("日志").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("导出日志").assertIsDisplayed()
+        compose.onNodeWithText("原始视图").assertIsDisplayed()
+        preview("logs-compact", detail = true)
+        compose.onNodeWithText("警告").performClick()
+        compose.onAllNodesWithText("同一时刻").assertCountEquals(2)
+        compose.onNodeWithText("错误").performClick()
+        compose.onNodeWithText("故障").assertIsDisplayed()
+        compose.onNodeWithText("同一时刻").assertDoesNotExist()
     }
 
     @Test fun logLongPressAndRawSelectionKeepTheDisplayedSnapshot() {

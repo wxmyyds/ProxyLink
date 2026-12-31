@@ -93,6 +93,8 @@ internal fun LogViewer(
     val needle = query.trim()
     val results = remember(source, filter, needle) { source.lines(filter, needle) }
     val text = remember(results) { results.joinToString("\n", transform = LogLine::plainText) }
+    // The filter header can be disposed while the document picker is open.
+    val export = rememberLogExport(text)
     val focus = LocalFocusManager.current
     val clipboard = rememberSensitiveClipboard()
     val scope = rememberCoroutineScope()
@@ -129,7 +131,7 @@ internal fun LogViewer(
                         filter = LogFilter.entries[it]
                         resetPosition()
                     }
-                    LogViewOptions(snapshot != null, source.isNotEmpty(), text, copy) { raw ->
+                    LogViewOptions(snapshot != null, source.isNotEmpty(), text, copy, export) { raw ->
                         snapshot = if (raw) logs else null
                         resetPosition()
                     }
@@ -196,7 +198,7 @@ private fun LogToolbar(
 
 @Composable
 private fun LogViewOptions(
-    raw: Boolean, enabled: Boolean, text: String, copy: (String) -> Unit, change: (Boolean) -> Unit,
+    raw: Boolean, enabled: Boolean, text: String, copy: (String) -> Unit, export: (() -> Unit)?, change: (Boolean) -> Unit,
 ) {
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
         itemVerticalAlignment = Alignment.CenterVertically) {
@@ -210,7 +212,7 @@ private fun LogViewOptions(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { copy(text) }, enabled = text.isNotEmpty()) { Text("复制筛选结果") }
-            LogExportButton(text)
+            ActionIcon(R.drawable.ic_save, "导出日志", enabled = export != null) { export?.invoke() }
         }
     }
 }

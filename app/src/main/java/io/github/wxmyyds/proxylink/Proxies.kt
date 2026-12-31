@@ -29,6 +29,14 @@ internal class ProxyBrowser(val grid: LazyGridState) {
     var sort by mutableStateOf(ProxySort.CONFIG)
     var expanded by mutableStateOf(emptySet<String>())
 
+    fun reveal(groups: List<Group>, group: Group) {
+        val index = groups.indexOf(group)
+        if (index < 0) return
+        expanded = expanded + group.name
+        val preceding = groups.take(index).sumOf { if (it.name in expanded) it.choices.size else 0 }
+        grid.requestScrollToItem(index + preceding)
+    }
+
     fun reset() {
         expanded = emptySet()
         grid.requestScrollToItem(0)
@@ -238,7 +246,7 @@ private fun GroupHeader(
 }
 
 @Composable
-internal fun NodeTile(
+private fun NodeTile(
     name: String, node: Node?, selected: Boolean, enabled: Boolean, testing: Boolean,
     testEnabled: Boolean, modifier: Modifier, onClick: () -> Unit, onTest: () -> Unit,
 ) {

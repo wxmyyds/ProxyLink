@@ -24,14 +24,15 @@ import io.github.wxmyyds.proxylink.ConnectionField.*
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actions: DashboardActions, active: Boolean) {
+internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actions: DashboardActions,
+                             active: Boolean, openGroup: (Group) -> Unit) {
     val snapshot = browser.frozen ?: state.connections
     val options = browser.options
     val tab = browser.tab
     val scroll = browser.scroll
     var settings by remember(browser, active) { mutableStateOf(false) }
     var selected by remember(browser, active) { mutableStateOf<ConnectionRow?>(null) }
-    var closing by remember(browser, active) { mutableStateOf(emptySet<String>()) }
+    var closing by remember(browser, active) { mutableStateOf(emptySet<ConnectionTarget>()) }
     val data = remember(snapshot, tab) {
         when (tab) {
             ConnectionTab.LIVE -> snapshot.active
@@ -46,9 +47,9 @@ internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actio
             ConnectionFilter(browser.query, browser.source, options, table)
         }
         val rows = remember(data, snapshot.time, filter) { filter.rows(data, snapshot.time) }
-        val live = remember(state.connections.active) { state.connections.active.associateBy { it.id } }
-        fun canClose(row: ConnectionRow) = row.ended == null && live[row.id]?.item?.start == row.item.start
-        val targets = rows.filter(::canClose)
+        val live = state.connections.liveTargets
+        fun canClose(row: ConnectionRow) = row.target in live
+        val pending = closing.intersect(live)
         val groups = remember(rows, options.group) {
             options.group?.let { field -> rows.groupBy { it.value(field, snapshot.time) } }
         }
@@ -87,8 +88,8 @@ internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actio
                     if (frozen) "继续显示连接" else "暂停显示连接", enabled = frozen || snapshot.time != 0L) {
                     browser.frozen = if (frozen) null else snapshot
                 }
-                ActionIcon(R.drawable.ic_close, "断开筛选结果", enabled = canWrite && targets.isNotEmpty()) {
-                    closing = targets.mapTo(mutableSetOf()) { it.id }
+                ActionIcon(R.drawable.ic_close, "断开筛选结果", enabled = canWrite && rows.any(::canClose)) {
+                    closing = rows.filter(::canClose).mapTo(mutableSetOf()) { it.target }
                 }
             }
             if (filter.invalid) Hint("正则表达式无效，已忽略无效条件")
@@ -122,7 +123,7 @@ internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actio
                             itemsIndexed(records, contentType = { _, _ -> "connection" }) { index, row ->
                                 ConnectionItem(row, index, records.size, snapshot.time, table, options, filter,
                                     enabled = canWrite && canClose(row), copy = copy,
-                                    open = { selected = row }, close = { closing = setOf(row.id) })
+                                    open = { selected = row }, close = { closing = setOf(row.target) })
                             }
                         }
                         if (groups == null) section(rows) else groups.forEach { (name, records) ->
@@ -141,16 +142,15 @@ internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actio
         }
         if (settings) ConnectionSettings(browser, data, table) { settings = false }
         selected?.let { original ->
-            val current = (snapshot.active + snapshot.closed).find { it.id == original.id && it.item.start == original.item.start }
-            ConnectionDetail(current ?: original, snapshot.time, state, actions, clipboard) { selected = null }
+            val current = (snapshot.active + snapshot.closed).find { it.target === original.target }
+            ConnectionDetail(current ?: original, snapshot.time, state, clipboard, openGroup) { selected = null }
         }
         if (closing.isNotEmpty()) AlertDialog(onDismissRequest = { closing = emptySet() },
-            title = { Text("断开 ${closing.size} 条连接？") },
+            title = { Text(if (pending.isEmpty()) "所选连接已失效" else "断开 ${pending.size} 条连接？") },
             text = { Text("只对确认列表中仍活动的连接提交请求，可能中断正在使用的服务。") },
-            confirmButton = { TextButton(enabled = canWrite, onClick = {
-                val ids = closing
+            confirmButton = { TextButton(enabled = canWrite && pending.isNotEmpty(), onClick = {
                 closing = emptySet()
-                actions.closeConnections(state.session, ids)
+                actions.closeConnections(state.session, pending)
             }) { Text("确认断开") } },
             dismissButton = { TextButton(onClick = { closing = emptySet() }) { Text("取消") } })
     }
