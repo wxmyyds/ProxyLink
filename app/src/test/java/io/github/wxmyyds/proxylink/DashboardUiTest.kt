@@ -450,12 +450,10 @@ class DashboardUiTest {
         compose.onNodeWithContentDescription("添加订阅").assertIsDisplayed().assertIsNotEnabled()
         preview("subscriptions")
         compose.onNodeWithText("设置").performClick()
-        compose.onNodeWithText("管理").assertDoesNotExist()
-        compose.onNodeWithText("个性化").assertIsDisplayed()
         compose.onNodeWithText("主题模式").assertIsEnabled()
-        compose.onNodeWithText("核心版本  v1.0.0").assertIsDisplayed()
-        compose.onNodeWithText("刷新").assertIsEnabled().performClick()
-        assertEquals(1, actions.refreshes)
+        compose.onNodeWithText("127.0.0.1:9090").assertDoesNotExist()
+        compose.onNodeWithText("核心版本  v1.0.0").assertDoesNotExist()
+        compose.onNodeWithText("刷新").assertDoesNotExist()
         compose.onNodeWithTag("controller-port").assertDoesNotExist()
         compose.onNodeWithTag("controller-secret").assertDoesNotExist()
         compose.onNodeWithText("动态取色").assertDoesNotExist()
@@ -463,7 +461,13 @@ class DashboardUiTest {
         compose.onNodeWithText("更新面板").assertDoesNotExist()
         preview("settings")
         val settings = compose.onNodeWithTag("settings")
-        settings.performScrollToIndex(2)
+        compose.onNodeWithText("本机控制器").assertIsEnabled().performClick()
+        compose.onNodeWithText("127.0.0.1:9090").assertIsDisplayed()
+        compose.onNodeWithText("核心版本  v1.0.0").assertIsDisplayed()
+        compose.onNodeWithText("刷新").assertIsEnabled().performClick()
+        assertEquals(1, actions.refreshes)
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        settings.performScrollToIndex(1)
         compose.onNodeWithText("日志").performScrollTo().assertIsEnabled().performClick()
         compose.onNodeWithText("订阅").assertDoesNotExist()
         compose.onNodeWithText("示例线路暂不可用").assertIsDisplayed()
@@ -485,10 +489,7 @@ class DashboardUiTest {
         settings.assertIsDisplayed()
         compose.onNodeWithText("日志").assertIsDisplayed()
         assertNull(actions.feed)
-        assertEquals(1, BuildConfig.VERSION_CODE)
-        assertTrue(BuildConfig.VERSION_NAME.matches(Regex("test-[0-9a-f]{7}")))
-        settings.performScrollToIndex(3)
-        compose.onNodeWithText(BuildConfig.VERSION_NAME).assertIsDisplayed()
+        settings.performScrollToIndex(0)
         compose.onNodeWithText("在线更新").performScrollTo().performClick()
         compose.onNodeWithText("订阅").assertDoesNotExist()
         compose.onNodeWithText("更新面板").assertIsEnabled()
@@ -504,23 +505,51 @@ class DashboardUiTest {
         assertEquals(Update.PANEL, actions.update)
     }
 
+    @Test fun settingsGroupCoreGeneralAndOtherWithOfflineClientInfo() {
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(Dashboard(), actions) } }
+        compose.onNodeWithText("设置").performClick()
+        val labels = listOf("核心", "本机控制器", "在线更新", "通用", "主题模式", "界面配色", "概览", "日志", "其他", "关于")
+        val rows = labels.map { label ->
+            compose.onNode(hasText(label) and hasAnyAncestor(hasTestTag("settings")))
+                .assertIsDisplayed().getUnclippedBoundsInRoot()
+        }
+        for ((above, below) in rows.zipWithNext()) assertTrue(above.top < below.top)
+        for (removed in listOf("个性化", "功能与维护", "端口与密钥", BuildConfig.VERSION_NAME)) {
+            compose.onNodeWithText(removed).assertDoesNotExist()
+        }
+        compose.onNodeWithText("关于").assertIsEnabled().performClick()
+        compose.onNodeWithText("订阅").assertDoesNotExist()
+        compose.onNodeWithText("ProxyLink").assertIsDisplayed()
+        assertEquals(1, BuildConfig.VERSION_CODE)
+        assertTrue(BuildConfig.VERSION_NAME.matches(Regex("test-[0-9a-f]{7}")))
+        compose.onNodeWithText(BuildConfig.VERSION_NAME).assertIsDisplayed()
+        compose.onNodeWithText("MIT License").assertIsDisplayed()
+        preview("settings-about")
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("关于").assertIsDisplayed().assertIsEnabled()
+        assertNull(actions.feed)
+        assertEquals(0, actions.refreshes)
+        assertNull(actions.connectedPort)
+    }
+
     @Test @Config(qualifiers = "zh-rCN-w320dp-h720dp-port-xhdpi")
     fun offlineSettingsAllowConnectionEditingButNotRemoteActions() {
         val data = mutableStateOf(Dashboard(message = "无法连接本机控制器"))
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
         compose.onNodeWithText("设置").performClick()
         val settings = compose.onNodeWithTag("settings")
-        compose.onNodeWithText("重试").assertIsEnabled().performClick()
-        assertEquals(1, actions.refreshes)
+        compose.onNodeWithText("重试").assertDoesNotExist()
+        compose.onNodeWithText("在线更新").assertIsNotEnabled()
         compose.onNodeWithText("界面配色").assertIsEnabled()
         preview("settings-compact")
-        settings.performScrollToIndex(2)
-        compose.onNodeWithText("在线更新").assertIsNotEnabled()
+        settings.performScrollToIndex(1)
         compose.onNodeWithText("日志").assertIsNotEnabled()
         compose.onNode(hasText("概览") and hasAnyAncestor(hasTestTag("settings"))).assertIsNotEnabled()
         settings.performScrollToIndex(0)
-        compose.onNodeWithText("端口与密钥").performClick()
+        compose.onNodeWithText("本机控制器").assertIsEnabled().performClick()
         compose.onNodeWithText("订阅").assertDoesNotExist()
+        compose.onNodeWithText("重试").assertIsEnabled().performClick()
+        assertEquals(1, actions.refreshes)
         compose.onNodeWithTag("controller-port").performTextReplacement("9092")
         compose.onNodeWithTag("controller-secret").performTextInput("a b")
         compose.onNode(isDialog()).assertDoesNotExist()
@@ -538,9 +567,14 @@ class DashboardUiTest {
         compose.onNodeWithText("连接").performScrollTo().performClick()
         assertEquals(9093, actions.connectedPort)
         assertFalse(actions.usedKey)
-        compose.runOnIdle { data.value = sample.copy(session = 1, port = 9093) }
-        settings.assertIsDisplayed()
+        compose.runOnIdle { data.value = Dashboard(session = 1, port = 9093, message = "连接失败") }
         compose.onNodeWithText("127.0.0.1:9093").assertIsDisplayed()
+        compose.onNodeWithText("连接失败").assertIsDisplayed()
+        compose.onNodeWithText("重试").assertIsEnabled()
+        compose.onNodeWithText("取消").assertDoesNotExist()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        settings.assertIsDisplayed()
+        compose.onNodeWithText("127.0.0.1:9093").assertDoesNotExist()
         compose.onNodeWithTag("controller-secret").assertDoesNotExist()
         assertNull(actions.feed)
     }
@@ -754,15 +788,16 @@ class DashboardUiTest {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
         compose.onNodeWithText("订阅").performClick()
         compose.onNodeWithText("正在读取订阅…").assertIsDisplayed()
-        compose.runOnIdle { data.value = data.value.copy(subscriptionError = "订阅读取失败，请刷新") }
-        compose.onNodeWithText("订阅读取失败，请刷新").assertIsDisplayed()
+        val error = "订阅读取失败，请到「设置 → 本机控制器」刷新"
+        compose.runOnIdle { data.value = data.value.copy(subscriptionError = error) }
+        compose.onNodeWithText(error).assertIsDisplayed()
         compose.runOnIdle { data.value = sample.copy(subscriptions = emptyList()) }
         compose.onNodeWithText("暂无订阅").assertIsDisplayed()
         assertNull(actions.feed)
     }
 
     private fun openOverviewSettings() {
-        compose.onNodeWithTag("settings").performScrollToIndex(2)
+        compose.onNodeWithTag("settings").performScrollToIndex(1)
         compose.onNode(hasText("概览") and hasAnyAncestor(hasTestTag("settings")))
             .performScrollTo().assertIsEnabled().performClick()
     }

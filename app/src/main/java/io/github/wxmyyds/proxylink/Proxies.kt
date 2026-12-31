@@ -128,7 +128,7 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, actions: Dashboa
             enabled = !state.busy && state.routingMode != null) { index ->
             actions.setRoutingMode(RoutingMode.entries[index])
         }
-        if (state.routingMode == null) Text("无法读取代理模式，请在设置中刷新", Modifier.padding(8.dp),
+        if (state.routingMode == null) Text("无法读取代理模式，请到「设置 → 本机控制器」刷新", Modifier.padding(8.dp),
             color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         if (groups.isEmpty()) {
             EmptyState(R.drawable.ic_proxy, "暂无代理组")

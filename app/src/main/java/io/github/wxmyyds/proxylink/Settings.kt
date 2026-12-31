@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
@@ -37,11 +38,12 @@ private class ControllerDraft(port: Int) {
 }
 
 internal enum class SettingsDetail(val title: String, val icon: Int, private val needsConnection: Boolean = true) {
-    CONTROLLER("端口与密钥", R.drawable.ic_key, needsConnection = false),
+    CONTROLLER("本机控制器", R.drawable.ic_link, needsConnection = false),
+    UPDATES("在线更新", R.drawable.ic_cloud_download),
     COLORS("界面配色", R.drawable.ic_palette, needsConnection = false),
     OVERVIEW("概览", R.drawable.ic_overview),
     LOGS("日志", R.drawable.ic_article),
-    UPDATES("在线更新", R.drawable.ic_cloud_download);
+    ABOUT("关于", R.drawable.ic_info, needsConnection = false);
 
     fun available(state: Dashboard) = !needsConnection || state.version != null
 }
@@ -52,35 +54,27 @@ private val settingsPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16
 internal fun SettingsPage(state: Dashboard, actions: DashboardActions, scroll: LazyListState,
                           openDetail: (SettingsDetail) -> Unit) {
     val appearance = state.appearance
-    val colors = MaterialTheme.colorScheme
     LazyColumn(Modifier.fillMaxSize().testTag("settings"), state = scroll, contentPadding = settingsPadding,
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item("controller") {
-            SettingsGroup("本机控制器") {
-                ControllerStatus(state, count = 2, refresh = actions::refresh)
-                DetailRow(SettingsDetail.CONTROLLER, 1, 2, state, openDetail)
+        item("core") {
+            SettingsGroup("核心") {
+                DetailRow(SettingsDetail.CONTROLLER, 0, 2, state, openDetail)
+                DetailRow(SettingsDetail.UPDATES, 1, 2, state, openDetail)
             }
         }
-        item("appearance") {
-            SettingsGroup("个性化") {
-                ChoiceRow("主题模式", 0, 2, ThemeMode.entries, appearance.mode, ThemeMode::label,
+        item("general") {
+            SettingsGroup("通用") {
+                ChoiceRow("主题模式", 0, 4, ThemeMode.entries, appearance.mode, ThemeMode::label,
                     leading = { Glyph(R.drawable.ic_theme) },
                 ) { actions.setAppearance(appearance.copy(mode = it)) }
-                DetailRow(SettingsDetail.COLORS, 1, 2, state, openDetail, summary = appearance.palette.label)
+                DetailRow(SettingsDetail.COLORS, 1, 4, state, openDetail, summary = appearance.palette.label)
+                DetailRow(SettingsDetail.OVERVIEW, 2, 4, state, openDetail)
+                DetailRow(SettingsDetail.LOGS, 3, 4, state, openDetail)
             }
         }
-        item("tools") {
-            SettingsGroup("功能与维护") {
-                DetailRow(SettingsDetail.OVERVIEW, 0, 3, state, openDetail)
-                DetailRow(SettingsDetail.LOGS, 1, 3, state, openDetail)
-                DetailRow(SettingsDetail.UPDATES, 2, 3, state, openDetail)
-            }
-        }
-        item("version") {
-            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("ProxyLink 客户端", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
-                Text(BuildConfig.VERSION_NAME, style = MaterialTheme.typography.labelLarge, color = colors.primary)
+        item("other") {
+            SettingsGroup("其他") {
+                DetailRow(SettingsDetail.ABOUT, 0, 1, state, openDetail)
             }
         }
     }
@@ -104,12 +98,13 @@ private fun DetailRow(detail: SettingsDetail, index: Int, count: Int, state: Das
 
 @Composable
 internal fun ConnectionPage(state: Dashboard, scroll: LazyListState, active: Boolean, refresh: () -> Unit,
-                            connect: (Int, String) -> Unit) {
+                            connect: (Int, String) -> Unit, showHeading: Boolean = true) {
     val draft = remember(active, state.session, state.port) { ControllerDraft(state.port) }
     val focus = LocalFocusManager.current
     val cancel = { focus.clearFocus(); draft.reset() }
     BackHandler(active && draft.changed, onBack = cancel)
     LazyColumn(Modifier.fillMaxSize().testTag("connection"), state = scroll, contentPadding = settingsPadding) {
+        if (showHeading) item("heading") { SectionTitle(SettingsDetail.CONTROLLER.title) }
         item("controller") {
             ControllerGroup(state, draft, refresh, cancel) { port, secret ->
                 cancel()
@@ -247,9 +242,32 @@ internal fun ColorsPage(appearance: Appearance, scroll: LazyListState, change: (
 }
 
 @Composable
-private fun ControllerStatus(state: Dashboard, count: Int, refresh: () -> Unit, refreshEnabled: Boolean = true) {
+internal fun AboutPage(scroll: LazyListState) {
+    val colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceBright)
+    LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = settingsPadding,
+        verticalArrangement = Arrangement.spacedBy(RowGap)) {
+        item("app") {
+            Column(Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Glyph(R.drawable.ic_launcher, modifier = Modifier.clip(CircleShape), size = 80.dp, color = Color.Unspecified)
+                Text("ProxyLink", style = MaterialTheme.typography.headlineMedium)
+            }
+        }
+        item("version") {
+            ListItem(modifier = Modifier.clip(rowShapes(0, 2).shape), colors = colors,
+                headlineContent = { Text("客户端版本") }, trailingContent = { Text(BuildConfig.VERSION_NAME) })
+        }
+        item("license") {
+            ListItem(modifier = Modifier.clip(rowShapes(1, 2).shape), colors = colors,
+                headlineContent = { Text("项目许可") }, trailingContent = { Text("MIT License") })
+        }
+    }
+}
+
+@Composable
+private fun ControllerStatus(state: Dashboard, refresh: () -> Unit, refreshEnabled: Boolean) {
     ListItem(
-        modifier = Modifier.clip(rowShapes(0, count).shape),
+        modifier = Modifier.clip(rowShapes(0, 3).shape),
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceBright),
         leadingContent = { Glyph(R.drawable.ic_link) },
         headlineContent = { Text("$CONTROLLER_HOST:${state.port}") },
@@ -273,9 +291,8 @@ private fun ControllerGroup(state: Dashboard, draft: ControllerDraft, refresh: (
     val validSecret = validControllerSecret(draft.secret)
     val colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceBright)
     Column {
-        SectionTitle("本机控制器")
         Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
-            ControllerStatus(state, count = 3, refresh = refresh, refreshEnabled = !draft.changed)
+            ControllerStatus(state, refresh, refreshEnabled = !draft.changed)
             ListItem(
                 modifier = Modifier.clip(rowShapes(1, 3).shape), colors = colors,
                 headlineContent = {

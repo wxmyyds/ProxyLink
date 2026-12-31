@@ -162,7 +162,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
             val snapshot = optional { controller.providers() }
             currentCoroutineContext().ensureActive()
             mutable.update {
-                if (snapshot == null) it.copy(subscriptionError = "订阅读取失败，请刷新")
+                if (snapshot == null) it.copy(subscriptionError = "订阅读取失败，请到「设置 → 本机控制器」刷新")
                 else it.copy(nodes = snapshot.nodes + it.nodes, subscriptions = snapshot.subscriptions)
             }
         }
@@ -214,13 +214,13 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
                 // A failed provider download is not a controller disconnect. Keep the existing cards.
                 return@perform when {
                     e is ApiError && e.code == 503 -> "订阅更新失败，请检查订阅来源"
-                    e is ApiError && e.code == 404 -> "未找到该订阅，请在设置中刷新"
+                    e is ApiError && e.code == 404 -> "未找到该订阅，请到「设置 → 本机控制器」刷新"
                     else -> describe(e) + "。请刷新核实结果，勿重复提交。"
                 }
             }
             // A 204 confirms the write. Replace the two related snapshots together, without a second PUT.
             val (providers, proxies) = optional { controller.providers() to controller.proxies() }
-                ?: return@perform "订阅已更新，列表读取失败，请在设置中刷新"
+                ?: return@perform "订阅已更新，列表读取失败，请到「设置 → 本机控制器」刷新"
             currentCoroutineContext().ensureActive()
             mutable.update { it.copy(subscriptions = providers.subscriptions, subscriptionError = null,
                 groups = proxies.groups, nodes = providers.nodes + proxies.nodes) }

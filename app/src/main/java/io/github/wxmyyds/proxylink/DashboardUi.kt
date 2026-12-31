@@ -42,12 +42,13 @@ internal enum class Page(val title: String, private val filled: Int, private val
 internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     val pager = rememberPagerState { Page.entries.size }
     val page = Page.entries[pager.settledPage]
-    var selectedDetail by rememberSaveable(page, state.session) {
+    // A new connection resets the form, not the page displaying its result.
+    var selectedDetail by rememberSaveable(page) {
         mutableStateOf<SettingsDetail?>(null)
     }
     val detail = selectedDetail?.takeIf { page == Page.SETTINGS && it.available(state) }
     val focus = LocalFocusManager.current
-    LaunchedEffect(page, detail) {
+    LaunchedEffect(page, detail, state.session) {
         focus.clearFocus()
         // A disconnected log or update page must not reopen by itself after a retry.
         if (selectedDetail?.available(state) == false) selectedDetail = null
@@ -142,11 +143,13 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                     PageLayout(detail.title, detailBars[detail.ordinal], 960.dp, body) {
                         val scroll = detailScrolls[detail.ordinal]
                         when (detail) {
-                            SettingsDetail.CONTROLLER -> ConnectionPage(state, scroll, true, actions::refresh, connect)
+                            SettingsDetail.CONTROLLER -> ConnectionPage(state, scroll, true, actions::refresh,
+                                connect, showHeading = false)
+                            SettingsDetail.UPDATES -> UpdatesPage(state, scroll, actions::upgrade)
                             SettingsDetail.COLORS -> ColorsPage(state.appearance, scroll, actions::setAppearance)
                             SettingsDetail.OVERVIEW -> OverviewSettingsPage(state, actions, scroll)
                             SettingsDetail.LOGS -> LogsPage(state, actions, scroll, paused) { paused = !paused }
-                            SettingsDetail.UPDATES -> UpdatesPage(state, scroll, actions::upgrade)
+                            SettingsDetail.ABOUT -> AboutPage(scroll)
                         }
                     }
                 } else {
