@@ -34,13 +34,15 @@ private class ControllerDraft(port: Int) {
     }
 }
 
-internal enum class SettingsDetail(val title: String, val icon: Int, private val needsConnection: Boolean = true) {
-    CONTROLLER("本机控制器", R.drawable.ic_link, needsConnection = false),
-    UPDATES("在线更新", R.drawable.ic_cloud_download),
-    THEME("主题设置", R.drawable.ic_theme, needsConnection = false),
-    OVERVIEW("概览", R.drawable.ic_overview),
-    LOGS("日志", R.drawable.ic_article),
-    ABOUT("关于", R.drawable.ic_info, needsConnection = false);
+internal enum class SettingsDetail(
+    val title: String, val summary: String, val icon: Int, private val needsConnection: Boolean = true,
+) {
+    CONTROLLER("本机控制器", "连接状态、端口和密钥", R.drawable.ic_link, needsConnection = false),
+    UPDATES("在线更新", "更新核心或 Web 面板", R.drawable.ic_cloud_download),
+    THEME("主题设置", "配色、明暗模式和返回动画", R.drawable.ic_theme, needsConnection = false),
+    OVERVIEW("概览", "分组、排序和清理连接统计", R.drawable.ic_overview),
+    LOGS("日志", "查看和筛选核心运行日志", R.drawable.ic_article),
+    ABOUT("关于", "客户端版本与项目许可", R.drawable.ic_info, needsConnection = false);
 
     fun available(state: Dashboard) = !needsConnection || state.version != null
 }
@@ -63,7 +65,7 @@ internal fun SettingsPage(state: Dashboard, scroll: LazyListState, openDetail: (
                     details.forEachIndexed { index, detail ->
                         SegmentedRow(detail.title, index, details.size, onClick = { openDetail(detail) },
                             enabled = detail.available(state), leading = { Glyph(detail.icon) },
-                            trailing = { Glyph(R.drawable.ic_right) })
+                            supporting = { Text(detail.summary) }, trailing = { Glyph(R.drawable.ic_right) })
                     }
                 }
             }
@@ -110,7 +112,7 @@ internal fun UpdatesPage(state: Dashboard, scroll: LazyListState, upgrade: (Upda
                     title = if (core) "更新核心" else "更新面板", index = index, count = Update.entries.size,
                     onClick = { confirmation = target }, enabled = canUpdate,
                     leading = { Glyph(if (core) R.drawable.ic_chip else R.drawable.ic_globe) },
-                    supporting = { Text(if (core) "当前版本  " + state.version.orEmpty() else "Web 面板资源") },
+                    supporting = { Text(if (core) "当前版本  " + state.version.orEmpty() else "更新浏览器中的控制面板") },
                     trailing = { if (state.updating == target) LoadingIndicator(Modifier.size(24.dp)) },
                 )
             }
@@ -146,21 +148,24 @@ internal fun OverviewSettingsPage(state: Dashboard, actions: DashboardActions, s
             Column {
                 SectionTitle("连接统计")
                 Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
-                    ChoiceRow("统计分组", 0, 5, Dimension.entries, history.dimension, Dimension::label) {
+                    ChoiceRow("统计分组", 0, 5, Dimension.entries, history.dimension, Dimension::label,
+                        supporting = { Text("按来源、目标等汇总连接") }) {
                         actions.configureHistory(it, history.cleanup)
                     }
-                    ChoiceRow("排序方式", 1, 5, HistorySort.entries, history.sort, HistorySort::label) {
+                    ChoiceRow("排序方式", 1, 5, HistorySort.entries, history.sort, HistorySort::label,
+                        supporting = { Text("按名称、流量或连接数排列") }) {
                         actions.sortHistory(it, it != HistorySort.NAME)
                     }
                     ChoiceRow("排序方向", 2, 5, listOf(false, true), history.descending,
-                        label = { if (it) "降序" else "升序" }) {
+                        label = { if (it) "降序" else "升序" }, supporting = { Text("升序从小到大，降序相反") }) {
                         actions.sortHistory(history.sort, it)
                     }
-                    ChoiceRow("自动清理", 3, 5, Cleanup.entries, history.cleanup, Cleanup::label) {
+                    ChoiceRow("自动清理", 3, 5, Cleanup.entries, history.cleanup, Cleanup::label,
+                        supporting = { Text("定期清除已结束的连接统计") }) {
                         actions.configureHistory(history.dimension, it)
                     }
                     SegmentedRow("清空连接统计", 4, 5, onClick = { confirming = true }, enabled = canClear,
-                        trailing = { Glyph(R.drawable.ic_clear) })
+                        supporting = { Text("保留活动连接，不中断网络") }, trailing = { Glyph(R.drawable.ic_clear) })
                 }
             }
         }
@@ -188,20 +193,29 @@ internal fun ThemeSettingsPage(appearance: Appearance, scroll: LazyListState, ch
     LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = settingsPadding,
         verticalArrangement = Arrangement.spacedBy(RowGap)) {
         item("dynamic") {
-            SwitchRow("动态取色", 0, 3, supported && appearance.dynamicColor, supported, R.drawable.ic_dynamic,
+            SwitchRow("动态取色", 0, 4, supported && appearance.dynamicColor, supported, R.drawable.ic_dynamic,
                 if (supported) "跟随系统壁纸配色" else "需要 Android 12 或更高版本") {
                 change(appearance.copy(dynamicColor = it))
             }
         }
         item("palette") {
-            ChoiceRow("调色板", 1, 3, PaletteStyle.entries, appearance.palette, PaletteStyle::label,
+            ChoiceRow("调色板", 1, 4, PaletteStyle.entries, appearance.palette, PaletteStyle::label,
+                supporting = { Text("选择界面配色风格") },
                 leading = { Glyph(R.drawable.ic_palette) },
             ) { change(appearance.copy(palette = it)) }
         }
         item("mode") {
-            ChoiceRow("主题模式", 2, 3, ThemeMode.entries, appearance.mode, ThemeMode::label,
+            ChoiceRow("主题模式", 2, 4, ThemeMode.entries, appearance.mode, ThemeMode::label,
+                supporting = { Text("跟随系统或指定深浅色") },
                 leading = { Glyph(R.drawable.ic_theme) },
             ) { change(appearance.copy(mode = it)) }
+        }
+        item("predictive-back") {
+            val available = supportsPredictiveBack
+            SwitchRow("预测性返回动画", 3, 4, available && appearance.predictiveBack, available, R.drawable.ic_swipe,
+                if (available) "侧滑返回时预览上一页" else "需要 Android 14 或更高版本") {
+                change(appearance.copy(predictiveBack = it))
+            }
         }
     }
 }
@@ -267,7 +281,7 @@ private fun ControllerGroup(state: Dashboard, draft: ControllerDraft, refresh: (
                         enabled = !state.busy, singleLine = true, isError = port == null,
                         shape = MaterialTheme.shapes.large, label = { Text("控制器端口") },
                         leadingIcon = { Glyph(R.drawable.ic_link) },
-                        supportingText = if (port == null) ({ Text("请输入 1–65535 的整数端口") }) else null,
+                        supportingText = { Text(if (port == null) "请输入 1–65535 的整数端口" else "管理接口端口，不是代理端口") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
                 },

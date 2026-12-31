@@ -8,13 +8,14 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 
 客户端不需要知道模块目录。控制器客户端只连接 127.0.0.1，端口默认 9090；不通过系统 HTTP 代理，不跟随重定向。概览的 HTTPS 检测使用另一个无鉴权客户端，与控制器请求隔离。密钥仅在当前会话中使用。没有启动中的控制器时，应用不能替代 KernelSU 启动服务。
 
-客户端将网络请求（Controller）、会话状态（DashboardModel）与 Compose 渲染分离。界面采用 Material 3 Expressive：小于 600dp 使用 ShortNavigationBar，其余使用折叠的 WideNavigationRail，配合 HorizontalPager 和连接式按钮。分组标题统一参考 ColdFront 的设置页，使用 titleSmall、primary 和 16dp 起始缩进，标题下留 8dp。一级页面依次为概览、代理、订阅和设置。手机底栏与宽屏侧栏共用目的地和图标选择逻辑；Material Symbols Rounded 默认实心，导航未选中时为空心。设置二级页隐藏一级导航，各自保留列表和顶栏位置，返回时恢复设置首页的滚动位置。仅「日志」二级页订阅日志流，设置下的「概览」不会启动首页数据流或网络检测。每个分页内的 LargeFlexibleTopAppBar 与正文共用横向位移和独立的纵向折叠状态，顶栏不设图标或操作按钮。底栏和侧栏不跟随滑动。流订阅仍以停稳的页面为准。页面只经 DashboardActions 提交操作。MIUIX 留到后续阶段，复用同一模型和事件处理，不新增控制器。
+客户端将网络请求（Controller）、会话状态（DashboardModel）与 Compose 渲染分离。界面采用 Material 3 Expressive：小于 600dp 使用 ShortNavigationBar，其余使用折叠的 WideNavigationRail，配合 HorizontalPager 和连接式按钮。分组标题统一参考 ColdFront 的设置页，使用 titleSmall、primary 和 16dp 起始缩进，标题下留 8dp。一级页面依次为概览、代理、订阅和设置。手机底栏与宽屏侧栏共用目的地和图标选择逻辑；Material Symbols Rounded 默认实心，导航未选中时为空心。设置二级页隐藏一级导航，各自保留列表和顶栏位置，返回时恢复设置首页的滚动位置。仅「日志」二级页订阅日志流，设置下的「概览」不会启动首页数据流或网络检测。每个分页内的 LargeFlexibleTopAppBar 与正文共用横向位移和独立的纵向折叠状态，一级页顶栏没有图标；六个设置二级页在 navigationIcon 位置使用与 ColdFront 相同的 28dp Material Symbols Rounded 返回箭头，支持 RTL 镜像。底栏和侧栏不跟随滑动。流订阅仍以停稳的页面为准。页面只经 DashboardActions 提交操作。MIUIX 留到后续阶段，复用同一模型和事件处理，不新增控制器。
 
 ## 客户端设置
 
-- 设置首页按「核心」「通用」「其他」排列。「核心」包含本机控制器、在线更新；「通用」包含主题设置、概览和日志；「其他」包含关于。一级页每行只作为一个二级页的入口，按组内实际行数计算分段圆角。控制器地址、核心版本和刷新或重试都在「本机控制器」，客户端版本和项目许可在「关于」。
+- 设置首页按「核心」「通用」「其他」排列。「核心」包含本机控制器、在线更新；「通用」包含主题设置、概览和日志；「其他」包含关于。一级页每行显示标题和简短的用途说明，按组内实际行数计算分段圆角。控制器地址、核心版本和刷新或重试都在「本机控制器」，客户端版本和项目许可在「关于」。
 - 未连接时可进入「本机控制器」「主题设置」「关于」；「概览」「日志」「在线更新」依赖控制器，断开后返回设置首页，重连不恢复旧确认框。
-- DashboardModel 从私有 ClientSettings 读取外观和端口。外观调整即刻应用，重连保留外观，不因换色重建会话。默认跟随系统，可强制浅色或深色，系统栏图标随之调整。默认种子 #595A9E；Android 12 起可改用系统 accent1_500，无需读取壁纸。参考 ColdFront 的九种调色板：Tonal Spot（默认）、Neutral、Vibrant、Expressive 使用 SPEC_2025，Rainbow、Fruit Salad、Monochrome、Fidelity、Content 使用 SPEC_2021。对比度 0.0，页面用 surfaceContainer，列表和卡片用 surfaceBright。全局消息条使用当前主题的 surfaceContainerHighest 和 onSurface，不使用默认反色背景。「主题设置」将动态取色开关、调色板、主题模式放在同一组。选项较多的单选设置用列表行显示当前值，点整行打开可滚动的下拉菜单，不把候选项全部铺在页面上。调色板和主题模式复用 ChoiceRow，选定后收起菜单。
+- DashboardModel 从私有 ClientSettings 读取外观和端口。外观调整即刻应用，重连保留外观，不因换色重建会话。默认跟随系统，可强制浅色或深色，系统栏图标随之调整。默认种子 #595A9E；Android 12 起可改用系统 accent1_500，无需读取壁纸。参考 ColdFront 的九种调色板：Tonal Spot（默认）、Neutral、Vibrant、Expressive 使用 SPEC_2025，Rainbow、Fruit Salad、Monochrome、Fidelity、Content 使用 SPEC_2021。对比度 0.0，页面用 surfaceContainer，列表和卡片用 surfaceBright。全局消息条使用当前主题的 surfaceContainerHighest 和 onSurface，不使用默认反色背景。「主题设置」将动态取色、调色板、主题模式和预测性返回动画放在同一组。选项较多的单选设置用列表行显示当前值，点整行打开可滚动的下拉菜单，不把候选项全部铺在页面上。调色板和主题模式复用 ChoiceRow，选定后收起菜单。
+- [Jetpack Navigation 3](https://developer.android.com/guide/navigation/navigation-3/animate-destinations) 的 NavDisplay 从当前二级页推导返回栈，根条目包含原有分页及导航栏。不覆盖官方预测性返回过渡。Android 14 起默认开启，开关与外观一起保存在本机。关闭或系统不支持时只处理返回完成事件。预览不改变选中页、不响应底层页面操作，取消手势保留当前页和日志订阅。顶栏箭头也走系统返回分发，表单有草稿时先取消编辑。
 - 未连接时的连接页与「设置 → 本机控制器」复用同一份表单。端口限 1–65535，密钥允许空值或可见 ASCII，仅保留在内存。草稿不进入可保存状态，取消、切页或提交即清空。点连接后记录端口、取消旧流和元数据请求，以输入值新建会话；从设置提交后留在本机控制器页显示结果，不沿用上次输入的密钥。HTTP 与 WebSocket 使用同一地址。刷新只重读当前会话，不更改端口、密钥或模块配置。
 - 连接统计按端口隔离，9090 沿用原文件；异步保存绑定产生快照的存储实例，不能把旧端口的历史写入新端口。
 

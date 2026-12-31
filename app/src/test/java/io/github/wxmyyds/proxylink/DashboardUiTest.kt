@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.unit.dp
+import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -146,13 +147,13 @@ class DashboardUiTest {
         val prefs = ClientSettings(compose.activity)
         assertEquals(DEFAULT_PORT, prefs.port)
         assertEquals(Appearance(), prefs.appearance)
-        val choice = Appearance(true, PaletteStyle.FruitSalad, ThemeMode.DARK)
+        val choice = Appearance(true, PaletteStyle.FruitSalad, ThemeMode.DARK, predictiveBack = false)
         prefs.appearance = choice
         prefs.port = 19090
         val reopened = ClientSettings(compose.activity)
         assertEquals(19090, reopened.port)
         assertEquals(choice, reopened.appearance)
-        assertEquals(setOf("port", "dynamic", "palette", "mode"),
+        assertEquals(setOf("port", "dynamic", "palette", "mode", "predictive-back"),
             compose.activity.getSharedPreferences("client-settings", 0).all.keys)
     }
 
@@ -176,7 +177,7 @@ class DashboardUiTest {
         compose.setContent {
             val appearance = actions.appearance.value
             ProxyLinkTheme(appearance) {
-                outline = switchRowShapes(0, 3)
+                outline = switchRowShapes(0, 4)
                 renderedDark = MaterialTheme.colorScheme.background.luminance() < .5f
                 DashboardScreen(Dashboard(appearance = appearance), actions)
             }
@@ -190,7 +191,7 @@ class DashboardUiTest {
         compose.onNodeWithText("Tonal Spot").assertIsDisplayed()
         compose.onNodeWithText("深色").assertDoesNotExist()
         compose.onNodeWithText("Expressive").assertDoesNotExist()
-        preview("settings-theme")
+        preview("settings-theme", detail = true)
         val dynamic = compose.onNodeWithText("动态取色").assertIsOff()
         val normal = outline.shape
         assertNotEquals(normal, outline.pressedShape)
@@ -212,7 +213,7 @@ class DashboardUiTest {
         compose.waitForIdle()
         assertTrue(renderedDark)
         assertEquals(Appearance(true, PaletteStyle.Expressive, ThemeMode.DARK), actions.appearance.value)
-        preview("settings-theme-dark")
+        preview("settings-theme-dark", detail = true)
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithText("主题模式").assertDoesNotExist()
         compose.onNodeWithText("Expressive").assertDoesNotExist()
@@ -239,6 +240,8 @@ class DashboardUiTest {
         compose.onNodeWithText("主题模式").assertIsEnabled()
         compose.onNodeWithText("动态取色").assertIsOff().assertIsNotEnabled()
         compose.onNodeWithText("需要 Android 12 或更高版本").assertIsDisplayed()
+        compose.onNodeWithText("预测性返回动画").assertIsOff().assertIsNotEnabled()
+        compose.onNodeWithText("需要 Android 14 或更高版本").assertIsDisplayed()
         compose.onNodeWithText("调色板").assertIsEnabled().performClick()
         compose.onNode(hasText("Tonal Spot") and isSelected()).assertIsDisplayed()
         compose.onNodeWithText("Content").performScrollTo().assertIsEnabled().performClick()
@@ -252,6 +255,7 @@ class DashboardUiTest {
             ProxyLinkTheme(appearance) { DashboardScreen(Dashboard(appearance = appearance), actions) }
         }
         compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithTag("settings").performScrollToIndex(1)
         compose.onNodeWithText("主题设置").performScrollTo().performClick()
         compose.onNodeWithText("Content").assertDoesNotExist()
         compose.onNodeWithText("调色板").performClick()
@@ -261,12 +265,16 @@ class DashboardUiTest {
         compose.onNodeWithText("Tonal Spot").assertDoesNotExist()
         compose.onNodeWithText("跟随系统").assertIsDisplayed()
         assertEquals(Appearance(palette = PaletteStyle.Content), actions.appearance.value)
-        preview("settings-theme-compact")
+        preview("settings-theme-compact", detail = true)
     }
 
-    private fun preview(name: String): Bitmap {
+    private fun preview(name: String, detail: Boolean = false): Bitmap {
         compose.onNodeWithTag("page-title").assertIsDisplayed()
-        compose.onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag("page-title"))).assertCountEquals(0)
+        val toolbar = hasAnyAncestor(hasTestTag("page-title"))
+        compose.onAllNodes(hasClickAction() and toolbar).assertCountEquals(if (detail) 1 else 0)
+        if (detail) compose.onNode(hasContentDescription("返回") and toolbar).assertIsDisplayed()
+            .assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
+        else compose.onNodeWithContentDescription("返回").assertDoesNotExist()
         compose.onNodeWithContentDescription("密钥").assertDoesNotExist()
         compose.onNodeWithContentDescription("刷新").assertDoesNotExist()
         // Draw the laid-out test window directly: PixelCopy waits for a hardware frame
@@ -509,7 +517,7 @@ class DashboardUiTest {
         compose.onNodeWithText("订阅").assertDoesNotExist()
         compose.onNodeWithText("示例线路暂不可用").assertIsDisplayed()
         assertEquals(Feed.LOGS, actions.feed)
-        preview("logs")
+        preview("logs", detail = true)
         compose.onNode(hasSetTextAction()).performTextInput("暂不可用")
         compose.onNodeWithText("正在检查网络状态").assertDoesNotExist()
         compose.onNodeWithContentDescription("清空搜索").performClick()
@@ -530,7 +538,7 @@ class DashboardUiTest {
         compose.onNodeWithText("在线更新").performScrollTo().performClick()
         compose.onNodeWithText("订阅").assertDoesNotExist()
         compose.onNodeWithText("更新面板").assertIsEnabled()
-        preview("settings-updates")
+        preview("settings-updates", detail = true)
         compose.onNodeWithText("更新核心").assertIsEnabled().performClick()
         compose.onNodeWithText("确认更新").assertIsDisplayed()
         assertNull(actions.update)
@@ -551,6 +559,9 @@ class DashboardUiTest {
                 .assertIsDisplayed().getUnclippedBoundsInRoot()
         }
         for ((above, below) in rows.zipWithNext()) assertTrue(above.top < below.top)
+        for (entry in SettingsDetail.entries) {
+            compose.onNode(hasText(entry.title) and hasText(entry.summary)).assertIsDisplayed()
+        }
         for (removed in listOf("个性化", "功能与维护", "端口与密钥", "界面配色", "主题模式", BuildConfig.VERSION_NAME)) {
             compose.onNodeWithText(removed).assertDoesNotExist()
         }
@@ -561,8 +572,8 @@ class DashboardUiTest {
         assertTrue(BuildConfig.VERSION_NAME.matches(Regex("test-[0-9a-f]{7}")))
         compose.onNodeWithText(BuildConfig.VERSION_NAME).assertIsDisplayed()
         compose.onNodeWithText("MIT License").assertIsDisplayed()
-        preview("settings-about")
-        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        preview("settings-about", detail = true)
+        compose.onNodeWithContentDescription("返回").performClick()
         compose.onNodeWithText("关于").assertIsDisplayed().assertIsEnabled()
         assertNull(actions.feed)
         assertEquals(0, actions.refreshes)
@@ -592,14 +603,14 @@ class DashboardUiTest {
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("连接").assertIsNotEnabled()
         compose.onNodeWithText("重试").assertIsNotEnabled()
-        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithContentDescription("返回").performClick()
         compose.onNodeWithTag("controller-port").assert(hasText("9090"))
         compose.onNodeWithText("取消").assertDoesNotExist()
         assertNull(actions.connectedPort)
         compose.runOnIdle { data.value = sample }
         compose.onNodeWithTag("connection").assertIsDisplayed()
         compose.onNodeWithText("刷新").assertIsEnabled()
-        preview("settings-controller")
+        preview("settings-controller", detail = true)
         compose.onNodeWithTag("controller-port").performTextReplacement("9093")
         compose.onNodeWithText("连接").performScrollTo().performClick()
         assertEquals(9093, actions.connectedPort)
@@ -614,6 +625,59 @@ class DashboardUiTest {
         compose.onNodeWithText("127.0.0.1:9093").assertDoesNotExist()
         compose.onNodeWithTag("controller-secret").assertDoesNotExist()
         assertNull(actions.feed)
+    }
+
+    private fun startBackGesture() {
+        compose.runOnIdle {
+            val dispatcher = compose.activity.onBackPressedDispatcher
+            dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 200f, 0f, BackEventCompat.EDGE_LEFT))
+            dispatcher.dispatchOnBackProgressed(BackEventCompat(160f, 200f, .65f, BackEventCompat.EDGE_LEFT))
+        }
+    }
+
+    @Test fun predictiveBackPreviewsSettingsWithoutStoppingLogsUntilCommit() {
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample, actions) } }
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("日志").performClick()
+        compose.onNodeWithText("示例线路暂不可用").assertIsDisplayed()
+        startBackGesture()
+        compose.onNodeWithTag("background-route").assertIsDisplayed()
+        preview("settings-back", detail = true)
+        assertEquals(Feed.LOGS, actions.feed)
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.dispatchOnBackCancelled() }
+        compose.onNodeWithTag("background-route").assertDoesNotExist()
+        compose.onNodeWithText("示例线路暂不可用").assertIsDisplayed()
+        assertEquals(Feed.LOGS, actions.feed)
+        startBackGesture()
+        compose.onNodeWithTag("background-route").assertIsDisplayed()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("settings").assertIsDisplayed()
+        compose.onNodeWithContentDescription("返回").assertDoesNotExist()
+        assertNull(actions.feed)
+    }
+
+    @Test fun switchingOffPredictiveBackSkipsPreviewButStillHandlesBack() {
+        compose.setContent {
+            val appearance = actions.appearance.value
+            ProxyLinkTheme(appearance) { DashboardScreen(Dashboard(appearance = appearance), actions) }
+        }
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("主题设置").performClick()
+        compose.onNodeWithText("预测性返回动画").assertIsOn().performClick().assertIsOff()
+        startBackGesture()
+        compose.onNodeWithTag("background-route").assertDoesNotExist()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.dispatchOnBackCancelled() }
+        compose.onNodeWithText("预测性返回动画").assertIsOff()
+        startBackGesture()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("settings").assertIsDisplayed()
+        compose.onNodeWithText("主题设置").performClick()
+        compose.onNodeWithText("预测性返回动画").assertIsOff().performClick().assertIsOn()
+        startBackGesture()
+        compose.onNodeWithTag("background-route").assertIsDisplayed()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.dispatchOnBackCancelled() }
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithTag("settings").assertIsDisplayed()
     }
 
     @Test fun losingTheControllerClosesUpdatesWithoutRestoringAnOldConfirmation() {
@@ -926,7 +990,7 @@ class DashboardUiTest {
         compose.onNodeWithText("延迟").assertDoesNotExist()
         assertNull(actions.feed)
         assertTrue(actions.tracking)
-        preview("settings-overview")
+        preview("settings-overview", detail = true)
         compose.onNodeWithText("清空连接统计").performClick()
         compose.onNodeWithText("取消").performClick()
         assertEquals(0, actions.clearCount)

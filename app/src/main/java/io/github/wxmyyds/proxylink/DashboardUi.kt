@@ -4,6 +4,7 @@
 package io.github.wxmyyds.proxylink
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.background
@@ -96,78 +97,78 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     LaunchedEffect(state.message) {
         if (state.message.isNotEmpty() && state.version != null) messages.showSnackbar(state.message)
     }
-    BackHandler(page != Page.HOME) {
-        if (detail != null) selectedDetail = null else navigate(Page.HOME)
-    }
-    BoxWithConstraints(Modifier.fillMaxSize().background(colors.background).imePadding()) {
-        val wide = maxWidth >= 600.dp
-        Row {
-            if (wide && detail == null) WideNavigationRail(
-                colors = WideNavigationRailDefaults.colors(containerColor = colors.background),
-                arrangement = Arrangement.Center,
-            ) {
-                Page.entries.forEach { item ->
-                    val selected = pager.currentPage == item.ordinal
-                    WideNavigationRailItem(selected, { navigate(item) }, railExpanded = false,
-                        icon = { Glyph(item.icon(selected)) }, label = { Text(item.title) })
+    BackHandler(page != Page.HOME && detail == null) { navigate(Page.HOME) }
+    SettingsNavigation(detail, state.appearance.predictiveBack, onBack = { selectedDetail = null }) { shown ->
+        BoxWithConstraints(Modifier.fillMaxSize().background(colors.background).imePadding()) {
+            val wide = maxWidth >= 600.dp
+            Row {
+                if (wide && shown == null) WideNavigationRail(
+                    colors = WideNavigationRailDefaults.colors(containerColor = colors.background),
+                    arrangement = Arrangement.Center,
+                ) {
+                    Page.entries.forEach { item ->
+                        val selected = pager.currentPage == item.ordinal
+                        WideNavigationRailItem(selected, { if (detail == null) navigate(item) }, railExpanded = false,
+                            icon = { Glyph(item.icon(selected)) }, label = { Text(item.title) })
+                    }
                 }
-            }
-            Scaffold(
-                modifier = Modifier.weight(1f),
-                containerColor = colors.background,
-                snackbarHost = {
-                    SnackbarHost(messages) { data ->
-                        Snackbar(
-                            snackbarData = data,
-                            containerColor = colors.surfaceContainerHighest,
-                            contentColor = colors.onSurface,
-                            actionColor = colors.primary,
-                            actionContentColor = colors.primary,
-                            dismissActionContentColor = colors.onSurfaceVariant,
-                        )
-                    }
-                },
-                bottomBar = {
-                    if (!wide && detail == null) ShortNavigationBar(containerColor = colors.background) {
-                        Page.entries.forEach { item ->
-                            val selected = pager.currentPage == item.ordinal
-                            ShortNavigationBarItem(selected = selected,
-                                onClick = { navigate(item) }, icon = { Glyph(item.icon(selected)) },
-                                label = { Text(item.title) })
+                Scaffold(
+                    modifier = Modifier.weight(1f),
+                    containerColor = colors.background,
+                    snackbarHost = {
+                        if (shown == detail) SnackbarHost(messages) { data ->
+                            Snackbar(
+                                snackbarData = data,
+                                containerColor = colors.surfaceContainerHighest,
+                                contentColor = colors.onSurface,
+                                actionColor = colors.primary,
+                                actionContentColor = colors.primary,
+                                dismissActionContentColor = colors.onSurfaceVariant,
+                            )
                         }
-                    }
-                },
-            ) { padding ->
-                val body = Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()
-                if (detail != null) {
-                    PageLayout(detail.title, detailBars[detail.ordinal], 960.dp, body) {
-                        val scroll = detailScrolls[detail.ordinal]
-                        when (detail) {
-                            SettingsDetail.CONTROLLER -> ConnectionPage(state, scroll, true, actions::refresh,
-                                connect, showHeading = false)
-                            SettingsDetail.UPDATES -> UpdatesPage(state, scroll, actions::upgrade)
-                            SettingsDetail.THEME -> ThemeSettingsPage(state.appearance, scroll, actions::setAppearance)
-                            SettingsDetail.OVERVIEW -> OverviewSettingsPage(state, actions, scroll)
-                            SettingsDetail.LOGS -> LogsPage(state, actions, scroll, paused) { paused = !paused }
-                            SettingsDetail.ABOUT -> AboutPage(scroll)
+                    },
+                    bottomBar = {
+                        if (!wide && shown == null) ShortNavigationBar(containerColor = colors.background) {
+                            Page.entries.forEach { item ->
+                                val selected = pager.currentPage == item.ordinal
+                                ShortNavigationBarItem(selected = selected,
+                                    onClick = { if (detail == null) navigate(item) }, icon = { Glyph(item.icon(selected)) },
+                                    label = { Text(item.title) })
+                            }
                         }
-                    }
-                } else {
-                    HorizontalPager(pager, body, verticalAlignment = Alignment.Top) { index ->
-                        val current = Page.entries[index]
-                        val maxPageWidth = if (current == Page.HOME && state.version != null) 1120.dp else 960.dp
-                        val title = if (current == Page.HOME) "ProxyLink" else current.title
-                        PageLayout(title, barStates[index], maxPageWidth) {
-                            when {
-                                current == Page.SETTINGS -> SettingsPage(state, settingsScroll) {
-                                    if (page == Page.SETTINGS) selectedDetail = it
+                    },
+                ) { padding ->
+                    val body = Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()
+                    if (shown != null) {
+                        PageLayout(shown.title, detailBars[shown.ordinal], 960.dp, body, showBack = true) {
+                            val scroll = detailScrolls[shown.ordinal]
+                            when (shown) {
+                                SettingsDetail.CONTROLLER -> ConnectionPage(state, scroll, shown == detail, actions::refresh,
+                                    connect, showHeading = false)
+                                SettingsDetail.UPDATES -> UpdatesPage(state, scroll, actions::upgrade)
+                                SettingsDetail.THEME -> ThemeSettingsPage(state.appearance, scroll, actions::setAppearance)
+                                SettingsDetail.OVERVIEW -> OverviewSettingsPage(state, actions, scroll)
+                                SettingsDetail.LOGS -> LogsPage(state, actions, scroll, paused) { paused = !paused }
+                                SettingsDetail.ABOUT -> AboutPage(scroll)
+                            }
+                        }
+                    } else {
+                        HorizontalPager(pager, body, userScrollEnabled = detail == null, verticalAlignment = Alignment.Top) { index ->
+                            val current = Page.entries[index]
+                            val maxPageWidth = if (current == Page.HOME && state.version != null) 1120.dp else 960.dp
+                            val title = if (current == Page.HOME) "ProxyLink" else current.title
+                            PageLayout(title, barStates[index], maxPageWidth) {
+                                when {
+                                    current == Page.SETTINGS -> SettingsPage(state, settingsScroll) {
+                                        if (page == Page.SETTINGS && detail == null) selectedDetail = it
+                                    }
+                                    state.version == null -> ConnectionPage(state, rememberLazyListState(),
+                                        current == page, actions::refresh, connect)
+                                    current == Page.HOME -> Overview(state, overviewScroll, actions)
+                                    current == Page.PROXIES -> ProxyPage(state, proxies, actions)
+                                    else -> SubscriptionsPage(state, subscriptionScroll, active = current == page,
+                                        onUpdate = actions::updateSubscription)
                                 }
-                                state.version == null -> ConnectionPage(state, rememberLazyListState(),
-                                    current == page, actions::refresh, connect)
-                                current == Page.HOME -> Overview(state, overviewScroll, actions)
-                                current == Page.PROXIES -> ProxyPage(state, proxies, actions)
-                                else -> SubscriptionsPage(state, subscriptionScroll, active = current == page,
-                                    onUpdate = actions::updateSubscription)
                             }
                         }
                     }
@@ -181,7 +182,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
 @Composable
 private fun PageLayout(
     title: String, barState: TopAppBarState, contentWidth: Dp, modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
+    showBack: Boolean = false, content: @Composable () -> Unit,
 ) {
     val behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(barState)
     val background = MaterialTheme.colorScheme.background
@@ -189,6 +190,15 @@ private fun PageLayout(
         horizontalAlignment = Alignment.CenterHorizontally) {
         LargeFlexibleTopAppBar(
             modifier = Modifier.testTag("page-title"),
+            navigationIcon = {
+                if (showBack) {
+                    // Route through the same dispatcher as system back, including draft cancellation.
+                    val dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+                    IconButton(onClick = dispatcher::onBackPressed) {
+                        Glyph(R.drawable.ic_arrow_back, "返回", size = 28.dp)
+                    }
+                }
+            },
             title = { Text(title, Modifier.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = background, scrolledContainerColor = background),
             scrollBehavior = behavior,

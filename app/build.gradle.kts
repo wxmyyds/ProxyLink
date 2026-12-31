@@ -46,9 +46,10 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
-    implementation("androidx.activity:activity-compose:1.11.0")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.9.4")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
+    implementation("androidx.activity:activity-compose:1.12.4")
+    implementation("androidx.navigation3:navigation3-ui:1.0.1")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
     implementation("androidx.compose.foundation:foundation:1.9.5")
     implementation("androidx.compose.animation:animation:1.9.5")
     implementation("androidx.compose.material3:material3:1.5.0-alpha12")
