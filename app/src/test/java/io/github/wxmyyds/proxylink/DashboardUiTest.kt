@@ -295,7 +295,7 @@ class DashboardUiTest {
         val type = compose.onNodeWithTag("subscription-type").getUnclippedBoundsInRoot()
         val update = compose.onNodeWithContentDescription("更新订阅 $longName").getUnclippedBoundsInRoot()
         assertTrue(name.right < type.left && type.right < update.left)
-        compose.onNodeWithText("2 小时前").assertIsDisplayed()
+        compose.onNodeWithText("更新于：2 小时前").assertIsDisplayed()
         compose.onNodeWithText("42%").assertIsDisplayed()
         preview("subscriptions-compact")
     }
@@ -414,11 +414,15 @@ class DashboardUiTest {
         val percent = compose.onNodeWithText("42%").assertIsDisplayed().getUnclippedBoundsInRoot()
         val bar = compose.onNodeWithContentDescription("流量使用进度").getUnclippedBoundsInRoot()
         assertTrue(bar.right < percent.left)
-        val expiry = compose.onNodeWithText("到期时间").getUnclippedBoundsInRoot()
-        val updated = compose.onNode(hasText("更新于") and hasText("2 小时前")).getUnclippedBoundsInRoot()
-        assertTrue(expiry.right < updated.left && expiry.top == updated.top)
-        assertTrue(expiry.top - providerName.bottom >= 16.dp)
-        assertTrue(percent.top - updated.bottom >= 16.dp)
+        val card = compose.onNodeWithTag("subscription-card").getUnclippedBoundsInRoot()
+        val expiry = compose.onNodeWithText("到期时间：", substring = true).getUnclippedBoundsInRoot()
+        val updated = compose.onNodeWithText("更新于：2 小时前").getUnclippedBoundsInRoot()
+        assertEquals(16.dp, providerName.left - card.left)
+        assertEquals(providerName.left, expiry.left)
+        assertEquals(expiry.left, updated.left)
+        assertTrue(expiry.top > providerName.bottom)
+        assertEquals(8.dp, updated.top - expiry.bottom)
+        assertEquals(8.dp, percent.top - updated.bottom)
         compose.onNodeWithContentDescription("流量使用进度").assertIsDisplayed()
             .assertRangeInfoEquals(ProgressBarRangeInfo(.42f, 0f..1f))
             .assert(hasStateDescription("已用 42 GiB / 100 GiB（42%），剩余 58 GiB"))
@@ -1008,7 +1012,7 @@ class DashboardUiTest {
         compose.onNodeWithText("订阅").performClick()
         compose.onNodeWithText("示例订阅").assertIsDisplayed()
         compose.onNodeWithText("示例订阅 2").assertIsDisplayed()
-        compose.onNode(hasText("到期时间") and hasText("不限时")).assertIsDisplayed()
+        compose.onNodeWithText("到期时间：不限时").assertIsDisplayed()
         preview("subscriptions-dark")
         compose.onNodeWithTag("subscriptions").performScrollToIndex(2)
         compose.onNodeWithText("已知额度合计").assertIsDisplayed()
@@ -1016,6 +1020,29 @@ class DashboardUiTest {
             .assert(hasStateDescription("已用 117 GiB / 200 GiB（58.5%），剩余 83 GiB"))
         compose.onNodeWithText("58.5%").assertIsDisplayed()
         compose.onNodeWithText("GiB", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun subscriptionsFormOneStaticGroupWithoutIncludingTheSummary() {
+        val first = sample.subscriptions!!.single()
+        val providers = listOf(first,
+            first.copy(name = "备用订阅", usage = SubscriptionUsage(76L shl 30, 100L shl 30),
+                expire = 0L, updateKey = "source-2"),
+            ProxyProvider("本地配置", "File", updatedAt = first.updatedAt, updateKey = "local"))
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample.copy(subscriptions = providers), actions) } }
+        compose.onNodeWithText("订阅").performClick()
+        val list = compose.onNodeWithTag("subscriptions").getUnclippedBoundsInRoot()
+        val cards = compose.onAllNodesWithTag("subscription-card").assertCountEquals(3)
+        compose.onAllNodes(hasTestTag("subscription-card") and hasClickAction()).assertCountEquals(0)
+        val rows = providers.indices.map { cards[it].getUnclippedBoundsInRoot() }
+        assertEquals(8.dp, rows.first().top - list.top)
+        for (row in rows) {
+            assertEquals(16.dp, row.left - list.left)
+            assertEquals(16.dp, list.right - row.right)
+        }
+        for ((above, below) in rows.zipWithNext()) assertEquals(2.dp, below.top - above.bottom)
+        val summary = compose.onNodeWithText("已知额度合计").getUnclippedBoundsInRoot()
+        assertTrue(summary.top - rows.last().bottom >= 16.dp)
+        preview("subscriptions-grouped")
     }
 
     @Test fun subscriptionUpdateRequiresConfirmationAndTargetsOnlyTheChosenCard() {

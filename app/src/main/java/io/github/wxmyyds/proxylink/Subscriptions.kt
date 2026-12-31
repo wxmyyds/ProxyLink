@@ -2,6 +2,7 @@
 
 package io.github.wxmyyds.proxylink
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,7 +15,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -23,7 +23,6 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -68,8 +67,8 @@ internal fun SubscriptionsPage(
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize().testTag("subscriptions"), state = scroll,
-            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(RowGap),
         ) {
             when {
                 state.subscriptionError != null -> item { Hint(state.subscriptionError) }
@@ -80,8 +79,8 @@ internal fun SubscriptionsPage(
                 else -> {
                     itemsIndexed(subscriptions, key = { index, provider ->
                         "provider:$index:${provider.name}"
-                    }) { _, provider ->
-                        ProviderCard(provider, now, enabled = active && !state.busy,
+                    }) { index, provider ->
+                        ProviderCard(provider, now, index, subscriptions.size, enabled = active && !state.busy,
                             updating = state.updatingProvider != null && state.updatingProvider == provider.updateKey,
                             onUpdate = { confirmation = provider })
                     }
@@ -117,32 +116,31 @@ internal fun SubscriptionsPage(
     )
 }
 
-// Adapted from zashboard's ProxyProvider card. All metadata comes from the same snapshot.
+// ColdFront's SavedDeviceCard layout: grouped, non-clickable surfaces with a separate action.
 @Composable
 private fun ProviderCard(
-    provider: ProxyProvider, now: Long, enabled: Boolean, updating: Boolean, onUpdate: () -> Unit,
+    provider: ProxyProvider, now: Long, index: Int, count: Int,
+    enabled: Boolean, updating: Boolean, onUpdate: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val updated = provider.updatedAt?.let { relativeUpdateTime(it, now) }
     Surface(
-        Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
-        color = colors.surfaceBright,
+        modifier = Modifier.fillMaxWidth().testTag("subscription-card")
+            .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()),
+        shape = rowShapes(index, count).shape,
+        color = colors.surfaceBright, contentColor = colors.onSurface,
     ) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(provider.name, Modifier.weight(1f, fill = false), maxLines = 2,
-                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold)
+                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
                     provider.vehicle?.let { type ->
                         Text(type.uppercase(), Modifier.testTag("subscription-type")
                             .background(colors.secondaryContainer, CircleShape)
-                            .padding(horizontal = 10.dp, vertical = 5.dp), maxLines = 1,
+                            .padding(horizontal = 8.dp, vertical = 3.dp), maxLines = 1,
                             color = colors.onSecondaryContainer, style = MaterialTheme.typography.labelMedium)
                     }
                 }
@@ -151,31 +149,19 @@ private fun ProviderCard(
                         contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(24.dp)) }
                 } else if (provider.updateKey != null) {
                     ActionIcon(R.drawable.ic_refresh, "更新订阅 ${provider.name}", enabled = enabled,
-                        tonal = true, onClick = onUpdate)
+                        tint = colors.onSurfaceVariant, onClick = onUpdate)
                 }
             }
-            if (provider.expire != null || updated != null) {
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    val field = Modifier.weight(1f).widthIn(min = 108.dp * LocalDensity.current.fontScale)
-                    provider.expire?.let {
-                        val date = if (it == 0L) "不限时"
-                        else Instant.ofEpochSecond(it).atZone(ZoneId.systemDefault()).toLocalDate().toString()
-                        SubscriptionDate("到期时间", date, field)
-                    }
-                    if (updated != null) SubscriptionDate("更新于", updated, field)
-                }
+            provider.expire?.let {
+                val date = if (it == 0L) "不限时"
+                    else Instant.ofEpochSecond(it).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+                Text("到期时间：$date", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            }
+            if (updated != null) {
+                Text("更新于：$updated", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             }
             provider.usage?.let { QuotaProgress(it) }
         }
-    }
-}
-
-@Composable
-private fun SubscriptionDate(label: String, value: String, modifier: Modifier) {
-    Column(modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -191,29 +177,24 @@ private fun QuotaProgress(usage: SubscriptionUsage) {
     }
     val label = "${percentage.toPlainString()}%"
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         LinearProgressIndicator(
             progress = { (percent / 100).coerceIn(0f, 1f) },
-            modifier = Modifier.weight(1f).height(10.dp).semantics {
+            modifier = Modifier.weight(1f).height(8.dp).semantics {
                 contentDescription = "流量使用进度"
                 stateDescription = "已用 ${bytes(usage.used, true)} / ${bytes(usage.total, true)}" +
                     "（$label），剩余 ${bytes(usage.remaining, true)}"
             },
             color = tint, trackColor = colors.outlineVariant,
         )
-        Text(label, color = tint, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Text(label, color = tint, style = MaterialTheme.typography.labelLarge)
     }
 }
 
 @Composable
 private fun QuotaSummary(usage: SubscriptionUsage) {
-    Surface(
-        Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-    ) {
-        Column(Modifier.padding(horizontal = 22.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("已知额度合计", style = MaterialTheme.typography.titleMedium)
-            QuotaProgress(usage)
-        }
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("已知额度合计", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        QuotaProgress(usage)
     }
 }
