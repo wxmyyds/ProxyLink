@@ -272,6 +272,20 @@ class ControllerTest {
         assertEquals("1.5 KiB", bytes(1536L, true))
     }
 
+    @Test fun closeTargetsOneEncodedIdAndNeverRetries() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.closeConnection("one/two")
+        val request = server.takeRequest()
+        assertEquals("DELETE", request.method)
+        assertEquals("/connections/one%2Ftwo", request.path)
+        assertEquals("Bearer test-only", request.getHeader("Authorization"))
+        server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+        server.enqueue(MockResponse().setResponseCode(204))
+        assertThrows(ApiError::class.java) { runBlocking { api.closeConnection("id") } }
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { api.closeConnection("") } }
+        assertEquals(2, server.requestCount)
+    }
+
     @Test fun connectionsUseAuthenticatedWebSocketWithoutUrlToken() = runBlocking {
         server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {

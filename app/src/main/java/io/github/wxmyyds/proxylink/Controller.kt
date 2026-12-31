@@ -251,6 +251,13 @@ internal class Controller(private val backend: Backend, private val secret: Stri
         awaitClose { socket.cancel() }
     }.buffer(2, BufferOverflow.DROP_OLDEST).timeout(8.seconds)
 
+    // The selection is a snapshot. A blanket DELETE could also terminate newer connections.
+    suspend fun closeConnection(id: String) {
+        require(id.isNotBlank() && id != "." && id != ".." && id.length <= 256)
+        val delete = request("connections") { addPathSegment(id) }.delete().build()
+        exchange<Unit>(singleAttempt, delete, 204) { _, send -> send(Unit) }.single()
+    }
+
     suspend fun select(group: String, node: String) {
         val body = JSONObject().put("name", node).toString().toRequestBody(jsonType)
         require(validProxyName(group))

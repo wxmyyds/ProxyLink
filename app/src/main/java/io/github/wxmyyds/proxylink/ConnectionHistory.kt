@@ -1,12 +1,20 @@
 package io.github.wxmyyds.proxylink
 
 import okhttp3.HttpUrl
+import org.json.JSONException
 import org.json.JSONObject
 
 // Port of zashboard's clash accessor, connections and conn-history. See assets/licenses/zashboard.txt.
 internal data class Connection(
     val source: String, val destination: String, val process: String,
     val outbound: String, val group: String, val bytes: Totals,
+    // Session-only fields. Dimension.key continues to use the registrable destination above.
+    val chains: List<String> = listOf(outbound, group).filter(String::isNotEmpty).distinct(),
+    val start: String = "", val rule: String = "", val rulePayload: String = "",
+    val host: String = destination, val sniffHost: String = "", val destinationIP: String = "",
+    val destinationPort: String = "", val sourcePort: String = "", val remoteDestination: String = "",
+    val network: String = "", val type: String = "", val geo: List<String> = emptyList(),
+    val inboundUser: String = "", val inboundName: String = "", val inboundPort: String = "",
 )
 internal data class ConnectionFrame(
     val active: Map<String, Connection>, val upload: Long?, val download: Long?,
@@ -68,9 +76,23 @@ internal data class HistoryArchive(
     val descending: Boolean = true,
 )
 
-private fun JSONObject.field(key: String): String {
-    val text = opt(key) as? String ?: return ""
-    return if ("://" in text || '?' in text) "-" else text.take(256)
+private fun Any?.safeText() = (this as? String)?.takeIf(::safeProviderName)
+    ?.takeUnless { it.contains("Bearer ", ignoreCase = true) }.orEmpty()
+
+private fun JSONObject.field(key: String) = opt(key).safeText().take(256)
+
+private fun JSONObject.port(key: String): String {
+    val port = when (val value = opt(key)) {
+        is Int -> value
+        is String -> value.toIntOrNull()
+        else -> null
+    }
+    return port?.takeIf { it in 1..65535 }?.toString().orEmpty()
+}
+
+private fun JSONObject.strings(key: String): List<String> {
+    val values = optJSONArray(key) ?: return emptyList()
+    return List(values.length()) { values.opt(it).safeText().take(256) }
 }
 
 // Use OkHttp's bundled public suffix list (including private registries); this never does DNS.
@@ -90,18 +112,28 @@ internal fun connectionFrame(root: JSONObject): ConnectionFrame {
     fun JSONObject.counter(name: String) = optLong(name, -1).takeIf { it >= 0 }
     for (i in 0 until (list?.length() ?: 0)) {
         val item = list!!.getJSONObject(i)
-        val id = item.getString("id")
+        val id = item.opt("id").safeText().takeIf { it.length in 1..256 && it != "." && it != ".." }
+            ?: throw JSONException("Invalid connection ID")
         val meta = item.optJSONObject("metadata") ?: JSONObject()
-        val host = meta.field("host").ifEmpty { meta.field("sniffHost") }.ifEmpty { meta.field("destinationIP") }
-        val process = meta.field("process").ifEmpty {
-            meta.field("processPath").substringAfterLast('/').substringAfterLast('\\')
-        }
-        val chains = item.optJSONArray("chains")
-        fun hop(index: Int) = (chains?.opt(index) as? String)?.takeUnless { "://" in it || '?' in it }?.take(256).orEmpty()
+        val host = meta.field("host")
+        val sniff = meta.field("sniffHost")
+        val ip = meta.field("destinationIP")
+        val target = host.ifEmpty { sniff }.ifEmpty { ip }
+        val process = meta.opt("process").safeText().ifEmpty { meta.opt("processPath").safeText() }
+            .substringAfterLast('/').substringAfterLast('\\').take(256)
+        val chains = item.strings("chains")
         active[id] = Connection(
-            source = meta.field("sourceIP"), destination = domains.getOrPut(host) { domain(host) }, process = process,
-            outbound = hop(0), group = hop((chains?.length() ?: 0) - 1),
+            source = meta.field("sourceIP"), destination = domains.getOrPut(target) { domain(target) }, process = process,
+            outbound = chains.firstOrNull().orEmpty(), group = chains.lastOrNull().orEmpty(),
             bytes = Totals(1, item.counter("upload"), item.counter("download")),
+            chains = chains.filter(String::isNotEmpty), start = item.field("start"),
+            rule = item.field("rule"), rulePayload = item.field("rulePayload"),
+            host = host, sniffHost = sniff, destinationIP = ip, destinationPort = meta.port("destinationPort"),
+            sourcePort = meta.port("sourcePort"), remoteDestination = meta.field("remoteDestination"),
+            network = meta.field("network"), type = meta.field("type"),
+            geo = meta.strings("destinationGeoIP").filter(String::isNotEmpty),
+            inboundUser = meta.field("inboundUser"), inboundName = meta.field("inboundName"),
+            inboundPort = meta.port("inboundPort"),
         )
     }
     return ConnectionFrame(active, root.counter("uploadTotal"), root.counter("downloadTotal"))

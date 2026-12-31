@@ -38,7 +38,7 @@ import kotlinx.coroutines.launch
 internal enum class Page(val title: String, private val filled: Int, private val outline: Int) {
     HOME("概览", R.drawable.ic_overview, R.drawable.ic_overview_outline),
     PROXIES("代理", R.drawable.ic_proxy, R.drawable.ic_proxy_outline),
-    SUBSCRIPTIONS("订阅", R.drawable.ic_cloud_download, R.drawable.ic_cloud_download_outline),
+    CONNECTIONS("连接", R.drawable.ic_connections, R.drawable.ic_connections_outline),
     SETTINGS("设置", R.drawable.ic_settings, R.drawable.ic_settings_outline);
 
     fun icon(selected: Boolean): Int = if (selected) filled else outline
@@ -65,7 +65,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     val proxies = rememberProxyBrowser()
     val overviewScroll = rememberLazyListState()
     val settingsScroll = rememberLazyListState()
-    val subscriptionScroll = rememberLazyListState()
+    val browser = rememberConnectionBrowser(state.backend, state.session)
     val detailScrolls = SettingsDetail.entries.map { key(it) { rememberLazyListState() } }
     LaunchedEffect(state.session) { if (state.session > 0) proxies.reset() }
     val messages = remember { SnackbarHostState() }
@@ -147,10 +147,12 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                             when (shown) {
                                 SettingsDetail.BACKEND -> BackendPage(state, scroll, shown == detail, actions::refresh,
                                     actions::connect, showHeading = false)
+                                SettingsDetail.SUBSCRIPTIONS -> SubscriptionsPage(state, scroll, active = shown == detail,
+                                    onUpdate = actions::updateSubscription)
                                 SettingsDetail.UPDATES -> UpdatesPage(state, scroll, actions::upgrade)
                                 SettingsDetail.THEME -> ThemeSettingsPage(state.appearance, scroll, actions::setAppearance)
                                 SettingsDetail.OVERVIEW -> OverviewSettingsPage(state, actions, scroll)
-                                SettingsDetail.LOGS -> CompositionLocalProvider(LocalLogMessages provides messages) {
+                                SettingsDetail.LOGS -> CompositionLocalProvider(LocalMessages provides messages) {
                                     LogsPage(state, actions, scroll, paused) { paused = !paused }
                                 }
                                 SettingsDetail.ABOUT -> AboutPage(scroll)
@@ -170,8 +172,9 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                                         current == page && detail == null, actions::refresh, actions::connect)
                                     current == Page.HOME -> Overview(state, overviewScroll, actions)
                                     current == Page.PROXIES -> ProxyPage(state, proxies, actions)
-                                    else -> SubscriptionsPage(state, subscriptionScroll, active = current == page,
-                                        onUpdate = actions::updateSubscription)
+                                    else -> CompositionLocalProvider(LocalMessages provides messages) {
+                                        ConnectionsPage(state, browser, actions, active = current == page)
+                                    }
                                 }
                             }
                         }

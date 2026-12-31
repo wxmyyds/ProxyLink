@@ -45,19 +45,21 @@ internal enum class SettingsDetail(
     val title: String, val summary: String, val icon: Int, private val needsConnection: Boolean = true,
 ) {
     BACKEND("后端", "后端类型、连接地址和密钥", R.drawable.ic_link, needsConnection = false),
-    UPDATES("在线更新", "更新核心或 Web 面板", R.drawable.ic_cloud_download),
+    SUBSCRIPTIONS("订阅", "查看用量、到期时间和更新订阅", R.drawable.ic_cloud_download),
+    UPDATES("在线更新", "更新核心或 Web 面板", R.drawable.ic_sync),
     THEME("主题设置", "配色、明暗模式和返回动画", R.drawable.ic_theme, needsConnection = false),
     OVERVIEW("概览", "分组、排序和清理连接统计", R.drawable.ic_overview),
     LOGS("日志", "查看和筛选核心运行日志", R.drawable.ic_article),
     ABOUT("关于", "客户端版本与项目许可", R.drawable.ic_info, needsConnection = false);
 
-    fun available(state: Dashboard) = !needsConnection || state.version != null
+    fun available(state: Dashboard) = !needsConnection || (state.version != null &&
+        (this != SUBSCRIPTIONS || state.backend.mihomo))
 }
 
 private val settingsPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 40.dp)
 
 private val settingsGroups = listOf(
-    "核心" to listOf(SettingsDetail.BACKEND, SettingsDetail.UPDATES),
+    "核心" to listOf(SettingsDetail.BACKEND, SettingsDetail.SUBSCRIPTIONS, SettingsDetail.UPDATES),
     "通用" to listOf(SettingsDetail.THEME, SettingsDetail.OVERVIEW, SettingsDetail.LOGS),
     "其他" to listOf(SettingsDetail.ABOUT),
 )
@@ -72,8 +74,12 @@ internal fun SettingsPage(state: Dashboard, scroll: LazyListState, openDetail: (
                     details.forEachIndexed { index, detail ->
                         SegmentedRow(detail.title, index, details.size, onClick = { openDetail(detail) },
                             enabled = detail.available(state), leading = { Glyph(detail.icon) },
-                            supporting = { Text(if (detail == SettingsDetail.UPDATES && !state.backend.mihomo)
-                                "更新 Web 面板" else detail.summary) }, trailing = { Glyph(R.drawable.ic_right) })
+                            supporting = { Text(when {
+                                state.backend.mihomo -> detail.summary
+                                detail == SettingsDetail.UPDATES -> "更新 Web 面板"
+                                detail == SettingsDetail.SUBSCRIPTIONS -> "sing-box 不提供代理订阅列表"
+                                else -> detail.summary
+                            }) }, trailing = { Glyph(R.drawable.ic_right) })
                     }
                 }
             }

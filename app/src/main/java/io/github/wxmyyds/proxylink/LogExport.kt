@@ -5,7 +5,6 @@ import android.content.ContentResolver
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import java.io.IOException
@@ -14,8 +13,6 @@ import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-internal val LocalLogMessages = staticCompositionLocalOf<SnackbarHostState?> { null }
 
 // Never accept a filesystem path from a document picker or put the logs into the Intent.
 internal fun writeLogDocument(resolver: ContentResolver, uri: Uri, snapshot: String) {
@@ -27,7 +24,7 @@ internal fun writeLogDocument(resolver: ContentResolver, uri: Uri, snapshot: Str
 @Composable
 internal fun LogExportButton(text: String) {
     val resolver = LocalContext.current.contentResolver
-    val messages = LocalLogMessages.current
+    val messages = LocalMessages.current
     val scope = rememberCoroutineScope()
     // In memory only: a recreated picker must never export a different session's logs.
     var pending by remember { mutableStateOf<String?>(null) }

@@ -61,7 +61,7 @@ class DashboardUiTest {
         override fun clearHistory() { clearCount++ }
         override fun network(request: NetworkRequest) { probe = request }
         var chosen: String? = null
-        var selectedMode = RoutingMode.RULE
+        var selectedMode: RoutingMode? = null
         val proxyTargets = mutableListOf<ProxyTarget>()
         var proxyStops = 0
         val subscriptionUpdates = mutableListOf<ProxyProvider>()
@@ -86,6 +86,8 @@ class DashboardUiTest {
             keptKey = secret == null
         }
         override fun setAppearance(value: Appearance) { appearance.value = value }
+        var closing: Set<String>? = null
+        override fun closeConnections(session: Long, ids: Set<String>) { closing = ids }
         override fun clearLogs() = Unit
     }
 
@@ -360,7 +362,7 @@ class DashboardUiTest {
         assertTrue(shorter.left > reset.left)
         assertEquals(reset.right, shorter.right)
         assertEquals(shorter.left - reset.left, widerSpeed.right - speed.right)
-        compose.onNodeWithText("订阅").performClick()
+        openSubscriptions()
         val name = compose.onNodeWithText(longName).getUnclippedBoundsInRoot()
         val type = compose.onNodeWithTag("subscription-type").getUnclippedBoundsInRoot()
         val update = compose.onNodeWithContentDescription("更新订阅 $longName").getUnclippedBoundsInRoot()
@@ -368,7 +370,7 @@ class DashboardUiTest {
         val updated = compose.onNodeWithText("更新于：2 小时前").assertIsDisplayed().getUnclippedBoundsInRoot()
         val used = compose.onNodeWithText("42%").assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue(used.left > updated.right && used.top < updated.top && used.bottom <= updated.bottom)
-        preview("subscriptions-compact")
+        preview("subscriptions-compact", detail = true)
     }
 
     @Test fun proxyHeaderCountsLiveResultsAndUnknownOrFailedDelaysAreStillButtons() {
@@ -467,7 +469,7 @@ class DashboardUiTest {
         compose.onNodeWithText("自动优选").performClick()
         compose.onNodeWithText(nodes[1]).assertIsNotEnabled()
         compose.onNodeWithText("日志").assertDoesNotExist()
-        compose.onNodeWithText("订阅").performClick()
+        openSubscriptions()
         compose.onNodeWithText("示例订阅").assertIsDisplayed()
         assertNull(actions.feed)
         compose.onNodeWithText("代理提供商").assertDoesNotExist()
@@ -505,8 +507,8 @@ class DashboardUiTest {
             .assertRangeInfoEquals(ProgressBarRangeInfo(.42f, 0f..1f))
             .assert(hasStateDescription("已用 42 GiB / 100 GiB（42%），剩余 58 GiB"))
         compose.onNodeWithContentDescription("添加订阅").assertIsDisplayed().assertIsNotEnabled()
-        preview("subscriptions")
-        compose.onNodeWithText("设置").performClick()
+        preview("subscriptions", detail = true)
+        compose.onNodeWithContentDescription("返回").performClick()
         compose.onNodeWithText("主题设置").assertIsEnabled()
         compose.onNodeWithText("127.0.0.1:9090").assertDoesNotExist()
         compose.onNodeWithText("核心版本  v1.0.0").assertDoesNotExist()
@@ -566,7 +568,7 @@ class DashboardUiTest {
     @Test fun settingsGroupCoreGeneralAndOtherWithOfflineClientInfo() {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(Dashboard(), actions) } }
         compose.onNodeWithText("设置").performClick()
-        val labels = listOf("核心", "后端", "在线更新", "通用", "主题设置", "概览", "日志", "其他", "关于")
+        val labels = listOf("核心", "后端", "订阅", "在线更新", "通用", "主题设置", "概览", "日志", "其他", "关于")
         val rows = labels.map { label ->
             compose.onNode(hasText(label) and hasAnyAncestor(hasTestTag("settings")))
                 .assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -882,9 +884,9 @@ class DashboardUiTest {
         compose.onNodeWithText("自动优选").assertValueEquals("已收起")
         compose.onNodeWithText(nodes[3]).assertDoesNotExist()
         assertNull(actions.chosen)
-        compose.onNodeWithText("订阅").performClick()
+        openSubscriptions()
         compose.onNodeWithText("示例订阅").assertIsDisplayed()
-        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithContentDescription("返回").performClick()
         preview("settings-wide-dark")
         openOverviewSettings()
         compose.onNodeWithText("连接统计").assertIsDisplayed()
@@ -1011,16 +1013,16 @@ class DashboardUiTest {
     }
 
     @Test fun navigationUsesDistinctRoundedIconsForSelectedDestinations() {
-        assertEquals(listOf("概览", "代理", "订阅", "设置"), Page.entries.map { it.title })
+        assertEquals(listOf("概览", "代理", "连接", "设置"), Page.entries.map { it.title })
         for (page in Page.entries) assertNotEquals(page.icon(true), page.icon(false))
-        assertEquals(R.drawable.ic_cloud_download, Page.SUBSCRIPTIONS.icon(true))
-        assertEquals(R.drawable.ic_cloud_download_outline, Page.SUBSCRIPTIONS.icon(false))
+        assertEquals(R.drawable.ic_connections, Page.CONNECTIONS.icon(true))
+        assertEquals(R.drawable.ic_connections_outline, Page.CONNECTIONS.icon(false))
     }
 
     @Test fun subscriptionPageDistinguishesLoadingFailureAndNoProviders() {
         val data = mutableStateOf(sample.copy(subscriptions = null))
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
-        compose.onNodeWithText("订阅").performClick()
+        openSubscriptions()
         compose.onNodeWithText("正在读取订阅…").assertIsDisplayed()
         val error = "订阅读取失败，请到「设置 → 后端」刷新"
         compose.runOnIdle { data.value = data.value.copy(subscriptionError = error) }
@@ -1028,6 +1030,13 @@ class DashboardUiTest {
         compose.runOnIdle { data.value = sample.copy(subscriptions = emptyList()) }
         compose.onNodeWithText("暂无订阅").assertIsDisplayed()
         assertNull(actions.feed)
+    }
+
+    private fun openSubscriptions() {
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("订阅").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithTag("subscriptions").assertIsDisplayed()
+        compose.onNodeWithContentDescription("返回").assertIsDisplayed()
     }
 
     private fun openOverviewSettings() {
@@ -1197,7 +1206,7 @@ class DashboardUiTest {
         compose.onNodeWithText("近 60 秒").assertIsDisplayed()
         compose.onNodeWithText("累计 4.57 GB").assertIsDisplayed()
         compose.onNodeWithText("累计 123 MB").assertIsDisplayed()
-        val connections = compose.onNodeWithText("活动连接").getUnclippedBoundsInRoot()
+        val connections = compose.onNodeWithText("活动连接").assertHasNoClickAction().getUnclippedBoundsInRoot()
         val memory = compose.onNodeWithText("内存占用").getUnclippedBoundsInRoot()
         assertEquals(connections.top, memory.top)
         compose.onNodeWithText("未检测").assertIsDisplayed()
@@ -1367,11 +1376,11 @@ class DashboardUiTest {
         compose.onNodeWithText("查看 IP").performClick()
         compose.waitForIdle()
         assertEquals(NetworkRequest.ToggleVisibility, actions.probe)
-        compose.onNodeWithText("订阅").performClick()
+        openSubscriptions()
         compose.onNodeWithText("示例订阅").assertIsDisplayed()
         compose.onNodeWithText("示例订阅 2").assertIsDisplayed()
         compose.onNodeWithText("到期时间：不限时").assertIsDisplayed()
-        preview("subscriptions-dark")
+        preview("subscriptions-dark", detail = true)
         compose.onNodeWithTag("subscriptions").performScrollToIndex(2)
         compose.onNodeWithText("已知额度合计").assertIsDisplayed()
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(.585f, 0f..1f))).assertIsDisplayed()
@@ -1389,7 +1398,7 @@ class DashboardUiTest {
                 expire = 0L, updateKey = "source-2"),
             ProxyProvider("本地配置", "File", updatedAt = first.updatedAt, updateKey = "local"))
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample.copy(subscriptions = providers), actions) } }
-        compose.onNodeWithText("订阅").performClick()
+        openSubscriptions()
         val list = compose.onNodeWithTag("subscriptions").getUnclippedBoundsInRoot()
         val cards = compose.onAllNodesWithTag("subscription-card").assertCountEquals(3)
         compose.onAllNodes(hasTestTag("subscription-card") and hasClickAction()).assertCountEquals(0)
@@ -1402,7 +1411,7 @@ class DashboardUiTest {
         for ((above, below) in rows.zipWithNext()) assertEquals(2.dp, below.top - above.bottom)
         val summary = compose.onNodeWithText("已知额度合计").getUnclippedBoundsInRoot()
         assertTrue(summary.top - rows.last().bottom >= 16.dp)
-        preview("subscriptions-grouped")
+        preview("subscriptions-grouped", detail = true)
     }
 
     @Test fun subscriptionUpdateRequiresConfirmationAndTargetsOnlyTheChosenCard() {
@@ -1410,7 +1419,7 @@ class DashboardUiTest {
         val other = ProxyProvider("另一订阅", "File", updateKey = "source-2")
         val data = mutableStateOf(sample.copy(subscriptions = listOf(first, other, ProxyProvider("内联", "Inline"))))
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
-        compose.onNodeWithText("订阅").performClick()
+        openSubscriptions()
         compose.onNodeWithContentDescription("更新订阅 内联").assertDoesNotExist()
         val button = compose.onNodeWithContentDescription("更新订阅 另一订阅")
         button.performClick()
@@ -1435,14 +1444,14 @@ class DashboardUiTest {
                 DashboardScreen(data.value, actions)
             }
         }
-        compose.onNodeWithText("订阅").performClick()
+        openSubscriptions()
         compose.onNodeWithContentDescription("更新订阅 示例订阅").performClick()
         compose.onNodeWithText("确认更新").performClick()
         assertEquals(sample.subscriptions, actions.subscriptionUpdates)
         compose.runOnIdle { data.value = data.value.copy(message = "订阅已更新") }
         fun checkBar(name: String) {
             val text = compose.onNodeWithText("订阅已更新").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            val image = preview(name)
+            val image = preview(name, detail = true)
             // The right half of this short message has only the snackbar background.
             assertEquals(expected, image.getPixel(image.width * 3 / 4, text.center.y.toInt()))
         }
@@ -1469,7 +1478,7 @@ class DashboardUiTest {
             ProxyProvider("无总量", usage = SubscriptionUsage(9, null)),
             ProxyProvider("超额", usage = SubscriptionUsage(9, 8)))
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample.copy(subscriptions = cards), actions) } }
-        compose.onNodeWithText("订阅").performClick()
+        openSubscriptions()
         compose.onNodeWithText("本地示例").assertIsDisplayed()
         compose.onNodeWithText("无总量").assertIsDisplayed()
         compose.onNodeWithText("112.5%").assertIsDisplayed()
@@ -1488,7 +1497,7 @@ class DashboardUiTest {
         }
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample.copy(subscriptions = cards), actions) } }
         compose.onNodeWithContentDescription("添加订阅").assertDoesNotExist()
-        compose.onNodeWithText("订阅").performClick()
+        openSubscriptions()
         compose.onNodeWithText("本地示例").assertIsDisplayed()
         compose.onNodeWithText("FILE").assertIsDisplayed()
         val list = compose.onNodeWithTag("subscriptions")
@@ -1499,7 +1508,7 @@ class DashboardUiTest {
         val collapsed = button.assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue(collapsed.right - collapsed.left < expanded.right - expanded.left)
         assertEquals(collapsed.bottom - collapsed.top, collapsed.right - collapsed.left)
-        preview("subscriptions-scrolled")
+        preview("subscriptions-scrolled", detail = true)
         list.performScrollToIndex(0)
         compose.waitForIdle()
         val restored = button.getUnclippedBoundsInRoot()
@@ -1538,7 +1547,7 @@ class DashboardUiTest {
         val huge = ProxyProvider("大额度", usage = SubscriptionUsage(0, Long.MAX_VALUE))
         val data = sample.copy(subscriptions = sample.subscriptions.orEmpty() + huge)
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data, actions) } }
-        compose.onNodeWithText("订阅").performClick()
+        openSubscriptions()
         compose.onNodeWithText("已知额度合计").assertDoesNotExist()
         compose.onNodeWithText("大额度").assertIsDisplayed()
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(.42f, 0f..1f))).assertIsDisplayed()

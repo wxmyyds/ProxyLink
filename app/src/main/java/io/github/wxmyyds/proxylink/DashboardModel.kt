@@ -40,6 +40,7 @@ internal data class Dashboard(
     val message: String = "",
     val traffic: List<Traffic> = emptyList(),
     val resources: List<Resources> = emptyList(),
+    val connections: ConnectionSnapshot = ConnectionSnapshot(),
     val resourcesError: String? = null,
     val history: HistoryView = HistoryView(),
     val historyError: String? = null,
@@ -71,6 +72,7 @@ internal interface DashboardActions {
     fun upgrade(target: Update)
     fun observe(feed: Feed?)
     fun clearLogs()
+    fun closeConnections(session: Long, ids: Set<String>)
     fun trackConnections(enabled: Boolean)
     fun trackNetwork(enabled: Boolean)
     fun stopNetwork()
@@ -90,6 +92,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     private var stream: Job? = null
     private var memory: Job? = null
     private var connections: Job? = null
+    private var tracker = ConnectionTracker()
     private var metadata: Job? = null
     private val proxyTests = ProxyTests(mutable)
     private val checks = NetworkChecks(networkSession)
@@ -150,6 +153,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         history = null
         metadata?.cancel()
         proxyTests.stop()
+        tracker = ConnectionTracker()
         historyStore = HistoryStore(historyDirectory, backend)
         controller = Controller(backend, secret)
         mutable.update { Dashboard(session = it.session + 1, backend = backend, hasSecret = secret.isNotEmpty(),
@@ -299,9 +303,11 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     override fun trackConnections(enabled: Boolean) {
         connections?.cancel()
         connections = null
+        tracker.interrupt()
         if (!enabled || state.value.version == null) {
             saveHistory()
-            mutable.update { it.copy(resources = emptyList(), history = HistoryView(), historyLoading = false,
+            mutable.update { it.copy(resources = emptyList(), connections = it.connections.copy(active = emptyList(), time = 0),
+                history = HistoryView(), historyLoading = false,
                 resourcesError = null) }
             return
         }
@@ -320,17 +326,41 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
             }
             val error = streamError {
                 controller.connections().collect { frame ->
-                    book.update(frame)
+                    currentCoroutineContext().ensureActive()
+                    val snapshot = tracker.update(frame)
+                    book.update(frame, snapshot.time)
                     val resources = Resources(frame.active.size, frame.upload, frame.download)
                     val view = book.view()
-                    mutable.update { it.copy(resources = (it.resources + resources).takeLast(62),
+                    mutable.update { it.copy(connections = snapshot, resources = (it.resources + resources).takeLast(62),
                         history = view) }
                 }
             }
             flush.cancel()
             currentCoroutineContext().ensureActive()
             saveHistory()
-            mutable.update { it.copy(resources = emptyList(), resourcesError = error) }
+            tracker.interrupt()
+            mutable.update { it.copy(resources = emptyList(), resourcesError = error,
+                connections = it.connections.copy(active = emptyList(), time = 0)) }
+        }
+    }
+
+    override fun closeConnections(session: Long, ids: Set<String>) {
+        val current = state.value
+        if (current.busy || current.session != session || current.version == null || ids.isEmpty()) return
+        val targets = current.connections.active.map { it.id }.filter { it in ids }
+        if (targets.isEmpty()) return
+        perform(writing = true) {
+            var sent = 0
+            for (id in targets) {
+                if (state.value.connections.time == 0L) break
+                try {
+                    controller.closeConnection(id)
+                    sent++
+                } catch (_: IOException) {
+                    return@perform "已提交 $sent 条，后续断开失败，请核对列表"
+                }
+            }
+            "已提交断开 $sent 条连接，请以实时列表为准"
         }
     }
 

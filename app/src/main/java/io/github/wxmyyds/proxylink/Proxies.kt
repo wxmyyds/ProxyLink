@@ -238,7 +238,7 @@ private fun GroupHeader(
 }
 
 @Composable
-private fun NodeTile(
+internal fun NodeTile(
     name: String, node: Node?, selected: Boolean, enabled: Boolean, testing: Boolean,
     testEnabled: Boolean, modifier: Modifier, onClick: () -> Unit, onTest: () -> Unit,
 ) {
