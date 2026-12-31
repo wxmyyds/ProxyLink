@@ -146,7 +146,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                             SettingsDetail.CONTROLLER -> ConnectionPage(state, scroll, true, actions::refresh,
                                 connect, showHeading = false)
                             SettingsDetail.UPDATES -> UpdatesPage(state, scroll, actions::upgrade)
-                            SettingsDetail.COLORS -> ColorsPage(state.appearance, scroll, actions::setAppearance)
+                            SettingsDetail.THEME -> ThemeSettingsPage(state.appearance, scroll, actions::setAppearance)
                             SettingsDetail.OVERVIEW -> OverviewSettingsPage(state, actions, scroll)
                             SettingsDetail.LOGS -> LogsPage(state, actions, scroll, paused) { paused = !paused }
                             SettingsDetail.ABOUT -> AboutPage(scroll)
@@ -159,7 +159,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                         val title = if (current == Page.HOME) "ProxyLink" else current.title
                         PageLayout(title, barStates[index], maxPageWidth) {
                             when {
-                                current == Page.SETTINGS -> SettingsPage(state, actions, settingsScroll) {
+                                current == Page.SETTINGS -> SettingsPage(state, settingsScroll) {
                                     if (page == Page.SETTINGS) selectedDetail = it
                                 }
                                 state.version == null -> ConnectionPage(state, rememberLazyListState(),

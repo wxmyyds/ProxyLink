@@ -3,12 +3,9 @@
 package io.github.wxmyyds.proxylink
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -40,7 +37,7 @@ private class ControllerDraft(port: Int) {
 internal enum class SettingsDetail(val title: String, val icon: Int, private val needsConnection: Boolean = true) {
     CONTROLLER("本机控制器", R.drawable.ic_link, needsConnection = false),
     UPDATES("在线更新", R.drawable.ic_cloud_download),
-    COLORS("界面配色", R.drawable.ic_palette, needsConnection = false),
+    THEME("主题设置", R.drawable.ic_theme, needsConnection = false),
     OVERVIEW("概览", R.drawable.ic_overview),
     LOGS("日志", R.drawable.ic_article),
     ABOUT("关于", R.drawable.ic_info, needsConnection = false);
@@ -50,31 +47,25 @@ internal enum class SettingsDetail(val title: String, val icon: Int, private val
 
 private val settingsPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 40.dp)
 
+private val settingsGroups = listOf(
+    "核心" to listOf(SettingsDetail.CONTROLLER, SettingsDetail.UPDATES),
+    "通用" to listOf(SettingsDetail.THEME, SettingsDetail.OVERVIEW, SettingsDetail.LOGS),
+    "其他" to listOf(SettingsDetail.ABOUT),
+)
+
 @Composable
-internal fun SettingsPage(state: Dashboard, actions: DashboardActions, scroll: LazyListState,
-                          openDetail: (SettingsDetail) -> Unit) {
-    val appearance = state.appearance
+internal fun SettingsPage(state: Dashboard, scroll: LazyListState, openDetail: (SettingsDetail) -> Unit) {
     LazyColumn(Modifier.fillMaxSize().testTag("settings"), state = scroll, contentPadding = settingsPadding,
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item("core") {
-            SettingsGroup("核心") {
-                DetailRow(SettingsDetail.CONTROLLER, 0, 2, state, openDetail)
-                DetailRow(SettingsDetail.UPDATES, 1, 2, state, openDetail)
-            }
-        }
-        item("general") {
-            SettingsGroup("通用") {
-                ChoiceRow("主题模式", 0, 4, ThemeMode.entries, appearance.mode, ThemeMode::label,
-                    leading = { Glyph(R.drawable.ic_theme) },
-                ) { actions.setAppearance(appearance.copy(mode = it)) }
-                DetailRow(SettingsDetail.COLORS, 1, 4, state, openDetail, summary = appearance.palette.label)
-                DetailRow(SettingsDetail.OVERVIEW, 2, 4, state, openDetail)
-                DetailRow(SettingsDetail.LOGS, 3, 4, state, openDetail)
-            }
-        }
-        item("other") {
-            SettingsGroup("其他") {
-                DetailRow(SettingsDetail.ABOUT, 0, 1, state, openDetail)
+        for ((title, details) in settingsGroups) {
+            item(title) {
+                SettingsGroup(title) {
+                    details.forEachIndexed { index, detail ->
+                        SegmentedRow(detail.title, index, details.size, onClick = { openDetail(detail) },
+                            enabled = detail.available(state), leading = { Glyph(detail.icon) },
+                            trailing = { Glyph(R.drawable.ic_right) })
+                    }
+                }
             }
         }
     }
@@ -86,14 +77,6 @@ private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
         SectionTitle(title)
         Column(verticalArrangement = Arrangement.spacedBy(RowGap)) { content() }
     }
-}
-
-@Composable
-private fun DetailRow(detail: SettingsDetail, index: Int, count: Int, state: Dashboard,
-                      open: (SettingsDetail) -> Unit, summary: String? = null) {
-    SegmentedRow(detail.title, index, count, onClick = { open(detail) }, enabled = detail.available(state),
-        leading = { Glyph(detail.icon) }, trailing = { Glyph(R.drawable.ic_right) },
-        supporting = if (summary != null) ({ Text(summary) }) else null)
 }
 
 @Composable
@@ -200,43 +183,25 @@ private val PaletteStyle.label get() = when (this) {
 }
 
 @Composable
-internal fun ColorsPage(appearance: Appearance, scroll: LazyListState, change: (Appearance) -> Unit) {
+internal fun ThemeSettingsPage(appearance: Appearance, scroll: LazyListState, change: (Appearance) -> Unit) {
     val supported = supportsDynamicColor
-    val dark = appearance.mode.isDark(isSystemInDarkTheme())
-    val seed = appearance.colorSeed()
-    LazyColumn(Modifier.fillMaxSize().testTag("colors"), state = scroll, contentPadding = settingsPadding,
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = settingsPadding,
+        verticalArrangement = Arrangement.spacedBy(RowGap)) {
         item("dynamic") {
-            SwitchRow("动态取色", 0, 1, supported && appearance.dynamicColor, supported, R.drawable.ic_dynamic,
+            SwitchRow("动态取色", 0, 3, supported && appearance.dynamicColor, supported, R.drawable.ic_dynamic,
                 if (supported) "跟随系统壁纸配色" else "需要 Android 12 或更高版本") {
                 change(appearance.copy(dynamicColor = it))
             }
         }
-        item("palettes") {
-            Column {
-                SectionTitle("调色板")
-                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(RowGap)) {
-                    PaletteStyle.entries.forEachIndexed { index, palette ->
-                        val preview = remember(dark, seed, palette) { proxyLinkColors(dark, palette, seed) }
-                        val selected = palette == appearance.palette
-                        SegmentedListItem(
-                            selected = selected,
-                            onClick = { if (!selected) change(appearance.copy(palette = palette)) },
-                            modifier = Modifier.fillMaxWidth(), colors = rowColors(),
-                            shapes = selectionRowShapes(index, PaletteStyle.entries.size),
-                            leadingContent = {
-                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    for (tone in listOf(preview.primary, preview.secondary, preview.tertiary)) {
-                                        Box(Modifier.size(14.dp).background(tone, CircleShape))
-                                    }
-                                }
-                            },
-                            trailingContent = { if (selected) Glyph(R.drawable.ic_check, color = MaterialTheme.colorScheme.primary) },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) { Text(palette.label) }
-                    }
-                }
-            }
+        item("palette") {
+            ChoiceRow("调色板", 1, 3, PaletteStyle.entries, appearance.palette, PaletteStyle::label,
+                leading = { Glyph(R.drawable.ic_palette) },
+            ) { change(appearance.copy(palette = it)) }
+        }
+        item("mode") {
+            ChoiceRow("主题模式", 2, 3, ThemeMode.entries, appearance.mode, ThemeMode::label,
+                leading = { Glyph(R.drawable.ic_theme) },
+            ) { change(appearance.copy(mode = it)) }
         }
     }
 }

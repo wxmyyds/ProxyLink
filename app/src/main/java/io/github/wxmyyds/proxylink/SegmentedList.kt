@@ -49,7 +49,7 @@ internal fun rowShapes(index: Int, count: Int): ListItemShapes {
 }
 
 @Composable
-internal fun rowColors(): ListItemColors {
+private fun rowColors(): ListItemColors {
     val colors = MaterialTheme.colorScheme
     val container = colors.surfaceBright
     return ListItemDefaults.segmentedColors(
@@ -111,11 +111,10 @@ internal fun SegmentedRow(
 }
 
 @Composable
-internal fun selectionRowShapes(index: Int, count: Int): ListItemShapes {
+internal fun switchRowShapes(index: Int, count: Int): ListItemShapes {
     val base = rowShapes(index, count)
-    // A standalone switch also morphs on press. Selection never changes the resting outline.
-    val pressed = if (count == 1) MaterialTheme.shapes.small else base.pressedShape
-    return base.copy(selectedShape = base.shape, pressedShape = pressed, focusedShape = base.shape,
+    // SegmentedListItem maps checked to selected. Only a press should change the outline.
+    return base.copy(selectedShape = base.shape, focusedShape = base.shape,
         hoveredShape = base.shape, draggedShape = base.shape)
 }
 
@@ -131,7 +130,7 @@ internal fun SwitchRow(
             onChange(it)
         },
         modifier = Modifier.fillMaxWidth().semantics { role = Role.Switch },
-        shapes = selectionRowShapes(index, count), colors = rowColors(),
+        shapes = switchRowShapes(index, count), colors = rowColors(),
         verticalAlignment = Alignment.CenterVertically,
         leadingContent = { Glyph(icon) }, supportingContent = { Text(summary) },
         trailingContent = {

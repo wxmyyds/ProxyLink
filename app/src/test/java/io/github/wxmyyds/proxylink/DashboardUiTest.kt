@@ -176,15 +176,21 @@ class DashboardUiTest {
         compose.setContent {
             val appearance = actions.appearance.value
             ProxyLinkTheme(appearance) {
-                outline = selectionRowShapes(0, 1)
+                outline = switchRowShapes(0, 3)
                 renderedDark = MaterialTheme.colorScheme.background.luminance() < .5f
                 DashboardScreen(Dashboard(appearance = appearance), actions)
             }
         }
         compose.onNodeWithText("设置").performClick()
-        compose.onNodeWithText("动态取色").assertDoesNotExist()
-        compose.onNodeWithText("界面配色").assertIsEnabled().performClick()
+        compose.onNodeWithText("主题模式").assertDoesNotExist()
+        compose.onNodeWithText("调色板").assertDoesNotExist()
+        compose.onNodeWithText("主题设置").assertIsEnabled().performClick()
         compose.onNodeWithText("订阅").assertDoesNotExist()
+        compose.onNodeWithText("跟随系统").assertIsDisplayed()
+        compose.onNodeWithText("Tonal Spot").assertIsDisplayed()
+        compose.onNodeWithText("深色").assertDoesNotExist()
+        compose.onNodeWithText("Expressive").assertDoesNotExist()
+        preview("settings-theme")
         val dynamic = compose.onNodeWithText("动态取色").assertIsOff()
         val normal = outline.shape
         assertNotEquals(normal, outline.pressedShape)
@@ -193,20 +199,31 @@ class DashboardUiTest {
         assertEquals(normal, outline.focusedShape)
         assertEquals(normal, outline.hoveredShape)
         assertEquals(normal, outline.draggedShape)
-        compose.onNodeWithText("调色板").assertIsDisplayed()
-        compose.onNodeWithText("Tonal Spot").assertIsSelected()
-        compose.onNodeWithText("Expressive").performScrollTo().performClick().assertIsSelected()
-        compose.onNodeWithText("Tonal Spot").assertIsNotSelected()
-        preview("settings-colors")
-        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("调色板").performClick()
+        compose.onNode(hasText("Tonal Spot") and isSelected()).assertIsDisplayed()
+        compose.onNodeWithText("Expressive").performClick()
+        compose.onNode(isPopup()).assertDoesNotExist()
         compose.onNodeWithText("Expressive").assertIsDisplayed()
+        compose.onNodeWithText("Tonal Spot").assertDoesNotExist()
         compose.onNodeWithText("主题模式").performClick()
+        compose.onNode(hasText("跟随系统") and isSelected()).assertIsDisplayed()
         compose.onNodeWithText("深色").performClick()
+        compose.onNode(isPopup()).assertDoesNotExist()
         compose.waitForIdle()
         assertTrue(renderedDark)
         assertEquals(Appearance(true, PaletteStyle.Expressive, ThemeMode.DARK), actions.appearance.value)
+        preview("settings-theme-dark")
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("主题模式").assertDoesNotExist()
+        compose.onNodeWithText("Expressive").assertDoesNotExist()
         preview("settings-dark")
+        compose.onNodeWithText("主题设置").performClick()
+        compose.onNodeWithText("动态取色").assertIsOn()
+        compose.onNodeWithText("调色板").performClick()
+        compose.onNode(hasText("Expressive") and isSelected()).assertIsDisplayed().performClick()
+        compose.onNode(isPopup()).assertDoesNotExist()
         compose.onNodeWithText("主题模式").performClick()
+        compose.onNode(hasText("深色") and isSelected()).assertIsDisplayed()
         compose.onNodeWithText("浅色").performClick()
         compose.waitForIdle()
         assertFalse(renderedDark)
@@ -218,13 +235,33 @@ class DashboardUiTest {
     fun legacyAndroidDisablesWallpaperOnly() {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample, actions) } }
         compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("主题设置").performClick()
         compose.onNodeWithText("主题模式").assertIsEnabled()
-        compose.onNodeWithText("界面配色").performClick()
         compose.onNodeWithText("动态取色").assertIsOff().assertIsNotEnabled()
         compose.onNodeWithText("需要 Android 12 或更高版本").assertIsDisplayed()
-        compose.onNodeWithText("Tonal Spot").assertIsEnabled().assertIsSelected()
+        compose.onNodeWithText("调色板").assertIsEnabled().performClick()
+        compose.onNode(hasText("Tonal Spot") and isSelected()).assertIsDisplayed()
         compose.onNodeWithText("Content").performScrollTo().assertIsEnabled().performClick()
         assertEquals(PaletteStyle.Content, actions.appearance.value.palette)
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h480dp-port-xhdpi")
+    fun shortScreenKeepsPaletteChoicesInAScrollableMenu() {
+        compose.setContent {
+            val appearance = actions.appearance.value
+            ProxyLinkTheme(appearance) { DashboardScreen(Dashboard(appearance = appearance), actions) }
+        }
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("主题设置").performScrollTo().performClick()
+        compose.onNodeWithText("Content").assertDoesNotExist()
+        compose.onNodeWithText("调色板").performClick()
+        compose.onNodeWithText("Content").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNode(isPopup()).assertDoesNotExist()
+        compose.onNodeWithText("Content").assertIsDisplayed()
+        compose.onNodeWithText("Tonal Spot").assertDoesNotExist()
+        compose.onNodeWithText("跟随系统").assertIsDisplayed()
+        assertEquals(Appearance(palette = PaletteStyle.Content), actions.appearance.value)
+        preview("settings-theme-compact")
     }
 
     private fun preview(name: String): Bitmap {
@@ -450,7 +487,7 @@ class DashboardUiTest {
         compose.onNodeWithContentDescription("添加订阅").assertIsDisplayed().assertIsNotEnabled()
         preview("subscriptions")
         compose.onNodeWithText("设置").performClick()
-        compose.onNodeWithText("主题模式").assertIsEnabled()
+        compose.onNodeWithText("主题设置").assertIsEnabled()
         compose.onNodeWithText("127.0.0.1:9090").assertDoesNotExist()
         compose.onNodeWithText("核心版本  v1.0.0").assertDoesNotExist()
         compose.onNodeWithText("刷新").assertDoesNotExist()
@@ -508,13 +545,13 @@ class DashboardUiTest {
     @Test fun settingsGroupCoreGeneralAndOtherWithOfflineClientInfo() {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(Dashboard(), actions) } }
         compose.onNodeWithText("设置").performClick()
-        val labels = listOf("核心", "本机控制器", "在线更新", "通用", "主题模式", "界面配色", "概览", "日志", "其他", "关于")
+        val labels = listOf("核心", "本机控制器", "在线更新", "通用", "主题设置", "概览", "日志", "其他", "关于")
         val rows = labels.map { label ->
             compose.onNode(hasText(label) and hasAnyAncestor(hasTestTag("settings")))
                 .assertIsDisplayed().getUnclippedBoundsInRoot()
         }
         for ((above, below) in rows.zipWithNext()) assertTrue(above.top < below.top)
-        for (removed in listOf("个性化", "功能与维护", "端口与密钥", BuildConfig.VERSION_NAME)) {
+        for (removed in listOf("个性化", "功能与维护", "端口与密钥", "界面配色", "主题模式", BuildConfig.VERSION_NAME)) {
             compose.onNodeWithText(removed).assertDoesNotExist()
         }
         compose.onNodeWithText("关于").assertIsEnabled().performClick()
@@ -540,7 +577,7 @@ class DashboardUiTest {
         val settings = compose.onNodeWithTag("settings")
         compose.onNodeWithText("重试").assertDoesNotExist()
         compose.onNodeWithText("在线更新").assertIsNotEnabled()
-        compose.onNodeWithText("界面配色").assertIsEnabled()
+        compose.onNodeWithText("主题设置").assertIsEnabled()
         preview("settings-compact")
         settings.performScrollToIndex(1)
         compose.onNodeWithText("日志").assertIsNotEnabled()
