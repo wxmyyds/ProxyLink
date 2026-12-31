@@ -607,6 +607,10 @@ class DashboardUiTest {
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("连接").assertIsNotEnabled()
         compose.onNodeWithText("重试").assertIsNotEnabled()
+        backGesture()
+        compose.onNodeWithTag("background-route").assertDoesNotExist()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.dispatchOnBackCancelled() }
+        compose.onNodeWithTag("controller-port").assert(hasText("9092"))
         compose.onNodeWithContentDescription("返回").performClick()
         compose.onNodeWithTag("controller-port").assert(hasText("9090"))
         compose.onNodeWithText("取消").assertDoesNotExist()
@@ -631,11 +635,17 @@ class DashboardUiTest {
         assertNull(actions.feed)
     }
 
-    private fun startBackGesture() {
+    private fun backGesture(progress: Float = .65f, right: Boolean = false, start: Boolean = true, y: Float = 200f) {
         compose.runOnIdle {
             val dispatcher = compose.activity.onBackPressedDispatcher
-            dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 200f, 0f, BackEventCompat.EDGE_LEFT))
-            dispatcher.dispatchOnBackProgressed(BackEventCompat(160f, 200f, .65f, BackEventCompat.EDGE_LEFT))
+            val edge = if (right) BackEventCompat.EDGE_RIGHT else BackEventCompat.EDGE_LEFT
+            val width = compose.activity.window.decorView.width.toFloat()
+            fun event(fraction: Float): BackEventCompat {
+                val distance = width * fraction / 3f
+                return BackEventCompat(if (right) width - distance else distance, y, fraction, edge)
+            }
+            if (start) dispatcher.dispatchOnBackStarted(event(0f))
+            dispatcher.dispatchOnBackProgressed(event(progress))
         }
     }
 
@@ -647,11 +657,10 @@ class DashboardUiTest {
         val arrow = compose.onNodeWithContentDescription("返回")
         arrow.assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
         val restingWidth = arrow.fetchSemanticsNode().touchBoundsInRoot.width
-        startBackGesture()
+        backGesture()
         compose.onNodeWithTag("background-route").assertIsDisplayed()
-        // Navigation 3 scales the entire outgoing page, including the button's bounds in root.
         val previewWidth = arrow.assertIsDisplayed().fetchSemanticsNode().touchBoundsInRoot.width
-        assertTrue(previewWidth > 0f && previewWidth < restingWidth)
+        assertTrue(previewWidth > restingWidth * .8f && previewWidth < restingWidth)
         captureWindow("settings-back")
         assertEquals(Feed.LOGS, actions.feed)
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.dispatchOnBackCancelled() }
@@ -659,12 +668,46 @@ class DashboardUiTest {
         arrow.assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
         compose.onNodeWithText("示例线路暂不可用").assertIsDisplayed()
         assertEquals(Feed.LOGS, actions.feed)
-        startBackGesture()
+        backGesture()
         compose.onNodeWithTag("background-route").assertIsDisplayed()
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithTag("settings").assertIsDisplayed()
         compose.onNodeWithContentDescription("返回").assertDoesNotExist()
         assertNull(actions.feed)
+    }
+
+    @Test fun backPreviewTracksBothEdgesAndReversesWithoutLeavingTheDetail() {
+        compose.setContent { ProxyLinkTheme(dark) { DashboardScreen(sample, actions) } }
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("主题设置").performClick()
+        fun title() = compose.onNodeWithTag("page-title").fetchSemanticsNode().boundsInRoot
+        fun cancel() {
+            compose.runOnIdle { compose.activity.onBackPressedDispatcher.dispatchOnBackCancelled() }
+            compose.onNodeWithTag("background-route").assertDoesNotExist()
+        }
+        val full = title()
+        backGesture(.8f)
+        val left = title()
+        assertTrue(left.left > full.left && left.right < full.right && left.center.x > full.center.x)
+        backGesture(.25f, start = false)
+        assertTrue(title().width > left.width && title().width < full.width)
+        cancel()
+        assertEquals(full, title())
+
+        backGesture(.8f, right = true)
+        val right = title()
+        assertEquals(left.width, right.width, 1f)
+        assertEquals(full.center.x, right.center.x, 1f)
+        backGesture(.8f, right = true, start = false, y = 500f)
+        val shift = title().top - right.top
+        assertTrue(shift > 0f && shift < 100f)
+        captureWindow("settings-back-right-dark")
+        backGesture(1f, right = true, start = false)
+        compose.onNodeWithText("预测性返回动画").assertIsDisplayed()
+        cancel()
+        assertEquals(full, title())
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithTag("settings").assertIsDisplayed()
     }
 
     @Test fun switchingOffPredictiveBackSkipsPreviewButStillHandlesBack() {
@@ -675,16 +718,16 @@ class DashboardUiTest {
         compose.onNodeWithText("设置").performClick()
         compose.onNodeWithText("主题设置").performClick()
         compose.onNodeWithText("预测性返回动画").assertIsOn().performClick().assertIsOff()
-        startBackGesture()
+        backGesture()
         compose.onNodeWithTag("background-route").assertDoesNotExist()
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.dispatchOnBackCancelled() }
         compose.onNodeWithText("预测性返回动画").assertIsOff()
-        startBackGesture()
+        backGesture()
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithTag("settings").assertIsDisplayed()
         compose.onNodeWithText("主题设置").performClick()
         compose.onNodeWithText("预测性返回动画").assertIsOff().performClick().assertIsOn()
-        startBackGesture()
+        backGesture()
         compose.onNodeWithTag("background-route").assertIsDisplayed()
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.dispatchOnBackCancelled() }
         compose.onNodeWithContentDescription("返回").performClick()
