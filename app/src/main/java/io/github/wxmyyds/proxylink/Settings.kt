@@ -3,9 +3,13 @@
 package io.github.wxmyyds.proxylink
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,71 +36,105 @@ private class ControllerDraft(port: Int) {
     }
 }
 
-internal enum class SettingsDetail(val title: String, val icon: Int) {
-    OVERVIEW("概览", R.drawable.ic_overview), LOGS("日志", R.drawable.ic_article),
+internal enum class SettingsDetail(val title: String, val icon: Int, private val needsConnection: Boolean = true) {
+    CONTROLLER("端口与密钥", R.drawable.ic_key, needsConnection = false),
+    COLORS("界面配色", R.drawable.ic_palette, needsConnection = false),
+    OVERVIEW("概览", R.drawable.ic_overview),
+    LOGS("日志", R.drawable.ic_article),
+    UPDATES("在线更新", R.drawable.ic_cloud_download);
+
+    fun available(state: Dashboard) = !needsConnection || state.version != null
+}
+
+private val settingsPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 40.dp)
+
+@Composable
+internal fun SettingsPage(state: Dashboard, actions: DashboardActions, scroll: LazyListState,
+                          openDetail: (SettingsDetail) -> Unit) {
+    val appearance = state.appearance
+    val colors = MaterialTheme.colorScheme
+    LazyColumn(Modifier.fillMaxSize().testTag("settings"), state = scroll, contentPadding = settingsPadding,
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item("controller") {
+            SettingsGroup("本机控制器") {
+                ControllerStatus(state, count = 2, refresh = actions::refresh)
+                DetailRow(SettingsDetail.CONTROLLER, 1, 2, state, openDetail)
+            }
+        }
+        item("appearance") {
+            SettingsGroup("个性化") {
+                ChoiceRow("主题模式", 0, 2, ThemeMode.entries, appearance.mode, ThemeMode::label,
+                    leading = { Glyph(R.drawable.ic_theme) },
+                ) { actions.setAppearance(appearance.copy(mode = it)) }
+                DetailRow(SettingsDetail.COLORS, 1, 2, state, openDetail, summary = appearance.palette.label)
+            }
+        }
+        item("tools") {
+            SettingsGroup("功能与维护") {
+                DetailRow(SettingsDetail.OVERVIEW, 0, 3, state, openDetail)
+                DetailRow(SettingsDetail.LOGS, 1, 3, state, openDetail)
+                DetailRow(SettingsDetail.UPDATES, 2, 3, state, openDetail)
+            }
+        }
+        item("version") {
+            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("ProxyLink 客户端", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                Text(BuildConfig.VERSION_NAME, style = MaterialTheme.typography.labelLarge, color = colors.primary)
+            }
+        }
+    }
 }
 
 @Composable
-internal fun SettingsPage(state: Dashboard, actions: DashboardActions, connectionOnly: Boolean,
-                          active: Boolean, scroll: LazyListState, openDetail: (SettingsDetail) -> Unit,
-                          connect: (Int, String) -> Unit) {
+private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
+    Column {
+        SectionTitle(title)
+        Column(verticalArrangement = Arrangement.spacedBy(RowGap)) { content() }
+    }
+}
+
+@Composable
+private fun DetailRow(detail: SettingsDetail, index: Int, count: Int, state: Dashboard,
+                      open: (SettingsDetail) -> Unit, summary: String? = null) {
+    SegmentedRow(detail.title, index, count, onClick = { open(detail) }, enabled = detail.available(state),
+        leading = { Glyph(detail.icon) }, trailing = { Glyph(R.drawable.ic_right) },
+        supporting = if (summary != null) ({ Text(summary) }) else null)
+}
+
+@Composable
+internal fun ConnectionPage(state: Dashboard, scroll: LazyListState, active: Boolean, refresh: () -> Unit,
+                            connect: (Int, String) -> Unit) {
     val draft = remember(active, state.session, state.port) { ControllerDraft(state.port) }
     val focus = LocalFocusManager.current
     val cancel = { focus.clearFocus(); draft.reset() }
     BackHandler(active && draft.changed, onBack = cancel)
-    var confirmation by remember(active, state.session) { mutableStateOf<Update?>(null) }
-    val canUpdate = !draft.changed && state.version != null && !state.busy
-    val colors = MaterialTheme.colorScheme
-    LazyColumn(Modifier.fillMaxSize().testTag(if (connectionOnly) "connection" else "settings"), state = scroll,
-        contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 40.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (!connectionOnly) item("appearance") {
-            AppearanceGroup(state.appearance, actions::setAppearance)
-        }
+    LazyColumn(Modifier.fillMaxSize().testTag("connection"), state = scroll, contentPadding = settingsPadding) {
         item("controller") {
-            ControllerGroup(state, draft, actions::refresh, cancel) { port, secret ->
+            ControllerGroup(state, draft, refresh, cancel) { port, secret ->
                 cancel()
                 connect(port, secret)
             }
         }
-        if (!connectionOnly) {
-            item("diagnostics") {
-                Column {
-                    SectionTitle("诊断")
-                    Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
-                        SettingsDetail.entries.forEachIndexed { index, detail ->
-                            SegmentedRow(detail.title, index, SettingsDetail.entries.size,
-                                onClick = { openDetail(detail) }, enabled = active && state.version != null,
-                                leading = { Glyph(detail.icon) }, trailing = { Glyph(R.drawable.ic_right) })
-                        }
-                    }
-                }
-            }
-            item("updates") {
-                Column {
-                    SectionTitle("在线更新")
-                    Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
-                        Update.entries.forEachIndexed { index, target ->
-                            val core = target == Update.CORE
-                            SegmentedRow(
-                                title = if (core) "更新核心" else "更新面板", index = index, count = Update.entries.size,
-                                onClick = { confirmation = target }, enabled = canUpdate,
-                                leading = { Glyph(if (core) R.drawable.ic_chip else R.drawable.ic_globe) },
-                                trailing = {
-                                    if (state.updating == target) LoadingIndicator(Modifier.size(24.dp))
-                                    else Glyph(R.drawable.ic_right)
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-            item("version") {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("ProxyLink 客户端", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
-                    Text(BuildConfig.VERSION_NAME, style = MaterialTheme.typography.labelLarge, color = colors.primary)
-                }
+    }
+}
+
+@Composable
+internal fun UpdatesPage(state: Dashboard, scroll: LazyListState, upgrade: (Update) -> Unit) {
+    var confirmation by remember(state.session) { mutableStateOf<Update?>(null) }
+    val canUpdate = state.version != null && !state.busy
+    LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = settingsPadding,
+        verticalArrangement = Arrangement.spacedBy(RowGap)) {
+        Update.entries.forEachIndexed { index, target ->
+            val core = target == Update.CORE
+            item(target.name) {
+                SegmentedRow(
+                    title = if (core) "更新核心" else "更新面板", index = index, count = Update.entries.size,
+                    onClick = { confirmation = target }, enabled = canUpdate,
+                    leading = { Glyph(if (core) R.drawable.ic_chip else R.drawable.ic_globe) },
+                    supporting = { Text(if (core) "当前版本  " + state.version.orEmpty() else "Web 面板资源") },
+                    trailing = { if (state.updating == target) LoadingIndicator(Modifier.size(24.dp)) },
+                )
             }
         }
     }
@@ -107,7 +145,7 @@ internal fun SettingsPage(state: Dashboard, actions: DashboardActions, connectio
         text = { Text(if (target == Update.CORE) "更新后核心将重启，网络可能短暂中断。"
             else "更新控制器的网页资源，不影响模块 WebUI。") },
         confirmButton = {
-            TextButton(onClick = { confirmation = null; actions.upgrade(target) },
+            TextButton(onClick = { confirmation = null; upgrade(target) },
                 enabled = canUpdate) { Text("确认更新") }
         },
         dismissButton = { TextButton(onClick = { confirmation = null }) { Text("取消") } },
@@ -160,28 +198,72 @@ internal fun OverviewSettingsPage(state: Dashboard, actions: DashboardActions, s
     )
 }
 
+private val PaletteStyle.label get() = when (this) {
+    PaletteStyle.TonalSpot -> "Tonal Spot"
+    PaletteStyle.FruitSalad -> "Fruit Salad"
+    else -> name
+}
+
 @Composable
-private fun AppearanceGroup(appearance: Appearance, change: (Appearance) -> Unit) {
+internal fun ColorsPage(appearance: Appearance, scroll: LazyListState, change: (Appearance) -> Unit) {
     val supported = supportsDynamicColor
-    Column {
-        SectionTitle("个性化")
-        Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
-            SwitchRow("动态取色", 0, 3, supported && appearance.dynamicColor, supported, R.drawable.ic_dynamic,
+    val dark = appearance.mode.isDark(isSystemInDarkTheme())
+    val seed = appearance.colorSeed()
+    LazyColumn(Modifier.fillMaxSize().testTag("colors"), state = scroll, contentPadding = settingsPadding,
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item("dynamic") {
+            SwitchRow("动态取色", 0, 1, supported && appearance.dynamicColor, supported, R.drawable.ic_dynamic,
                 if (supported) "跟随系统壁纸配色" else "需要 Android 12 或更高版本") {
                 change(appearance.copy(dynamicColor = it))
             }
-            ChoiceRow("调色板", 1, 3, PaletteStyle.entries, appearance.palette,
-                label = { when (it) {
-                    PaletteStyle.TonalSpot -> "Tonal Spot"
-                    PaletteStyle.FruitSalad -> "Fruit Salad"
-                    else -> it.name
-                } }, leading = { Glyph(R.drawable.ic_palette) },
-            ) { change(appearance.copy(palette = it)) }
-            ChoiceRow("主题模式", 2, 3, ThemeMode.entries, appearance.mode, ThemeMode::label,
-                leading = { Glyph(R.drawable.ic_theme) },
-            ) { change(appearance.copy(mode = it)) }
+        }
+        item("palettes") {
+            Column {
+                SectionTitle("调色板")
+                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(RowGap)) {
+                    PaletteStyle.entries.forEachIndexed { index, palette ->
+                        val preview = remember(dark, seed, palette) { proxyLinkColors(dark, palette, seed) }
+                        val selected = palette == appearance.palette
+                        SegmentedListItem(
+                            selected = selected,
+                            onClick = { if (!selected) change(appearance.copy(palette = palette)) },
+                            modifier = Modifier.fillMaxWidth(), colors = rowColors(),
+                            shapes = selectionRowShapes(index, PaletteStyle.entries.size),
+                            leadingContent = {
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    for (tone in listOf(preview.primary, preview.secondary, preview.tertiary)) {
+                                        Box(Modifier.size(14.dp).background(tone, CircleShape))
+                                    }
+                                }
+                            },
+                            trailingContent = { if (selected) Glyph(R.drawable.ic_check, color = MaterialTheme.colorScheme.primary) },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) { Text(palette.label) }
+                    }
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun ControllerStatus(state: Dashboard, count: Int, refresh: () -> Unit, refreshEnabled: Boolean = true) {
+    ListItem(
+        modifier = Modifier.clip(rowShapes(0, count).shape),
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceBright),
+        leadingContent = { Glyph(R.drawable.ic_link) },
+        headlineContent = { Text("$CONTROLLER_HOST:${state.port}") },
+        supportingContent = {
+            Text(state.version?.let { "核心版本  $it" }
+                ?: state.message.ifBlank { if (state.busy) "正在连接…" else "未连接" })
+        },
+        trailingContent = {
+            if (state.busy) LoadingIndicator(Modifier.size(24.dp))
+            else FilledTonalButton(refresh, enabled = refreshEnabled, shapes = ButtonDefaults.shapes()) {
+                Text(if (state.version == null) "重试" else "刷新")
+            }
+        },
+    )
 }
 
 @Composable
@@ -193,20 +275,7 @@ private fun ControllerGroup(state: Dashboard, draft: ControllerDraft, refresh: (
     Column {
         SectionTitle("本机控制器")
         Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
-            ListItem(
-                modifier = Modifier.clip(rowShapes(0, 3).shape), colors = colors,
-                headlineContent = { Text("$CONTROLLER_HOST:${state.port}") },
-                supportingContent = {
-                    Text(state.version?.let { "核心版本  $it" }
-                        ?: if (state.busy) "正在连接…" else state.message.ifBlank { "未连接" })
-                },
-                trailingContent = {
-                    if (state.busy) LoadingIndicator(Modifier.size(24.dp))
-                    else FilledTonalButton(refresh, enabled = !draft.changed, shapes = ButtonDefaults.shapes()) {
-                        Text(if (state.version == null) "重试" else "刷新")
-                    }
-                },
-            )
+            ControllerStatus(state, count = 3, refresh = refresh, refreshEnabled = !draft.changed)
             ListItem(
                 modifier = Modifier.clip(rowShapes(1, 3).shape), colors = colors,
                 headlineContent = {

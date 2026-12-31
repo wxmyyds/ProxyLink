@@ -8,12 +8,13 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 
 客户端不需要知道模块目录。控制器客户端只连接 127.0.0.1，端口默认 9090；不通过系统 HTTP 代理，不跟随重定向。概览的 HTTPS 检测使用另一个无鉴权客户端，与控制器请求隔离。密钥仅在当前会话中使用。没有启动中的控制器时，应用不能替代 KernelSU 启动服务。
 
-客户端将网络请求（Controller）、会话状态（DashboardModel）与 Compose 渲染分离。界面采用 Material 3 Expressive：小于 600dp 使用 ShortNavigationBar，其余使用折叠的 WideNavigationRail，配合 HorizontalPager 和连接式按钮。分组标题统一参考 ColdFront 的设置页，使用 titleSmall、primary 和 16dp 起始缩进，标题下留 8dp。一级页面依次为概览、代理、订阅和设置。手机底栏与宽屏侧栏共用目的地和图标选择逻辑；Material Symbols Rounded 默认实心，导航未选中时为空心。设置的「概览」和「日志」列表项分别进入统计偏好与日志二级页，暂时隐藏一级导航；返回恢复设置页滚动位置。设置下的「概览」不会触发首页的流量订阅、网络检测或日志流。每个分页内的 LargeFlexibleTopAppBar 与正文共用横向位移和独立的纵向折叠状态，顶栏不设图标或操作按钮。底栏和侧栏不跟随滑动。流订阅仍以停稳的页面为准。页面只经 DashboardActions 提交操作。MIUIX 留到后续阶段，复用同一模型和事件处理，不新增控制器。
+客户端将网络请求（Controller）、会话状态（DashboardModel）与 Compose 渲染分离。界面采用 Material 3 Expressive：小于 600dp 使用 ShortNavigationBar，其余使用折叠的 WideNavigationRail，配合 HorizontalPager 和连接式按钮。分组标题统一参考 ColdFront 的设置页，使用 titleSmall、primary 和 16dp 起始缩进，标题下留 8dp。一级页面依次为概览、代理、订阅和设置。手机底栏与宽屏侧栏共用目的地和图标选择逻辑；Material Symbols Rounded 默认实心，导航未选中时为空心。设置二级页隐藏一级导航，各自保留列表和顶栏位置，返回时恢复设置首页的滚动位置。仅「日志」二级页订阅日志流，设置下的「概览」不会启动首页数据流或网络检测。每个分页内的 LargeFlexibleTopAppBar 与正文共用横向位移和独立的纵向折叠状态，顶栏不设图标或操作按钮。底栏和侧栏不跟随滑动。流订阅仍以停稳的页面为准。页面只经 DashboardActions 提交操作。MIUIX 留到后续阶段，复用同一模型和事件处理，不新增控制器。
 
 ## 客户端设置
 
-- DashboardModel 从私有 ClientSettings 读取外观和端口。个性化选择即刻应用，重连保留外观，不因换色重建会话。默认跟随系统，可强制浅色或深色，系统栏图标随之调整。默认种子 #595A9E；Android 12 起可改用系统 accent1_500，无需读取壁纸。参考 ColdFront 的九种调色板：Tonal Spot（默认）、Neutral、Vibrant、Expressive 使用 SPEC_2025，Rainbow、Fruit Salad、Monochrome、Fidelity、Content 使用 SPEC_2021。对比度 0.0，页面用 surfaceContainer，列表和卡片用 surfaceBright。
-- 连接页与设置页复用一组列表内文本字段。端口限 1–65535，密钥允许空值或可见 ASCII，仅保留在内存。草稿不进入可保存状态，取消、切页或提交即清空。点连接后记录端口、取消旧流和元数据请求，以输入值新建会话；HTTP 与 WebSocket 使用同一地址。刷新只重读当前会话，不更改端口、密钥或模块配置。
+- 设置首页分为本机控制器、个性化、功能与维护。刷新或重试、主题模式、客户端版本留在一级页。「端口与密钥」「界面配色」在未连接时仍可访问；「概览」「日志」「在线更新」依赖控制器，断开后返回设置首页，重连不恢复旧确认框。
+- DashboardModel 从私有 ClientSettings 读取外观和端口。个性化选择即刻应用，重连保留外观，不因换色重建会话。默认跟随系统，可强制浅色或深色，系统栏图标随之调整。默认种子 #595A9E；Android 12 起可改用系统 accent1_500，无需读取壁纸。参考 ColdFront 的九种调色板：Tonal Spot（默认）、Neutral、Vibrant、Expressive 使用 SPEC_2025，Rainbow、Fruit Salad、Monochrome、Fidelity、Content 使用 SPEC_2021。对比度 0.0，页面用 surfaceContainer，列表和卡片用 surfaceBright。配色页的三色色样与主题共用种子和配色算法，显示各调色板在当前深浅模式下的主色、次色与第三色。
+- 未连接时的连接页与「设置 → 端口与密钥」复用同一份表单。端口限 1–65535，密钥允许空值或可见 ASCII，仅保留在内存。草稿不进入可保存状态，取消、切页或提交即清空。点连接后记录端口、取消旧流和元数据请求，以输入值新建会话；HTTP 与 WebSocket 使用同一地址。刷新只重读当前会话，不更改端口、密钥或模块配置。
 - 连接统计按端口隔离，9090 沿用原文件；异步保存绑定产生快照的存储实例，不能把旧端口的历史写入新端口。
 
 ## 接口契约

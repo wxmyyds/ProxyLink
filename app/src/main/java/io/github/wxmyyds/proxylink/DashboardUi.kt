@@ -42,12 +42,16 @@ internal enum class Page(val title: String, private val filled: Int, private val
 internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     val pager = rememberPagerState { Page.entries.size }
     val page = Page.entries[pager.settledPage]
-    var selectedDetail by rememberSaveable(page, state.session, state.version != null) {
+    var selectedDetail by rememberSaveable(page, state.session) {
         mutableStateOf<SettingsDetail?>(null)
     }
-    val detail = selectedDetail?.takeIf { page == Page.SETTINGS && state.version != null }
+    val detail = selectedDetail?.takeIf { page == Page.SETTINGS && it.available(state) }
     val focus = LocalFocusManager.current
-    LaunchedEffect(page, detail) { focus.clearFocus() }
+    LaunchedEffect(page, detail) {
+        focus.clearFocus()
+        // A disconnected log or update page must not reopen by itself after a retry.
+        if (selectedDetail?.available(state) == false) selectedDetail = null
+    }
     val scope = rememberCoroutineScope()
     val navigate: (Page) -> Unit = { target -> scope.launch { pager.animateScrollToPage(target.ordinal) } }
     var paused by rememberSaveable(state.session) { mutableStateOf(false) }
@@ -55,8 +59,11 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     val overviewScroll = rememberLazyListState()
     val settingsScroll = rememberLazyListState()
     val subscriptionScroll = rememberLazyListState()
-    val logScroll = rememberLazyListState()
-    val overviewSettingsScroll = rememberLazyListState()
+    val detailScrolls = SettingsDetail.entries.map { key(it) { rememberLazyListState() } }
+    val connect: (Int, String) -> Unit = { port, secret ->
+        proxies.reset()
+        actions.connect(port, secret)
+    }
     val messages = remember { SnackbarHostState() }
     val colors = MaterialTheme.colorScheme
     val feed = when {
@@ -67,7 +74,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     }
     val barStates = Page.entries.map { key(it) { rememberTopAppBarState() } }
     val detailBars = SettingsDetail.entries.map { key(it) { rememberTopAppBarState() } }
-    // An app stop must forget addresses even if the user left Home first.
+    // Mask addresses and cancel unfinished work even when backgrounded from another tab.
     LifecycleStartEffect(actions) {
         onStopOrDispose { actions.stopNetwork() }
     }
@@ -122,9 +129,13 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                 val body = Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()
                 if (detail != null) {
                     PageLayout(detail.title, detailBars[detail.ordinal], 960.dp, body) {
+                        val scroll = detailScrolls[detail.ordinal]
                         when (detail) {
-                            SettingsDetail.OVERVIEW -> OverviewSettingsPage(state, actions, overviewSettingsScroll)
-                            SettingsDetail.LOGS -> LogsPage(state, actions, logScroll, paused) { paused = !paused }
+                            SettingsDetail.CONTROLLER -> ConnectionPage(state, scroll, true, actions::refresh, connect)
+                            SettingsDetail.COLORS -> ColorsPage(state.appearance, scroll, actions::setAppearance)
+                            SettingsDetail.OVERVIEW -> OverviewSettingsPage(state, actions, scroll)
+                            SettingsDetail.LOGS -> LogsPage(state, actions, scroll, paused) { paused = !paused }
+                            SettingsDetail.UPDATES -> UpdatesPage(state, scroll, actions::upgrade)
                         }
                     }
                 } else {
@@ -134,14 +145,11 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                         val title = if (current == Page.HOME) "ProxyLink" else current.title
                         PageLayout(title, barStates[index], maxPageWidth) {
                             when {
-                                current == Page.SETTINGS || state.version == null -> SettingsPage(
-                                    state, actions, connectionOnly = current != Page.SETTINGS, active = current == page,
-                                    scroll = if (current == Page.SETTINGS) settingsScroll else rememberLazyListState(),
-                                    openDetail = { selectedDetail = it },
-                                ) { port, secret ->
-                                    proxies.reset()
-                                    actions.connect(port, secret)
+                                current == Page.SETTINGS -> SettingsPage(state, actions, settingsScroll) {
+                                    if (page == Page.SETTINGS) selectedDetail = it
                                 }
+                                state.version == null -> ConnectionPage(state, rememberLazyListState(),
+                                    current == page, actions::refresh, connect)
                                 current == Page.HOME -> Overview(state, overviewScroll, actions)
                                 current == Page.PROXIES -> ProxyPage(state, proxies, actions)
                                 else -> SubscriptionsPage(state, subscriptionScroll, active = current == page,

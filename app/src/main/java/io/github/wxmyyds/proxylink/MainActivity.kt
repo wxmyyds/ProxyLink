@@ -46,14 +46,17 @@ class MainActivity : ComponentActivity() {
 @Composable
 internal fun ProxyLinkTheme(appearance: Appearance, content: @Composable (Boolean) -> Unit) {
     val dark = appearance.mode.isDark(isSystemInDarkTheme())
-    val seed = if (appearance.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        colorResource(android.R.color.system_accent1_500)
-    } else BrandSeed
+    val seed = appearance.colorSeed()
     val colors = remember(dark, seed, appearance.palette) { proxyLinkColors(dark, appearance.palette, seed) }
     MaterialExpressiveTheme(colorScheme = colors) { content(dark) }
 }
 
 private val BrandSeed = Color(0xFF595A9E)
+
+@Composable
+internal fun Appearance.colorSeed(): Color = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    colorResource(android.R.color.system_accent1_500)
+} else BrandSeed
 
 internal fun proxyLinkColors(dark: Boolean, style: PaletteStyle = PaletteStyle.TonalSpot,
                              seed: Color = BrandSeed): ColorScheme {
