@@ -301,7 +301,10 @@ class DashboardUiTest {
         select("名称降序", listOf("C", "B", "A"))
         select("延迟升序", listOf("B", "C", "A"))
         select("延迟降序", listOf("A", "C", "B"))
-        select("按配置排序", group.choices)
+        compose.onNodeWithText("延迟降序").performClick()
+        val restored = group.choices.associateWith { compose.onNodeWithText(it).getUnclippedBoundsInRoot() }
+        assertEquals(group.choices, group.choices.sortedWith(compareBy({ restored.getValue(it).top },
+            { restored.getValue(it).left })))
         assertNull(actions.chosen)
         assertTrue(actions.proxyTargets.isEmpty())
     }
