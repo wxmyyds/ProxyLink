@@ -124,11 +124,14 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, actions: Dashboa
     val testing = state.proxyTesting
     val testEnabled = !state.busy && !testing.running
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        ConnectedOptions(RoutingMode.entries.map { it.label }, state.routingMode?.ordinal ?: -1,
-            enabled = !state.busy && state.routingMode != null) { index ->
-            actions.setRoutingMode(RoutingMode.entries[index])
+        val modes = state.availableModes
+        if (modes.size > 1) {
+            ConnectedOptions(modes.map { it.label }, modes.indexOfFirst { it == state.routingMode },
+                enabled = !state.busy && state.routingMode != null) { actions.setRoutingMode(modes[it]) }
+        } else {
+            SectionTitle("代理模式 · " + modes.single().label)
         }
-        if (state.routingMode == null) Text("无法读取代理模式，请到「设置 → 本机控制器」刷新", Modifier.padding(8.dp),
+        if (state.routingMode == null) Text("无法读取代理模式，请到「设置 → 后端」刷新", Modifier.padding(8.dp),
             color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         if (groups.isEmpty()) {
             EmptyState(R.drawable.ic_proxy, "暂无代理组")

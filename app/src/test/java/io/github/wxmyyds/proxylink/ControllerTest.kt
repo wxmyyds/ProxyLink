@@ -23,10 +23,38 @@ class ControllerTest {
 
     @Before fun setup() {
         server.start(InetAddress.getByName("127.0.0.1"), 0)
-        api = Controller("test-only", server.port)
+        api = Controller(Backend(port = server.port), "test-only")
     }
 
     @After fun teardown() = server.shutdown()
+
+    @Test fun hostIsNotAnArbitraryUrlAndHttpNeverResolvesRemoteNames() {
+        fun parse(host: String, protocol: BackendProtocol) = Backend.parse(BackendType.MIHOMO, protocol, host, 9443)
+        for (host in listOf("", "a b", "https://example.org", "a@b", "a/path", "a#b", "a?b", "host:443",
+            "::notip", "1.2.3.999", "bad..domain", "a%2eb", "a\nb")) {
+            assertNull(parse(host, BackendProtocol.HTTPS))
+        }
+        for (host in listOf("example.org", "192.168.0.1", "127.0.0.1.invalid", "0.0.0.0", "::")) {
+            assertNull(parse(host, BackendProtocol.HTTP))
+        }
+        assertEquals("127.0.0.1", parse("localhost", BackendProtocol.HTTP)!!.host)
+        assertEquals("[::1]:9443", parse("[::1]", BackendProtocol.HTTP)!!.address)
+        assertEquals("https://example.org:9443/", parse("EXAMPLE.org", BackendProtocol.HTTPS)!!.base.toString())
+    }
+
+    @Test fun singBoxRecognizesItsModesAndRejectsUnsupportedWrites() = runBlocking {
+        val box = Controller(Backend(type = BackendType.SING_BOX, port = server.port), "")
+        server.enqueue(MockResponse().setBody("""{"version":"sing-box 1.13.14"}"""))
+        assertEquals("sing-box 1.13.14", box.version())
+        server.enqueue(MockResponse().setBody("""{"mode":"Rule","mode-list":["Rule","Global","Custom"]}"""))
+        assertEquals(RoutingInfo(RoutingMode.RULE, listOf(RoutingMode.RULE, RoutingMode.GLOBAL)), box.mode())
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { box.upgrade(Update.CORE) } }
+        assertThrows(IOException::class.java) { runBlocking { box.updateProvider("test") } }
+        assertEquals(2, server.requestCount)
+        server.enqueue(MockResponse().setBody("""{"version":"v1.19.34"}"""))
+        assertThrows(BackendMismatch::class.java) { runBlocking { box.version() } }
+        Unit
+    }
 
     @Test fun controllerPortsAcceptOnlyDecimalValuesInRange() {
         assertEquals(1, parseControllerPort("1"))
@@ -44,7 +72,7 @@ class ControllerTest {
         other.start(InetAddress.getByName("127.0.0.1"), 0)
         try {
             other.enqueue(MockResponse().setBody("""{"version":"v2"}"""))
-            assertEquals("v2", Controller("", other.port).version())
+            assertEquals("v2", Controller(Backend(port = other.port), "").version())
             assertNull(other.takeRequest().getHeader("Authorization"))
         } finally {
             other.shutdown()
@@ -74,7 +102,7 @@ class ControllerTest {
         val modes = mapOf(RoutingMode.RULE to "rule", RoutingMode.DIRECT to "direct", RoutingMode.GLOBAL to "global")
         for ((mode, wire) in modes) {
             server.enqueue(MockResponse().setBody("""{"mode":"$wire","port":7890,"authentication":["private"]}"""))
-            assertEquals(mode, api.mode())
+            assertEquals(RoutingInfo(mode, RoutingMode.entries), api.mode())
             val get = server.takeRequest()
             assertEquals("GET", get.method)
             assertEquals("/configs", get.path)

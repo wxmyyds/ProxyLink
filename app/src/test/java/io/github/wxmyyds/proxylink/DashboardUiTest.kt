@@ -76,11 +76,14 @@ class DashboardUiTest {
         var refreshes = 0
         override fun refresh() { refreshes++ }
         val appearance = mutableStateOf(Appearance())
-        var connectedPort: Int? = null
+        var connectedBackend: Backend? = null
+        val connectedPort get() = connectedBackend?.port
         var usedKey = false
-        override fun connect(port: Int, secret: String) {
-            connectedPort = port
-            usedKey = secret.isNotEmpty()
+        var keptKey = false
+        override fun connect(backend: Backend, secret: String?) {
+            connectedBackend = backend
+            usedKey = !secret.isNullOrEmpty()
+            keptKey = secret == null
         }
         override fun setAppearance(value: Appearance) { appearance.value = value }
         override fun clearLogs() = Unit
@@ -126,7 +129,11 @@ class DashboardUiTest {
         store.save(book.archive())
         val reopened = ConnectionHistory(HistoryStore(folder).load())
         assertEquals(book.view(), reopened.view())
-        val other = HistoryStore(folder, 9091)
+        for (backend in listOf(Backend(type = BackendType.SING_BOX), Backend(protocol = BackendProtocol.HTTPS),
+            Backend(protocol = BackendProtocol.HTTPS, host = "example.invalid"))) {
+            assertTrue(ConnectionHistory(HistoryStore(folder, backend).load()).view().rows.isEmpty())
+        }
+        val other = HistoryStore(folder, Backend(port = 9091))
         assertTrue(ConnectionHistory(other.load()).view().rows.isEmpty())
         other.save(book.archive())
         reopened.clear()
@@ -145,15 +152,15 @@ class DashboardUiTest {
 
     @Test fun clientPreferencesRoundTripSeparatelyFromCredentials() {
         val prefs = ClientSettings(compose.activity)
-        assertEquals(DEFAULT_PORT, prefs.port)
+        assertEquals(Backend(), prefs.loadBackend())
         assertEquals(Appearance(), prefs.appearance)
         val choice = Appearance(true, PaletteStyle.FruitSalad, ThemeMode.DARK, predictiveBack = false)
         prefs.appearance = choice
-        prefs.port = 19090
+        prefs.saveBackend(Backend(port = 19090), "")
         val reopened = ClientSettings(compose.activity)
-        assertEquals(19090, reopened.port)
+        assertEquals(19090, reopened.loadBackend().port)
         assertEquals(choice, reopened.appearance)
-        assertEquals(setOf("port", "dynamic", "palette", "mode", "predictive-back"),
+        assertEquals(setOf("dynamic", "palette", "mode", "predictive-back"),
             compose.activity.getSharedPreferences("client-settings", 0).all.keys)
     }
 
@@ -298,8 +305,9 @@ class DashboardUiTest {
     @Test fun proxyPageOffersRoutingModesAndIndependentSpeedTests() {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample, actions) } }
         compose.onNode(hasText("代理") and hasClickAction()).performClick()
-        compose.onNodeWithText("规则").assertIsOn()
-        compose.onNodeWithText("直连").assertIsOff().performClick()
+        compose.onNodeWithText("规则").assertIsSelected().performClick()
+        assertNull(actions.selectedMode)
+        compose.onNodeWithText("直连").assertIsNotSelected().performClick()
         assertEquals(RoutingMode.DIRECT, actions.selectedMode)
         compose.onNodeWithText("全局").assertIsOff().performClick()
         assertEquals(RoutingMode.GLOBAL, actions.selectedMode)
@@ -510,9 +518,10 @@ class DashboardUiTest {
         compose.onNodeWithText("更新面板").assertDoesNotExist()
         preview("settings")
         val settings = compose.onNodeWithTag("settings")
-        compose.onNodeWithText("本机控制器").assertIsEnabled().performClick()
+        compose.onNodeWithText("后端").assertIsEnabled().performClick()
         compose.onNodeWithText("127.0.0.1:9090").assertIsDisplayed()
         compose.onNodeWithText("核心版本  v1.0.0").assertIsDisplayed()
+        preview("settings-backend", detail = true)
         compose.onNodeWithText("刷新").assertIsEnabled().performClick()
         assertEquals(1, actions.refreshes)
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
@@ -557,7 +566,7 @@ class DashboardUiTest {
     @Test fun settingsGroupCoreGeneralAndOtherWithOfflineClientInfo() {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(Dashboard(), actions) } }
         compose.onNodeWithText("设置").performClick()
-        val labels = listOf("核心", "本机控制器", "在线更新", "通用", "主题设置", "概览", "日志", "其他", "关于")
+        val labels = listOf("核心", "后端", "在线更新", "通用", "主题设置", "概览", "日志", "其他", "关于")
         val rows = labels.map { label ->
             compose.onNode(hasText(label) and hasAnyAncestor(hasTestTag("settings")))
                 .assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -586,7 +595,7 @@ class DashboardUiTest {
 
     @Test @Config(qualifiers = "zh-rCN-w320dp-h720dp-port-xhdpi")
     fun offlineSettingsAllowConnectionEditingButNotRemoteActions() {
-        val data = mutableStateOf(Dashboard(message = "无法连接本机控制器"))
+        val data = mutableStateOf(Dashboard(message = "无法连接后端"))
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
         compose.onNodeWithText("设置").performClick()
         val settings = compose.onNodeWithTag("settings")
@@ -598,14 +607,14 @@ class DashboardUiTest {
         compose.onNodeWithText("日志").assertIsNotEnabled()
         compose.onNode(hasText("概览") and hasAnyAncestor(hasTestTag("settings"))).assertIsNotEnabled()
         settings.performScrollToIndex(0)
-        compose.onNodeWithText("本机控制器").assertIsEnabled().performClick()
+        compose.onNodeWithText("后端").assertIsEnabled().performClick()
         compose.onNodeWithText("订阅").assertDoesNotExist()
         compose.onNodeWithText("重试").assertIsEnabled().performClick()
         assertEquals(1, actions.refreshes)
         compose.onNodeWithTag("controller-port").performTextReplacement("9092")
         compose.onNodeWithTag("controller-secret").performTextInput("a b")
         compose.onNode(isDialog()).assertDoesNotExist()
-        compose.onNodeWithText("连接").assertIsNotEnabled()
+        compose.onNodeWithText("保存并连接").assertIsNotEnabled()
         compose.onNodeWithText("重试").assertIsNotEnabled()
         backGesture()
         compose.onNodeWithTag("background-route").assertDoesNotExist()
@@ -618,13 +627,13 @@ class DashboardUiTest {
         compose.runOnIdle { data.value = sample }
         compose.onNodeWithTag("connection").assertIsDisplayed()
         compose.onNodeWithText("刷新").assertIsEnabled()
-        preview("settings-controller", detail = true)
+        preview("settings-backend-compact", detail = true)
         compose.onNodeWithTag("controller-port").performTextReplacement("9093")
-        compose.onNodeWithText("连接").performScrollTo().performClick()
+        compose.onNodeWithText("保存并连接").performScrollTo().performClick()
         assertEquals(9093, actions.connectedPort)
         assertFalse(actions.usedKey)
-        compose.runOnIdle { data.value = Dashboard(session = 1, port = 9093, message = "连接失败") }
-        compose.onNodeWithText("127.0.0.1:9093").assertIsDisplayed()
+        compose.runOnIdle { data.value = Dashboard(session = 1, backend = Backend(port = 9093), message = "连接失败") }
+        compose.onNodeWithText("127.0.0.1:9093").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("连接失败").assertIsDisplayed()
         compose.onNodeWithText("重试").assertIsEnabled()
         compose.onNodeWithText("取消").assertDoesNotExist()
@@ -633,6 +642,76 @@ class DashboardUiTest {
         compose.onNodeWithText("127.0.0.1:9093").assertDoesNotExist()
         compose.onNodeWithTag("controller-secret").assertDoesNotExist()
         assertNull(actions.feed)
+    }
+
+    @Test fun backendDropdownsValidateAndNeverMoveCredentialsAcrossEndpoints() {
+        val data = mutableStateOf(sample.copy(hasSecret = true))
+        compose.setContent { ProxyLinkTheme(dark) { DashboardScreen(data.value, actions) } }
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("后端").performClick()
+        val submit = compose.onNodeWithText("保存并连接")
+        val clear = compose.onNodeWithContentDescription("移除已保存密钥")
+        submit.performScrollTo().performClick()
+        assertTrue(actions.keptKey)
+        clear.performClick()
+        submit.performClick()
+        assertFalse(actions.keptKey)
+        assertFalse(actions.usedKey)
+        compose.onNodeWithText("取消").performClick()
+        clear.assertExists()
+        compose.onNodeWithText("sing-box").assertDoesNotExist()
+        compose.onNodeWithText("后端类型").performScrollTo().performClick()
+        compose.onNode(hasText("Mihomo") and isSelected()).assertIsDisplayed()
+        compose.onNodeWithText("sing-box").performClick()
+        compose.onNode(isPopup()).assertDoesNotExist()
+        clear.assertDoesNotExist()
+        compose.onNodeWithTag("controller-host").performTextReplacement("example.invalid")
+        compose.onNodeWithText("HTTP 仅限本机", substring = true).assertIsDisplayed()
+        submit.assertIsNotEnabled()
+        compose.onNodeWithText("协议").performClick()
+        compose.onNodeWithText("HTTPS").performClick()
+        compose.onNode(isPopup()).assertDoesNotExist()
+        compose.onNodeWithTag("controller-secret").performTextInput("temporary")
+        compose.onNodeWithTag("controller-port").performTextReplacement("443")
+        submit.performScrollTo().performClick()
+        val endpoint = Backend(BackendType.SING_BOX, BackendProtocol.HTTPS, "example.invalid", 443)
+        assertEquals(endpoint, actions.connectedBackend)
+        assertFalse(actions.usedKey || actions.keptKey)
+        compose.runOnIdle { data.value = sample.copy(session = 2, backend = endpoint) }
+        compose.onNodeWithText("example.invalid:443").performScrollTo().assertIsDisplayed()
+        preview("settings-backend-dark", detail = true)
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithText("在线更新").performClick()
+        compose.onNodeWithText("更新核心").assertDoesNotExist()
+        compose.onNodeWithText("更新面板").assertIsEnabled()
+    }
+
+    @Test fun connectedOptionsUseSingleChoiceAndStableAccessibleTargets() {
+        val selected = mutableIntStateOf(0)
+        var changes = 0
+        compose.setContent { ProxyLinkTheme(light) {
+            ConnectedOptions(listOf("规则", "直连", "全局"), selected.intValue) {
+                changes++
+                selected.intValue = it
+            }
+        } }
+        val buttons = listOf("规则", "直连", "全局").map { compose.onNodeWithText(it) }
+        fun bounds() = buttons.map {
+            it.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role,
+                androidx.compose.ui.semantics.Role.RadioButton)).assertTouchHeightIsEqualTo(48.dp)
+            it.getUnclippedBoundsInRoot()
+        }
+        val initial = bounds()
+        for ((a, b) in initial.zipWithNext()) {
+            assertEquals(2.dp, b.left - a.right)
+            assertEquals(a.top, b.top)
+        }
+        buttons.first().assertIsSelected().performClick()
+        assertEquals(0, changes)
+        buttons[1].performClick().assertIsSelected()
+        buttons.first().assertIsNotSelected()
+        assertEquals(1, changes)
+        assertEquals(initial, bounds())
     }
 
     private fun backGesture(progress: Float = .65f, right: Boolean = false, start: Boolean = true, y: Float = 200f) {
@@ -943,7 +1022,7 @@ class DashboardUiTest {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
         compose.onNodeWithText("订阅").performClick()
         compose.onNodeWithText("正在读取订阅…").assertIsDisplayed()
-        val error = "订阅读取失败，请到「设置 → 本机控制器」刷新"
+        val error = "订阅读取失败，请到「设置 → 后端」刷新"
         compose.runOnIdle { data.value = data.value.copy(subscriptionError = error) }
         compose.onNodeWithText(error).assertIsDisplayed()
         compose.runOnIdle { data.value = sample.copy(subscriptions = emptyList()) }
@@ -1489,33 +1568,34 @@ class DashboardUiTest {
         compose.onNodeWithText("127.0.0.1:9090").assertIsDisplayed()
         port.performTextReplacement("65536")
         compose.onNodeWithText("请输入 1–65535", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("连接").assertIsNotEnabled()
+        compose.onNodeWithText("保存并连接").assertIsNotEnabled()
         port.performTextReplacement("9091")
         val hint = compose.onNodeWithText("未启用鉴权", substring = true)
         hint.assertIsDisplayed()
         field.performTextInput("a b")
         hint.assertDoesNotExist()
         compose.onNodeWithText("不能包含空格", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("连接").assertIsNotEnabled()
+        compose.onNodeWithText("保存并连接").assertIsNotEnabled()
         field.performTextClearance()
         hint.assertIsDisplayed()
-        compose.onNodeWithText("连接").assertIsEnabled()
+        compose.onNodeWithText("保存并连接").assertIsEnabled()
         compose.onNodeWithText("取消").performClick()
         assertNull(actions.connectedPort)
         port.assert(hasText("9090"))
         port.performTextReplacement("9092")
         field.performTextInput("test-only")
-        compose.onNodeWithText("连接").performClick()
+        compose.onNodeWithText("保存并连接").performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(9092, actions.connectedPort)
         assertTrue(actions.usedKey)
-        compose.onNodeWithText("取消").assertDoesNotExist()
+        // A failed save keeps the editable draft. A session change clears it.
+        compose.onNodeWithText("取消").assertExists()
     }
 
     @Test fun authErrorOffersPairingInsteadOfFakeMetrics() {
         compose.setContent {
             ProxyLinkTheme(dark) {
-                DashboardScreen(Dashboard(message = "鉴权失败，请设置控制器密钥"), actions)
+                DashboardScreen(Dashboard(message = "鉴权失败，请检查后端密钥"), actions)
             }
         }
         compose.onNodeWithTag("controller-secret").assertIsDisplayed()

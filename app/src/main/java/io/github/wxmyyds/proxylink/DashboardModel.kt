@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import java.io.IOException
 import java.net.SocketTimeoutException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
@@ -24,7 +25,10 @@ internal enum class Feed { OVERVIEW, LOGS }
 internal data class Dashboard(
     val version: String? = null,
     val session: Long = 0,
-    val port: Int = DEFAULT_PORT,
+    val backend: Backend = Backend(),
+    val hasSecret: Boolean = false,
+    val backendReadError: Boolean = false,
+    val availableModes: List<RoutingMode> = RoutingMode.entries,
     val appearance: Appearance = Appearance(),
     val routingMode: RoutingMode? = null,
     val groups: List<Group> = emptyList(),
@@ -55,7 +59,8 @@ internal data class Dashboard(
 }
 
 internal interface DashboardActions {
-    fun connect(port: Int, secret: String)
+    // null keeps the saved credential for this exact endpoint; an empty string removes it.
+    fun connect(backend: Backend, secret: String?)
     fun setAppearance(value: Appearance)
     fun refresh()
     fun choose(group: Group, node: String)
@@ -79,9 +84,9 @@ private val networkSession = NetworkSession()
 
 internal class DashboardModel(application: Application) : AndroidViewModel(application), DashboardActions {
     private val settings = ClientSettings(application)
-    private val mutable = MutableStateFlow(Dashboard(port = settings.port, appearance = settings.appearance))
+    private val mutable = MutableStateFlow(Dashboard(busy = true, appearance = settings.appearance))
     val state = mutable.asStateFlow()
-    private var controller = Controller("", state.value.port)
+    private lateinit var controller: Controller
     private var stream: Job? = null
     private var memory: Job? = null
     private var connections: Job? = null
@@ -90,12 +95,12 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     private val checks = NetworkChecks(networkSession)
     private var observing: Feed? = null
     private val historyDirectory = application.noBackupFilesDir
-    private var historyStore = HistoryStore(historyDirectory, state.value.port)
+    private lateinit var historyStore: HistoryStore
     private var history: ConnectionHistory? = null
 
     init {
         viewModelScope.launch { checks.state.collect { value -> mutable.update { it.copy(network = value) } } }
-        refresh()
+        restoreBackend()
     }
 
     override fun setAppearance(value: Appearance) {
@@ -103,28 +108,52 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         mutable.update { it.copy(appearance = value) }
     }
 
-    override fun connect(port: Int, secret: String) {
-        if (state.value.busy) return
-        if (port !in CONTROLLER_PORTS) {
-            mutable.update { it.copy(message = "控制器端口应为 1–65535") }
-            return
+    private fun restoreBackend() {
+        mutable.update { it.copy(busy = true, message = "正在加载后端…") }
+        viewModelScope.launch {
+            var endpoint: Backend? = null
+            try {
+                val backend = withContext(Dispatchers.IO) { settings.loadBackend() }
+                endpoint = backend
+                val secret = withContext(Dispatchers.IO) { settings.loadSecret(backend) }
+                startSession(backend, secret)
+            } catch (_: IOException) {
+                mutable.update { it.copy(busy = false, backendReadError = true, backend = endpoint ?: it.backend,
+                    message = if (endpoint == null) "后端设置读取失败，请重试或重新配置"
+                        else "密钥读取失败，请重试或重新输入密钥") }
+            }
         }
-        if (!validControllerSecret(secret)) {
-            mutable.update { it.copy(message = "密钥不能包含空格、换行或非 ASCII 字符") }
-            return
+    }
+
+    override fun connect(backend: Backend, secret: String?) {
+        val current = state.value
+        if (current.busy || (secret == null && (backend != current.backend || !current.hasSecret))) return
+        if (secret != null && !validControllerSecret(secret)) return
+        mutable.update { it.copy(busy = true, message = "") }
+        viewModelScope.launch {
+            val credential = try {
+                withContext(Dispatchers.IO) {
+                    if (secret == null) settings.loadSecret(backend)
+                    else secret.also { settings.saveBackend(backend, it) }
+                }
+            } catch (_: IOException) {
+                mutable.update { it.copy(busy = false, message = "后端设置保存失败，请检查密钥后重试") }
+                return@launch
+            }
+            startSession(backend, credential)
         }
+    }
+
+    private fun startSession(backend: Backend, secret: String) {
         observe(null)
         trackConnections(false)
         history = null
         metadata?.cancel()
         proxyTests.stop()
-        if (port != state.value.port) {
-            settings.port = port
-            historyStore = HistoryStore(historyDirectory, port)
-        }
-        controller = Controller(secret, port)
-        mutable.update { Dashboard(session = it.session + 1, port = port, appearance = it.appearance,
-            network = checks.state.value) }
+        historyStore = HistoryStore(historyDirectory, backend)
+        controller = Controller(backend, secret)
+        mutable.update { Dashboard(session = it.session + 1, backend = backend, hasSecret = secret.isNotEmpty(),
+            appearance = it.appearance, network = checks.state.value) }
         refresh()
     }
 
@@ -155,20 +184,27 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         metadata?.cancel()
         val mode = optional { controller.mode() }
         val proxies = controller.proxies()
-        mutable.update { it.copy(version = version, routingMode = mode, groups = proxies.groups, nodes = proxies.nodes,
+        mutable.update { it.copy(version = version, routingMode = mode?.current,
+            availableModes = mode?.available ?: RoutingMode.entries, groups = proxies.groups, nodes = proxies.nodes,
             subscriptions = null, subscriptionError = null) }
+        if (!state.value.backend.mihomo) {
+            mutable.update { it.copy(subscriptions = emptyList(), subscriptionError = "sing-box 不提供代理订阅列表") }
+            return
+        }
         // Providers can report a quota even when /proxies already includes every node.
         metadata = viewModelScope.launch {
             val snapshot = optional { controller.providers() }
             currentCoroutineContext().ensureActive()
             mutable.update {
-                if (snapshot == null) it.copy(subscriptionError = "订阅读取失败，请到「设置 → 本机控制器」刷新")
+                if (snapshot == null) it.copy(subscriptionError = "订阅读取失败，请到「设置 → 后端」刷新")
                 else it.copy(nodes = snapshot.nodes + it.nodes, subscriptions = snapshot.subscriptions)
             }
         }
     }
 
     override fun refresh() {
+        if (state.value.busy) return
+        if (state.value.backendReadError) return restoreBackend()
         perform {
             loadGroups(controller.version())
             ""
@@ -188,25 +224,26 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     }
 
     override fun setRoutingMode(mode: RoutingMode) {
-        if (state.value.routingMode == null || state.value.routingMode == mode) return
+        if (state.value.routingMode == null || state.value.routingMode == mode || mode !in state.value.availableModes) return
         perform(writing = true) {
             controller.setMode(mode)
             val confirmed = controller.mode()
-            mutable.update { it.copy(routingMode = confirmed) }
-            if (confirmed == mode) "已切换为${mode.label}模式"
-            else "已提交，但控制器确认的模式为${confirmed.label}"
+            mutable.update { it.copy(routingMode = confirmed.current, availableModes = confirmed.available) }
+            if (confirmed.current == mode) "已切换为${mode.label}模式"
+            else "已提交，但控制器确认的模式为${confirmed.current.label}"
         }
     }
 
-    override fun testProxies(target: ProxyTarget) =
-        proxyTests.start(viewModelScope, target, metadata, controller::delay)
+    override fun testProxies(target: ProxyTarget) {
+        if (state.value.version != null) proxyTests.start(viewModelScope, target, metadata, controller::delay)
+    }
 
     override fun stopProxyTests() = proxyTests.stop()
 
     override fun updateSubscription(provider: ProxyProvider) {
         val key = provider.updateKey ?: return
         val current = state.value
-        if (current.version == null || provider !in current.subscriptions.orEmpty()) return
+        if (!current.backend.mihomo || current.version == null || provider !in current.subscriptions.orEmpty()) return
         perform(writing = true, provider = key) {
             try {
                 controller.updateProvider(key)
@@ -214,13 +251,13 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
                 // A failed provider download is not a controller disconnect. Keep the existing cards.
                 return@perform when {
                     e is ApiError && e.code == 503 -> "订阅更新失败，请检查订阅来源"
-                    e is ApiError && e.code == 404 -> "未找到该订阅，请到「设置 → 本机控制器」刷新"
+                    e is ApiError && e.code == 404 -> "未找到该订阅，请到「设置 → 后端」刷新"
                     else -> describe(e) + "。请刷新核实结果，勿重复提交。"
                 }
             }
             // A 204 confirms the write. Replace the two related snapshots together, without a second PUT.
             val (providers, proxies) = optional { controller.providers() to controller.proxies() }
-                ?: return@perform "订阅已更新，列表读取失败，请到「设置 → 本机控制器」刷新"
+                ?: return@perform "订阅已更新，列表读取失败，请到「设置 → 后端」刷新"
             currentCoroutineContext().ensureActive()
             mutable.update { it.copy(subscriptions = providers.subscriptions, subscriptionError = null,
                 groups = proxies.groups, nodes = providers.nodes + proxies.nodes) }
@@ -229,6 +266,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     }
 
     override fun upgrade(target: Update) {
+        if (target !in state.value.backend.updates) return
         val previous = state.value.version ?: return
         perform(writing = true, update = target) {
             controller.upgrade(target)
@@ -424,13 +462,15 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
 
     private fun describe(e: Exception) = when (e) {
         is ApiError -> when (e.code) {
-            401, 403 -> "鉴权失败，请设置控制器密钥"
+            401, 403 -> "鉴权失败，请检查后端密钥"
             404 -> "控制器未找到该接口或代理组"
             else -> "控制器请求失败 · HTTP ${e.code}"
         }
         is JSONException -> "控制器响应格式不匹配"
         is SocketTimeoutException -> "控制器响应超时"
-        is IOException -> "无法连接本机控制器或连接已中断"
+        is BackendMismatch -> "后端类型与服务不符，请检查后端类型"
+        is javax.net.ssl.SSLException -> "HTTPS 连接失败，请检查主机和证书"
+        is IOException -> "无法连接后端或连接已中断"
         is IllegalArgumentException -> "无效的请求参数"
         else -> throw e
     }

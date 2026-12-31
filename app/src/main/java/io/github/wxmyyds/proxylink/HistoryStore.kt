@@ -11,10 +11,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 // Store closed aggregates only. Live IDs and controller credentials are never serialized.
-internal class HistoryStore(directory: File, port: Int = DEFAULT_PORT) {
-    // Keep existing 9090 data in place; never combine snapshots from different controllers.
-    private val file = AtomicFile(File(directory,
-        if (port == DEFAULT_PORT) "connection-history-v1.json" else "connection-history-v1-$port.json"))
+internal class HistoryStore(directory: File, backend: Backend = Backend()) {
+    // Preserve every legacy loopback Mihomo archive. Other endpoints never share a file.
+    private val suffix = when {
+        backend == Backend() -> ""
+        backend == Backend(port = backend.port) -> "-${backend.port}"
+        else -> "-" + java.util.UUID.nameUUIDFromBytes(backend.identity.encodeToByteArray())
+    }
+    private val file = AtomicFile(File(directory, "connection-history-v1$suffix.json"))
 
     suspend fun load(): HistoryArchive = lock.withLock {
         withContext(Dispatchers.IO) {

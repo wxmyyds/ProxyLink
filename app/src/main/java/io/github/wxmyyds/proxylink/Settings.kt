@@ -18,18 +18,25 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.materialkolor.PaletteStyle
 
-// The draft outlives lazy item recycling, but not a page change or a new session.
-private class ControllerDraft(port: Int) {
-    private val original = port.toString()
-    var portText by mutableStateOf(original)
+private class BackendDraft(private val saved: Backend, private val hasSecret: Boolean) {
+    var type by mutableStateOf(saved.type)
+    var protocol by mutableStateOf(saved.protocol)
+    var host by mutableStateOf(saved.host)
+    var port by mutableStateOf(saved.port.toString())
     var secret by mutableStateOf("")
-    val changed get() = portText != original || secret.isNotEmpty()
+    var cleared by mutableStateOf(false)
+    val endpointChanged get() = type != saved.type || protocol != saved.protocol ||
+        host != saved.host || port != saved.port.toString()
+    val keepSecret get() = hasSecret && !endpointChanged && !cleared && secret.isEmpty()
+    val changed get() = endpointChanged || cleared || secret.isNotEmpty()
 
-    fun reset() {
-        portText = original
+    // Neither a saved credential nor an unsubmitted replacement follows an address edit.
+    fun changeTarget(edit: () -> Unit) {
+        edit()
         secret = ""
     }
 }
@@ -37,7 +44,7 @@ private class ControllerDraft(port: Int) {
 internal enum class SettingsDetail(
     val title: String, val summary: String, val icon: Int, private val needsConnection: Boolean = true,
 ) {
-    CONTROLLER("本机控制器", "连接状态、端口和密钥", R.drawable.ic_link, needsConnection = false),
+    BACKEND("后端", "后端类型、连接地址和密钥", R.drawable.ic_link, needsConnection = false),
     UPDATES("在线更新", "更新核心或 Web 面板", R.drawable.ic_cloud_download),
     THEME("主题设置", "配色、明暗模式和返回动画", R.drawable.ic_theme, needsConnection = false),
     OVERVIEW("概览", "分组、排序和清理连接统计", R.drawable.ic_overview),
@@ -50,7 +57,7 @@ internal enum class SettingsDetail(
 private val settingsPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 40.dp)
 
 private val settingsGroups = listOf(
-    "核心" to listOf(SettingsDetail.CONTROLLER, SettingsDetail.UPDATES),
+    "核心" to listOf(SettingsDetail.BACKEND, SettingsDetail.UPDATES),
     "通用" to listOf(SettingsDetail.THEME, SettingsDetail.OVERVIEW, SettingsDetail.LOGS),
     "其他" to listOf(SettingsDetail.ABOUT),
 )
@@ -65,7 +72,8 @@ internal fun SettingsPage(state: Dashboard, scroll: LazyListState, openDetail: (
                     details.forEachIndexed { index, detail ->
                         SegmentedRow(detail.title, index, details.size, onClick = { openDetail(detail) },
                             enabled = detail.available(state), leading = { Glyph(detail.icon) },
-                            supporting = { Text(detail.summary) }, trailing = { Glyph(R.drawable.ic_right) })
+                            supporting = { Text(if (detail == SettingsDetail.UPDATES && !state.backend.mihomo)
+                                "更新 Web 面板" else detail.summary) }, trailing = { Glyph(R.drawable.ic_right) })
                     }
                 }
             }
@@ -82,18 +90,20 @@ private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-internal fun ConnectionPage(state: Dashboard, scroll: LazyListState, active: Boolean, refresh: () -> Unit,
-                            connect: (Int, String) -> Unit, showHeading: Boolean = true) {
-    val draft = remember(active, state.session, state.port) { ControllerDraft(state.port) }
+internal fun BackendPage(state: Dashboard, scroll: LazyListState, active: Boolean, refresh: () -> Unit,
+                         connect: (Backend, String?) -> Unit, showHeading: Boolean = true) {
+    var draft by remember(active, state.session, state.backend, state.hasSecret) {
+        mutableStateOf(BackendDraft(state.backend, state.hasSecret))
+    }
     val focus = LocalFocusManager.current
-    val cancel = { focus.clearFocus(); draft.reset() }
+    val cancel = { focus.clearFocus(); draft = BackendDraft(state.backend, state.hasSecret) }
     BackHandler(active && draft.changed, onBack = cancel)
     LazyColumn(Modifier.fillMaxSize().testTag("connection"), state = scroll, contentPadding = settingsPadding) {
-        if (showHeading) item("heading") { SectionTitle(SettingsDetail.CONTROLLER.title) }
-        item("controller") {
-            ControllerGroup(state, draft, refresh, cancel) { port, secret ->
-                cancel()
-                connect(port, secret)
+        if (showHeading) item("heading") { SectionTitle(SettingsDetail.BACKEND.title) }
+        item("backend") {
+            BackendForm(state, draft, refresh, cancel) { backend, secret ->
+                focus.clearFocus()
+                connect(backend, secret)
             }
         }
     }
@@ -105,11 +115,11 @@ internal fun UpdatesPage(state: Dashboard, scroll: LazyListState, upgrade: (Upda
     val canUpdate = state.version != null && !state.busy
     LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = settingsPadding,
         verticalArrangement = Arrangement.spacedBy(RowGap)) {
-        Update.entries.forEachIndexed { index, target ->
+        state.backend.updates.forEachIndexed { index, target ->
             val core = target == Update.CORE
             item(target.name) {
                 SegmentedRow(
-                    title = if (core) "更新核心" else "更新面板", index = index, count = Update.entries.size,
+                    title = if (core) "更新核心" else "更新面板", index = index, count = state.backend.updates.size,
                     onClick = { confirmation = target }, enabled = canUpdate,
                     leading = { Glyph(if (core) R.drawable.ic_chip else R.drawable.ic_globe) },
                     supporting = { Text(if (core) "当前版本  " + state.version.orEmpty() else "更新浏览器中的控制面板") },
@@ -134,14 +144,14 @@ internal fun UpdatesPage(state: Dashboard, scroll: LazyListState, upgrade: (Upda
 
 @Composable
 internal fun OverviewSettingsPage(state: Dashboard, actions: DashboardActions, scroll: LazyListState) {
-    // Don't offer edits to placeholder preferences while the current port's archive is loading.
+    // Don't offer edits to placeholder preferences while the current backend's archive is loading.
     if (state.historyLoading) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
         return
     }
     val history = state.history
     val canClear = state.canClearHistory
-    var confirming by remember(state.session, state.port, canClear) { mutableStateOf(false) }
+    var confirming by remember(state.session, state.backend, canClear) { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item("options") {
@@ -244,12 +254,12 @@ internal fun AboutPage(scroll: LazyListState) {
 }
 
 @Composable
-private fun ControllerStatus(state: Dashboard, refresh: () -> Unit, refreshEnabled: Boolean) {
+private fun BackendStatus(state: Dashboard, refresh: () -> Unit, refreshEnabled: Boolean) {
     ListItem(
-        modifier = Modifier.clip(rowShapes(0, 3).shape),
+        modifier = Modifier.clip(rowShapes(0, 1).shape),
         colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceBright),
         leadingContent = { Glyph(R.drawable.ic_link) },
-        headlineContent = { Text("$CONTROLLER_HOST:${state.port}") },
+        headlineContent = { Text(state.backend.address) },
         supportingContent = {
             Text(state.version?.let { "核心版本  $it" }
                 ?: state.message.ifBlank { if (state.busy) "正在连接…" else "未连接" })
@@ -264,50 +274,70 @@ private fun ControllerStatus(state: Dashboard, refresh: () -> Unit, refreshEnabl
 }
 
 @Composable
-private fun ControllerGroup(state: Dashboard, draft: ControllerDraft, refresh: () -> Unit,
-                            cancel: () -> Unit, connect: (Int, String) -> Unit) {
-    val port = parseControllerPort(draft.portText)
+private fun BackendForm(state: Dashboard, draft: BackendDraft, refresh: () -> Unit,
+                        cancel: () -> Unit, connect: (Backend, String?) -> Unit) {
+    val port = parseControllerPort(draft.port)
+    val endpoint = Backend.parse(draft.type, draft.protocol, draft.host, port ?: DEFAULT_PORT)
     val validSecret = validControllerSecret(draft.secret)
-    val colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceBright)
-    Column {
+    val enabled = !state.busy
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        BackendStatus(state, refresh, refreshEnabled = !draft.changed)
         Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
-            ControllerStatus(state, refresh, refreshEnabled = !draft.changed)
-            ListItem(
-                modifier = Modifier.clip(rowShapes(1, 3).shape), colors = colors,
-                headlineContent = {
-                    OutlinedTextField(
-                        value = draft.portText, onValueChange = { draft.portText = it },
-                        modifier = Modifier.fillMaxWidth().testTag("controller-port"),
-                        enabled = !state.busy, singleLine = true, isError = port == null,
-                        shape = MaterialTheme.shapes.large, label = { Text("控制器端口") },
-                        leadingIcon = { Glyph(R.drawable.ic_link) },
-                        supportingText = { Text(if (port == null) "请输入 1–65535 的整数端口" else "管理接口端口，不是代理端口") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    )
-                },
-            )
-            ListItem(
-                modifier = Modifier.clip(rowShapes(2, 3).shape), colors = colors,
-                headlineContent = {
-                    OutlinedTextField(
-                        value = draft.secret, onValueChange = { draft.secret = it },
-                        modifier = Modifier.fillMaxWidth().testTag("controller-secret"),
-                        enabled = !state.busy, singleLine = true, isError = !validSecret,
-                        shape = MaterialTheme.shapes.large, label = { Text("控制器密钥") },
-                        leadingIcon = { Glyph(R.drawable.ic_key) },
-                        supportingText = {
-                            Text(if (validSecret) "未启用鉴权可留空。仅本次会话有效。" else "不能包含空格、换行或非 ASCII 字符")
-                        },
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    )
-                },
-            )
+            ChoiceRow("后端类型", 0, 2, BackendType.entries, draft.type, BackendType::label,
+                leading = { Glyph(R.drawable.ic_chip) }, enabled = enabled,
+                supporting = { Text(if (draft.type == BackendType.MIHOMO) "External Controller" else "Clash API") },
+            ) { draft.changeTarget { draft.type = it } }
+            ChoiceRow("协议", 1, 2, BackendProtocol.entries, draft.protocol, { it.name },
+                leading = { Glyph(R.drawable.ic_globe) }, enabled = enabled,
+                supporting = { Text(if (draft.protocol == BackendProtocol.HTTP) "仅限本机连接" else "验证服务器证书") },
+            ) { draft.changeTarget { draft.protocol = it } }
         }
-        Row(Modifier.align(Alignment.End).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (draft.changed) TextButton(onClick = cancel) { Text("取消") }
-            Button(onClick = { if (port != null) connect(port, draft.secret) }, shapes = ButtonDefaults.shapes(),
-                enabled = !state.busy && port != null && validSecret) { Text("连接") }
+        Surface(shape = rowShapes(0, 1).shape, color = MaterialTheme.colorScheme.surfaceBright) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                BackendField("主机", "controller-host", draft.host, KeyboardType.Uri, enabled,
+                    error = endpoint == null,
+                    hint = when {
+                        endpoint != null -> "域名或 IP 地址，不含协议和端口"
+                        draft.protocol == BackendProtocol.HTTP -> "HTTP 仅限本机，远程连接请选择 HTTPS"
+                        else -> "请输入有效的域名或 IP 地址"
+                    }) { host -> draft.changeTarget { draft.host = host } }
+                BackendField("端口", "controller-port", draft.port, KeyboardType.Number, enabled,
+                    error = port == null,
+                    hint = if (port == null) "请输入 1–65535 的整数端口" else "管理接口端口，不是代理端口",
+                ) { value -> draft.changeTarget { draft.port = value } }
+                BackendField("密钥", "controller-secret", draft.secret, KeyboardType.Password, enabled,
+                    error = !validSecret, hint = when {
+                        !validSecret -> "不能包含空格、换行或非 ASCII 字符"
+                        draft.keepSecret -> "已加密保存，输入新密钥可替换"
+                        draft.cleared -> "保存后移除密钥"
+                        else -> "未启用鉴权可留空，密钥将加密保存"
+                    },
+                    trailing = if (draft.keepSecret) ({
+                        ActionIcon(R.drawable.ic_close, "移除已保存密钥", enabled = enabled) { draft.cleared = true }
+                    }) else null,
+                ) { draft.secret = it }
+            }
+        }
+        Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (draft.changed) TextButton(onClick = cancel, enabled = enabled) { Text("取消") }
+            Button(onClick = {
+                if (endpoint != null && port != null) connect(endpoint, if (draft.keepSecret) null else draft.secret)
+            }, enabled = enabled && port != null && endpoint != null && validSecret,
+                shapes = ButtonDefaults.shapes()) { Text("保存并连接") }
         }
     }
+}
+
+@Composable
+private fun BackendField(label: String, tag: String, value: String, keyboard: KeyboardType,
+                         enabled: Boolean, error: Boolean, hint: String,
+                         trailing: (@Composable () -> Unit)? = null, change: (String) -> Unit) {
+    OutlinedTextField(value, change, Modifier.fillMaxWidth().testTag(tag),
+        enabled = enabled, singleLine = true, isError = error, label = { Text(label) },
+        shape = MaterialTheme.shapes.extraSmall, supportingText = { Text(hint) }, trailingIcon = trailing,
+        visualTransformation = if (keyboard == KeyboardType.Password) PasswordVisualTransformation()
+            else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+    )
 }

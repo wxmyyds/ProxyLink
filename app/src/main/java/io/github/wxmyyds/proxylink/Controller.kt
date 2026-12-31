@@ -17,7 +17,6 @@ import okhttp3.WebSocketListener
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -51,8 +50,9 @@ internal data class LogEntry(val level: String, val message: String, val receive
 internal enum class RoutingMode(val label: String) { RULE("规则"), DIRECT("直连"), GLOBAL("全局") }
 internal enum class Update { PANEL, CORE }
 internal class ApiError(val code: Int) : IOException()
+internal class BackendMismatch : IOException()
 
-internal const val CONTROLLER_HOST = "127.0.0.1"
+internal data class RoutingInfo(val current: RoutingMode, val available: List<RoutingMode>)
 internal const val DEFAULT_PORT = 9090
 internal val CONTROLLER_PORTS = 1..65535
 
@@ -62,13 +62,13 @@ internal fun parseControllerPort(input: String): Int? = input
 
 internal fun validControllerSecret(secret: String) = secret.all { it in '!'..'~' }
 
-internal class Controller(private val secret: String, port: Int) {
-    private val base = "http://$CONTROLLER_HOST:$port/".toHttpUrl()
+internal class Controller(private val backend: Backend, private val secret: String) {
+    init { require(validControllerSecret(secret)) }
 
     private fun validProxyName(name: String) = name.isNotEmpty() && name != "." && name != ".."
 
     private fun request(path: String, configure: HttpUrl.Builder.() -> Unit = {}): Request.Builder {
-        val url = base.newBuilder().addPathSegments(path)
+        val url = backend.base.newBuilder().addPathSegments(path)
         if (path == "logs") url.addQueryParameter("level", "info")
         url.configure()
         return Request.Builder().url(url.build()).apply {
@@ -113,7 +113,11 @@ internal class Controller(private val secret: String, port: Int) {
         send(decode(JSONObject(source.readUtf8())))
     }.single()
 
-    suspend fun version() = json(request("version").build()) { it.getString("version") }
+    suspend fun version() = json(request("version").build()) {
+        val version = it.getString("version")
+        if (version.startsWith("sing-box ", ignoreCase = true) == backend.mihomo) throw BackendMismatch()
+        version
+    }
 
     // Android JSON parse errors can include the entire input, including unrelated config fields.
     private suspend fun <T : Any> readField(request: Request, key: String, decode: (Any?) -> T?): T {
@@ -123,9 +127,21 @@ internal class Controller(private val secret: String, port: Int) {
         return value ?: throw JSONException("Invalid $key response")
     }
 
-    suspend fun mode(): RoutingMode = readField(request("configs").build(), "mode") { value ->
-        RoutingMode.entries.firstOrNull { it.name.equals(value as? String, ignoreCase = true) }
-    }
+    suspend fun mode(): RoutingInfo = try {
+        json(request("configs").build(), singleAttempt) { config ->
+            val mode = config.opt("mode") as? String
+            val current = RoutingMode.entries.firstOrNull { it.name.equals(mode, ignoreCase = true) }
+                ?: throw JSONException("Unknown mode")
+            val available = if (backend.mihomo) RoutingMode.entries else {
+                val modes = config.getJSONArray("mode-list")
+                RoutingMode.entries.filter { value ->
+                    (0 until modes.length()).any { value.name.equals(modes.optString(it), ignoreCase = true) }
+                }
+            }
+            if (current !in available) throw JSONException("Mode unavailable")
+            RoutingInfo(current, available)
+        }
+    } catch (_: JSONException) { throw JSONException("Invalid mode response") }
 
     suspend fun setMode(mode: RoutingMode) {
         val body = JSONObject().put("mode", mode.name.lowercase()).toString().toRequestBody(jsonType)
@@ -134,7 +150,7 @@ internal class Controller(private val secret: String, port: Int) {
     }
 
     suspend fun updateProvider(key: String) {
-        if (!validProxyName(key) || !safeProviderName(key)) throw IOException("Invalid provider name")
+        if (!backend.mihomo || !validProxyName(key) || !safeProviderName(key)) throw IOException("Invalid provider name")
         val put = request("providers/proxies") { addPathSegment(key) }
             .put(ByteArray(0).toRequestBody()).build()
         exchange<Unit>(updates, put, 204) { _, send -> send(Unit) }.single()
@@ -143,7 +159,7 @@ internal class Controller(private val secret: String, port: Int) {
     // Both routes dispatch to getProxyDelay. Do not retry a failed probe against another source.
     suspend fun delay(name: String, provider: String? = null): Int {
         if (!validProxyName(name)) throw IOException("Invalid proxy name")
-        if (provider != null && (!validProxyName(provider) || !safeProviderName(provider))) {
+        if (provider != null && (!backend.mihomo || !validProxyName(provider) || !safeProviderName(provider))) {
             throw IOException("Invalid provider name")
         }
         val get = request(if (provider == null) "proxies" else "providers/proxies") {
@@ -239,10 +255,11 @@ internal class Controller(private val secret: String, port: Int) {
         val body = JSONObject().put("name", node).toString().toRequestBody(jsonType)
         require(validProxyName(group))
         val put = request("proxies") { addPathSegment(group) }.put(body).build()
-        exchange<Unit>(http, put, 204) { _, send -> send(Unit) }.single()
+        exchange<Unit>(singleAttempt, put, 204) { _, send -> send(Unit) }.single()
     }
 
     suspend fun upgrade(target: Update) {
+        require(target in backend.updates)
         val path = if (target == Update.CORE) "upgrade" else "upgrade/ui"
         val post = request(path).post(ByteArray(0).toRequestBody()).build()
         json(post, updates) {

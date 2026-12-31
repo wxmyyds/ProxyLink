@@ -145,13 +145,13 @@ internal fun SwitchRow(
 internal fun <T> ChoiceRow(
     title: String, index: Int, count: Int, options: List<T>, selected: T, label: (T) -> String,
     supporting: (@Composable () -> Unit)? = null, leading: (@Composable () -> Unit)? = null,
-    valueStyle: TextStyle = MaterialTheme.typography.bodySmall, onSelect: (T) -> Unit,
+    valueStyle: TextStyle = MaterialTheme.typography.bodySmall, enabled: Boolean = true, onSelect: (T) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     var anchor by remember { mutableStateOf<IntOffset?>(null) }
     Box {
         SegmentedRow(
-            title, index, count, onClick = { expanded = true },
+            title, index, count, enabled = enabled, onClick = { expanded = true },
             // Observe the press without consuming it. Only the native row click opens the menu.
             modifier = Modifier.pointerInput(Unit) {
                 awaitEachGesture {
@@ -168,7 +168,7 @@ internal fun <T> ChoiceRow(
         val origin = if (position == null) Modifier.align(Alignment.BottomStart)
             else Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset { position }
         Box(origin.size(0.dp)) {
-            ChoiceMenu(expanded, { expanded = false }, options, selected, label, onSelect)
+            ChoiceMenu(expanded && enabled, { expanded = false }, options, selected, label, onSelect)
         }
     }
 }

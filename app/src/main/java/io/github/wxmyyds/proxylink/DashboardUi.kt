@@ -21,7 +21,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,10 +67,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     val settingsScroll = rememberLazyListState()
     val subscriptionScroll = rememberLazyListState()
     val detailScrolls = SettingsDetail.entries.map { key(it) { rememberLazyListState() } }
-    val connect: (Int, String) -> Unit = { port, secret ->
-        proxies.reset()
-        actions.connect(port, secret)
-    }
+    LaunchedEffect(state.session) { if (state.session > 0) proxies.reset() }
     val messages = remember { SnackbarHostState() }
     val colors = MaterialTheme.colorScheme
     val feed = when {
@@ -143,12 +145,14 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                         PageLayout(shown.title, detailBars[shown.ordinal], 960.dp, body, showBack = true) {
                             val scroll = detailScrolls[shown.ordinal]
                             when (shown) {
-                                SettingsDetail.CONTROLLER -> ConnectionPage(state, scroll, shown == detail, actions::refresh,
-                                    connect, showHeading = false)
+                                SettingsDetail.BACKEND -> BackendPage(state, scroll, shown == detail, actions::refresh,
+                                    actions::connect, showHeading = false)
                                 SettingsDetail.UPDATES -> UpdatesPage(state, scroll, actions::upgrade)
                                 SettingsDetail.THEME -> ThemeSettingsPage(state.appearance, scroll, actions::setAppearance)
                                 SettingsDetail.OVERVIEW -> OverviewSettingsPage(state, actions, scroll)
-                                SettingsDetail.LOGS -> LogsPage(state, actions, scroll, paused) { paused = !paused }
+                                SettingsDetail.LOGS -> CompositionLocalProvider(LocalLogMessages provides messages) {
+                                    LogsPage(state, actions, scroll, paused) { paused = !paused }
+                                }
                                 SettingsDetail.ABOUT -> AboutPage(scroll)
                             }
                         }
@@ -162,8 +166,8 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                                     current == Page.SETTINGS -> SettingsPage(state, settingsScroll) {
                                         if (page == Page.SETTINGS && detail == null) selectedDetail = it
                                     }
-                                    state.version == null -> ConnectionPage(state, rememberLazyListState(),
-                                        current == page, actions::refresh, connect)
+                                    state.version == null -> BackendPage(state, rememberLazyListState(),
+                                        current == page && detail == null, actions::refresh, actions::connect)
                                     current == Page.HOME -> Overview(state, overviewScroll, actions)
                                     current == Page.PROXIES -> ProxyPage(state, proxies, actions)
                                     else -> SubscriptionsPage(state, subscriptionScroll, active = current == page,
@@ -271,14 +275,41 @@ internal fun EmptyState(icon: Int, text: String) {
 
 @Composable
 internal fun ConnectedOptions(labels: List<String>, selected: Int, enabled: Boolean = true, onSelect: (Int) -> Unit) {
-    Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-        labels.forEachIndexed { index, label ->
-            ToggleButton(checked = index == selected, enabled = enabled, onCheckedChange = { onSelect(index) },
-                modifier = Modifier.weight(1f), shapes = when (index) {
-                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                    labels.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                }) { Text(label, maxLines = 1) }
+    // A connected group selects one option; unlike a standard action group it never
+    // stretches its neighbours on press. Tonal surfaces stay visible on surfaceContainer.
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val spacing = ButtonGroupDefaults.ConnectedSpaceBetween
+        val width = minOf(maxWidth, 560.dp)
+        val cell = (width - spacing * (labels.size - 1)) / labels.size
+        val labelWidth = with(LocalDensity.current) { MaterialTheme.typography.labelLarge.fontSize.toDp() *
+            (labels.maxOfOrNull { it.length } ?: 0) }
+        val showCheck = cell >= labelWidth + ToggleButtonDefaults.IconSize + ToggleButtonDefaults.IconSpacing + 32.dp
+        val padding = if (cell >= labelWidth + 32.dp) ToggleButtonDefaults.ContentPadding
+            else PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+        Row(Modifier.width(width).selectableGroup().focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(spacing), verticalAlignment = Alignment.CenterVertically) {
+            labels.forEachIndexed { index, label ->
+                val checked = index == selected
+                TonalToggleButton(
+                    checked = checked, enabled = enabled, onCheckedChange = { if (it) onSelect(index) },
+                    modifier = Modifier.weight(1f).semantics {
+                        role = Role.RadioButton
+                        this.selected = checked
+                    },
+                    shapes = when (index) {
+                        0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                        labels.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                    },
+                    contentPadding = padding,
+                ) {
+                    if (checked && showCheck) {
+                        Glyph(R.drawable.ic_check, size = ToggleButtonDefaults.IconSize)
+                        Spacer(Modifier.width(ToggleButtonDefaults.IconSpacing))
+                    }
+                    Text(label, maxLines = 1)
+                }
+            }
         }
     }
 }
