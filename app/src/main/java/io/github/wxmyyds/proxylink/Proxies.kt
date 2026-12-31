@@ -78,7 +78,7 @@ private fun ProxySortMenu(sort: ProxySort, onSelect: (ProxySort) -> Unit) {
             leadingButton = {
                 SplitButtonDefaults.LeadingButton(
                     onClick = { onSelect(ProxySort.CONFIG) },
-                    modifier = Modifier.widthIn(min = 100.dp).semantics {
+                    modifier = Modifier.semantics {
                         contentDescription = "恢复配置顺序"
                         stateDescription = sort.label
                     },
@@ -90,7 +90,7 @@ private fun ProxySortMenu(sort: ProxySort, onSelect: (ProxySort) -> Unit) {
                 SplitButtonDefaults.TrailingButton(
                     checked = expanded,
                     onCheckedChange = { expanded = it },
-                    modifier = Modifier.width(48.dp).semantics {
+                    modifier = Modifier.semantics {
                         contentDescription = "选择排序方案"
                         stateDescription = sort.label
                     },
