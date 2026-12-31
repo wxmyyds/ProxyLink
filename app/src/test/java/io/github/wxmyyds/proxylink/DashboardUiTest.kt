@@ -277,6 +277,10 @@ class DashboardUiTest {
         else compose.onNodeWithContentDescription("返回").assertDoesNotExist()
         compose.onNodeWithContentDescription("密钥").assertDoesNotExist()
         compose.onNodeWithContentDescription("刷新").assertDoesNotExist()
+        return captureWindow(name)
+    }
+
+    private fun captureWindow(name: String): Bitmap {
         // Draw the laid-out test window directly: PixelCopy waits for a hardware frame
         // that the headless Robolectric runner may never present.
         val image = compose.runOnIdle {
@@ -640,12 +644,19 @@ class DashboardUiTest {
         compose.onNodeWithText("设置").performClick()
         compose.onNodeWithText("日志").performClick()
         compose.onNodeWithText("示例线路暂不可用").assertIsDisplayed()
+        val arrow = compose.onNodeWithContentDescription("返回")
+        arrow.assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
+        val restingWidth = arrow.fetchSemanticsNode().touchBoundsInRoot.width
         startBackGesture()
         compose.onNodeWithTag("background-route").assertIsDisplayed()
-        preview("settings-back", detail = true)
+        // Navigation 3 scales the entire outgoing page, including the button's bounds in root.
+        val previewWidth = arrow.assertIsDisplayed().fetchSemanticsNode().touchBoundsInRoot.width
+        assertTrue(previewWidth > 0f && previewWidth < restingWidth)
+        captureWindow("settings-back")
         assertEquals(Feed.LOGS, actions.feed)
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.dispatchOnBackCancelled() }
         compose.onNodeWithTag("background-route").assertDoesNotExist()
+        arrow.assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
         compose.onNodeWithText("示例线路暂不可用").assertIsDisplayed()
         assertEquals(Feed.LOGS, actions.feed)
         startBackGesture()
