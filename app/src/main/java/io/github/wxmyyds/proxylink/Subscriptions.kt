@@ -148,26 +148,31 @@ private fun ProviderCard(
                     Box(Modifier.size(48.dp).semantics { contentDescription = "正在更新订阅 ${provider.name}" },
                         contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(24.dp)) }
                 } else if (provider.updateKey != null) {
-                    ActionIcon(R.drawable.ic_refresh, "更新订阅 ${provider.name}", enabled = enabled,
+                    ActionIcon(R.drawable.ic_sync, "更新订阅 ${provider.name}", enabled = enabled,
                         tint = colors.onSurfaceVariant, onClick = onUpdate)
                 }
             }
-            provider.expire?.let {
-                val date = if (it == 0L) "不限时"
-                    else Instant.ofEpochSecond(it).atZone(ZoneId.systemDefault()).toLocalDate().toString()
-                Text("到期时间：$date", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            QuotaProgress(provider.usage) {
+                provider.expire?.let {
+                    val date = if (it == 0L) "不限时"
+                        else Instant.ofEpochSecond(it).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+                    Text("到期时间：$date", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                }
+                if (updated != null) {
+                    Text("更新于：$updated", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                }
             }
-            if (updated != null) {
-                Text("更新于：$updated", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-            }
-            provider.usage?.let { QuotaProgress(it) }
         }
     }
 }
 
 @Composable
-private fun QuotaProgress(usage: SubscriptionUsage) {
-    val percentage = usage.percentage ?: return
+private fun QuotaProgress(usage: SubscriptionUsage?, details: @Composable () -> Unit) {
+    val percentage = usage?.percentage
+    if (usage == null || percentage == null) {
+        details()
+        return
+    }
     val percent = percentage.toFloat()
     val colors = MaterialTheme.colorScheme
     val tint = when {
@@ -176,25 +181,30 @@ private fun QuotaProgress(usage: SubscriptionUsage) {
         else -> colors.primary
     }
     val label = "${percentage.toPlainString()}%"
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        LinearProgressIndicator(
-            progress = { (percent / 100).coerceIn(0f, 1f) },
-            modifier = Modifier.weight(1f).height(8.dp).semantics {
-                contentDescription = "流量使用进度"
-                stateDescription = "已用 ${bytes(usage.used, true)} / ${bytes(usage.total, true)}" +
-                    "（$label），剩余 ${bytes(usage.remaining, true)}"
-            },
-            color = tint, trackColor = colors.outlineVariant,
-        )
-        Text(label, color = tint, style = MaterialTheme.typography.labelLarge)
+    FlowRow(Modifier.fillMaxWidth(), itemVerticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.weight(1f).width(IntrinsicSize.Max), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            details()
+        }
+        Text(label, color = tint, style = MaterialTheme.typography.titleMedium)
     }
+    LinearProgressIndicator(
+        progress = { (percent / 100).coerceIn(0f, 1f) },
+        modifier = Modifier.fillMaxWidth().height(8.dp).semantics {
+            contentDescription = "流量使用进度"
+            stateDescription = "已用 ${bytes(usage.used, true)} / ${bytes(usage.total, true)}" +
+                "（$label），剩余 ${bytes(usage.remaining, true)}"
+        },
+        color = tint, trackColor = colors.outlineVariant,
+    )
 }
 
 @Composable
 private fun QuotaSummary(usage: SubscriptionUsage) {
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("已知额度合计", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-        QuotaProgress(usage)
+        QuotaProgress(usage) {
+            Text("已知额度合计", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        }
     }
 }
