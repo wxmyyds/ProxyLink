@@ -139,7 +139,8 @@ private fun ProviderCard(
                         overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold)
                     provider.vehicle?.let { type ->
-                        Text(type.uppercase(), Modifier.background(colors.secondaryContainer, CircleShape)
+                        Text(type.uppercase(), Modifier.testTag("subscription-type")
+                            .background(colors.secondaryContainer, CircleShape)
                             .padding(horizontal = 8.dp, vertical = 4.dp), maxLines = 1,
                             color = colors.onSecondaryContainer, style = MaterialTheme.typography.labelMedium)
                     }
