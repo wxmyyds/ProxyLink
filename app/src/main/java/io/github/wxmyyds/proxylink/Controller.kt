@@ -133,6 +133,13 @@ internal class Controller(private val secret: String, port: Int) {
         exchange<Unit>(singleAttempt, patch, 204) { _, send -> send(Unit) }.single()
     }
 
+    suspend fun updateProvider(key: String) {
+        if (!validProxyName(key) || !safeProviderName(key)) throw IOException("Invalid provider name")
+        val put = request("providers/proxies") { addPathSegment(key) }
+            .put(ByteArray(0).toRequestBody()).build()
+        exchange<Unit>(updates, put, 204) { _, send -> send(Unit) }.single()
+    }
+
     // Both routes dispatch to getProxyDelay. Do not retry a failed probe against another source.
     suspend fun delay(name: String, provider: String? = null): Int {
         if (!validProxyName(name)) throw IOException("Invalid proxy name")
@@ -188,16 +195,16 @@ internal class Controller(private val secret: String, port: Int) {
             val vehicle = provider.optString("vehicleType")
             val label = (provider.opt("name") as? String) ?: key
             if (vehicle == "Compatible" || label == "default") continue
-            subscriptions += proxyProvider(label, provider, subscriptions.size + 1)
+            val source = key.takeIf { safeProviderName(it) && validProxyName(it) }
+            subscriptions += proxyProvider(label, provider, subscriptions.size + 1, source)
             val proxies = provider.optJSONArray("proxies") ?: continue
-            val validSource = safeProviderName(key) && validProxyName(key)
             for (i in 0 until proxies.length()) {
                 val proxy = proxies.optJSONObject(i) ?: continue
                 val name = proxy.optString("name")
                 // Group membership contains names only. Never pick a provider by iteration order.
                 if (name.isEmpty()) continue
                 if (!seen.add(name)) nodes.remove(name)
-                else if (validSource) nodes[name] = node(proxy).copy(provider = key)
+                else if (source != null) nodes[name] = node(proxy).copy(provider = source)
             }
         }
         Providers(nodes, subscriptions)
@@ -276,7 +283,7 @@ internal class Controller(private val secret: String, port: Int) {
             val response = chain.proceed(chain.request())
             if (response.code == 503) response.newBuilder().removeHeader("Retry-After").build() else response
         }.build()
-        val updates = http.newBuilder().readTimeout(120, TimeUnit.SECONDS)
+        val updates = singleAttempt.newBuilder().readTimeout(120, TimeUnit.SECONDS)
             .callTimeout(125, TimeUnit.SECONDS).build()
         // A quiet controller need not emit any events for a long time.
         val stream = http.newBuilder().readTimeout(0, TimeUnit.SECONDS)

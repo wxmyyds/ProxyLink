@@ -62,6 +62,8 @@ class DashboardUiTest {
         var selectedMode = RoutingMode.RULE
         val proxyTargets = mutableListOf<ProxyTarget>()
         var proxyStops = 0
+        val subscriptionUpdates = mutableListOf<ProxyProvider>()
+        override fun updateSubscription(provider: ProxyProvider) { subscriptionUpdates += provider }
         var update: Update? = null
         override fun observe(feed: Feed?) { this.feed = feed }
         override fun choose(group: Group, node: String) { chosen = node }
@@ -106,7 +108,7 @@ class DashboardUiTest {
         history = HistoryView(since = 1800000000000L, rows = mapOf("192.0.2.7" to Totals(65, 2843601L, 35710032L),
             "192.0.2.8" to Totals(33, 981020L, 28359292L))),
         subscriptions = listOf(ProxyProvider("示例订阅", "HTTP", SubscriptionUsage(42L shl 30, 100L shl 30),
-            updatedAt = System.currentTimeMillis() / 1_000 - 9_000, expire = 1893456000L)),
+            updatedAt = System.currentTimeMillis() / 1_000 - 9_000, expire = 1893456000L, updateKey = "source-1")),
         logs = listOf(LogEntry("info", "已读取示例配置", 1000), LogEntry("warning", "示例线路暂不可用", 2000),
             LogEntry("info", "正在检查网络状态", 3000)),
     )
@@ -241,6 +243,15 @@ class DashboardUiTest {
         assertEquals(RoutingMode.GLOBAL, actions.selectedMode)
         // The UI waits for controller confirmation, even after dispatching a request.
         compose.onNodeWithText("规则").assertIsOn()
+        val speed = compose.onNodeWithText("全局测速").getUnclippedBoundsInRoot()
+        val reset = compose.onNodeWithContentDescription("恢复配置顺序").getUnclippedBoundsInRoot()
+        val arrow = compose.onNodeWithContentDescription("选择排序方案").getUnclippedBoundsInRoot()
+        val splitWidth = arrow.right - reset.left
+        assertTrue(speed.right - speed.left in (splitWidth * 2f - 2.dp)..(splitWidth * 2f + 2.dp))
+        assertTrue(speed.bottom - speed.top <= 48.dp)
+        assertEquals(40.dp, reset.bottom - reset.top)
+        assertEquals(reset.top, arrow.top)
+        assertEquals(reset.bottom, arrow.bottom)
         compose.onNodeWithText("全局测速").assertIsEnabled().performClick()
         compose.onNode(hasContentDescription("测速 默认线路") and hasText("48 ms"))
             .assertHeightIsAtLeast(48.dp).performTouchInput { click() }
@@ -302,7 +313,8 @@ class DashboardUiTest {
         select("名称降序", listOf("C", "B", "A"))
         select("延迟升序", listOf("B", "C", "A"))
         select("延迟降序", listOf("A", "C", "B"))
-        compose.onNodeWithText("延迟降序").performClick()
+        compose.onNodeWithContentDescription("恢复配置顺序").assertValueEquals("延迟降序").performClick()
+        compose.onNodeWithContentDescription("选择排序方案").assertValueEquals("按配置排序")
         val restored = group.choices.associateWith { compose.onNodeWithText(it).getUnclippedBoundsInRoot() }
         assertEquals(group.choices, group.choices.sortedWith(compareBy({ restored.getValue(it).top },
             { restored.getValue(it).left })))
@@ -353,12 +365,20 @@ class DashboardUiTest {
         compose.onNodeWithText("订阅").performClick()
         compose.onNodeWithText("示例订阅").assertIsDisplayed()
         assertNull(actions.feed)
-        compose.onNodeWithText("HTTP").assertIsDisplayed()
+        compose.onNodeWithText("代理提供商").assertDoesNotExist()
+        val providerName = compose.onNodeWithText("示例订阅").getUnclippedBoundsInRoot()
+        val type = compose.onNodeWithText("HTTP").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val updateButton = compose.onNodeWithContentDescription("更新订阅 示例订阅").assertIsEnabled()
+            .getUnclippedBoundsInRoot()
+        assertTrue(type.left - providerName.right in 0.dp..8.dp)
+        assertTrue(type.right < updateButton.left && updateButton.top <= type.top)
         compose.onNodeWithText("可用节点", substring = true).assertDoesNotExist()
         compose.onNodeWithText("节点状态", substring = true).assertDoesNotExist()
         compose.onNodeWithText("流量额度").assertDoesNotExist()
         compose.onNodeWithText("GiB", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("42%").assertDoesNotExist()
+        val percent = compose.onNodeWithText("42%").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val bar = compose.onNodeWithContentDescription("流量使用进度").getUnclippedBoundsInRoot()
+        assertTrue(bar.right < percent.left)
         val expiry = compose.onNodeWithText("到期时间：", substring = true).getUnclippedBoundsInRoot()
         val updated = compose.onNodeWithText("更新于：2 小时前").getUnclippedBoundsInRoot()
         assertTrue(expiry.right <= updated.left && expiry.top == updated.top)
@@ -925,7 +945,7 @@ class DashboardUiTest {
     @Test fun multiProviderSummaryIsOnlyOnSubscriptionsAndExitsRemainMasked() {
         val data = sample.copy(network = measured, subscriptions = sample.subscriptions.orEmpty() +
             ProxyProvider("示例订阅 2", "HTTP", SubscriptionUsage(75L shl 30, 100L shl 30),
-                updatedAt = System.currentTimeMillis() / 1_000 - 330, expire = 0L))
+                updatedAt = System.currentTimeMillis() / 1_000 - 330, expire = 0L, updateKey = "source-2"))
         compose.setContent { ProxyLinkTheme(dark) { DashboardScreen(data, actions) } }
         val list = compose.onNodeWithTag("overview")
         list.performScrollToIndex(1)
@@ -957,8 +977,29 @@ class DashboardUiTest {
         compose.onNodeWithText("已知额度合计").assertIsDisplayed()
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(.585f, 0f..1f))).assertIsDisplayed()
             .assert(hasStateDescription("已用 117 GiB / 200 GiB（58.5%），剩余 83 GiB"))
-        compose.onNodeWithText("58.5%").assertDoesNotExist()
+        compose.onNodeWithText("58.5%").assertIsDisplayed()
         compose.onNodeWithText("GiB", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun subscriptionUpdateRequiresConfirmationAndTargetsOnlyTheChosenCard() {
+        val first = sample.subscriptions!!.single()
+        val other = ProxyProvider("另一订阅", "File", updateKey = "source-2")
+        val data = mutableStateOf(sample.copy(subscriptions = listOf(first, other, ProxyProvider("内联", "Inline"))))
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
+        compose.onNodeWithText("订阅").performClick()
+        compose.onNodeWithContentDescription("更新订阅 内联").assertDoesNotExist()
+        val button = compose.onNodeWithContentDescription("更新订阅 另一订阅")
+        button.performClick()
+        compose.onNodeWithText("取消").performClick()
+        assertTrue(actions.subscriptionUpdates.isEmpty())
+        button.performClick()
+        compose.onNodeWithText("确认更新").performClick()
+        assertEquals(listOf(other), actions.subscriptionUpdates)
+        data.value = data.value.copy(busy = true, updatingProvider = other.updateKey)
+        compose.onNodeWithContentDescription("更新订阅 示例订阅").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("正在更新订阅 另一订阅").assertIsDisplayed()
+        button.assertDoesNotExist()
+        assertNull(actions.update)
     }
 
     @Test fun subscriptionUpdateAgeUsesWholeMinutesHoursAndDays() {
@@ -980,6 +1021,7 @@ class DashboardUiTest {
         compose.onNodeWithText("订阅").performClick()
         compose.onNodeWithText("本地示例").assertIsDisplayed()
         compose.onNodeWithText("无总量").assertIsDisplayed()
+        compose.onNodeWithText("112.5%").assertIsDisplayed()
         compose.onNodeWithText("未提供额度信息").assertDoesNotExist()
         compose.onNodeWithText("已用流量", substring = true).assertDoesNotExist()
         compose.onNodeWithText("更新于", substring = true).assertDoesNotExist()
@@ -990,8 +1032,8 @@ class DashboardUiTest {
 
     @Test fun subscriptionFabShrinksOnScrollAndReexpandsAtTheTop() {
         val cards = List(8) { index ->
-            if (index == 0) ProxyProvider("本地示例", "File")
-            else sample.subscriptions!!.single().copy(name = "订阅 $index")
+            if (index == 0) ProxyProvider("本地示例", "File", updateKey = "file")
+            else sample.subscriptions!!.single().copy(name = "订阅 $index", updateKey = "provider-$index")
         }
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample.copy(subscriptions = cards), actions) } }
         compose.onNodeWithContentDescription("添加订阅").assertDoesNotExist()

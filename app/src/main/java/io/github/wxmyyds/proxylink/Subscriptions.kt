@@ -44,13 +44,16 @@ internal fun relativeUpdateTime(updatedAt: Long, now: Long): String? {
 }
 
 @Composable
-internal fun SubscriptionsPage(state: Dashboard, scroll: LazyListState, active: Boolean) {
+internal fun SubscriptionsPage(
+    state: Dashboard, scroll: LazyListState, active: Boolean, onUpdate: (ProxyProvider) -> Unit,
+) {
     val subscriptions = state.subscriptions
+    var confirmation by remember(active, state.session, subscriptions) { mutableStateOf<ProxyProvider?>(null) }
     // One foreground clock for the whole list. Never refresh the controller to age a label.
     var now by remember { mutableLongStateOf(System.currentTimeMillis() / 1_000) }
     if (active && subscriptions?.any { it.updatedAt != null } == true) {
         val scope = rememberCoroutineScope()
-        LifecycleStartEffect(Unit) {
+        LifecycleStartEffect(subscriptions) {
             val clock = scope.launch {
                 while (isActive) {
                     now = System.currentTimeMillis() / 1_000
@@ -77,7 +80,9 @@ internal fun SubscriptionsPage(state: Dashboard, scroll: LazyListState, active: 
                     itemsIndexed(subscriptions, key = { index, provider ->
                         "provider:$index:${provider.name}"
                     }) { _, provider ->
-                        ProviderCard(provider, now)
+                        ProviderCard(provider, now, enabled = active && !state.busy,
+                            updating = state.updatingProvider != null && state.updatingProvider == provider.updateKey,
+                            onUpdate = { confirmation = provider })
                     }
                     if (total != null) item("summary") {
                         QuotaSummary(total)
@@ -96,11 +101,26 @@ internal fun SubscriptionsPage(state: Dashboard, scroll: LazyListState, active: 
             icon = { Glyph(R.drawable.ic_add) }, text = { Text("添加订阅") }, onClick = {},
         )
     }
+    val target = confirmation ?: return
+    AlertDialog(
+        onDismissRequest = { confirmation = null },
+        title = { Text("更新订阅？") },
+        text = { Text(target.name) },
+        confirmButton = {
+            TextButton(enabled = active && !state.busy, onClick = {
+                confirmation = null
+                onUpdate(target)
+            }) { Text("确认更新") }
+        },
+        dismissButton = { TextButton(onClick = { confirmation = null }) { Text("取消") } },
+    )
 }
 
-// Read-only adaptation of zashboard's ProxyProvider card. All metadata comes from the same snapshot.
+// Adapted from zashboard's ProxyProvider card. All metadata comes from the same snapshot.
 @Composable
-private fun ProviderCard(provider: ProxyProvider, now: Long) {
+private fun ProviderCard(
+    provider: ProxyProvider, now: Long, enabled: Boolean, updating: Boolean, onUpdate: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val updated = provider.updatedAt?.let { relativeUpdateTime(it, now) }
     Surface(
@@ -108,27 +128,28 @@ private fun ProviderCard(provider: ProxyProvider, now: Long) {
         color = colors.surfaceBright,
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Surface(
-                    Modifier.size(40.dp), shape = MaterialTheme.shapes.medium,
-                    color = colors.secondaryContainer, contentColor = colors.onSecondaryContainer,
-                ) { Box(contentAlignment = Alignment.Center) {
-                    Glyph(R.drawable.ic_cloud_download, size = 23.dp)
-                } }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(provider.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Text("代理提供商", style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(provider.name, Modifier.weight(1f, fill = false), maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold)
+                    provider.vehicle?.let { type ->
+                        Text(type.uppercase(), Modifier.background(colors.secondaryContainer, CircleShape)
+                            .padding(horizontal = 8.dp, vertical = 4.dp), maxLines = 1,
+                            color = colors.onSecondaryContainer, style = MaterialTheme.typography.labelMedium)
+                    }
                 }
-                provider.vehicle?.let { type ->
-                    Text(type.uppercase(), Modifier.background(colors.secondaryContainer, CircleShape)
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                        color = colors.onSecondaryContainer, style = MaterialTheme.typography.labelMedium)
+                if (updating) {
+                    Box(Modifier.size(48.dp).semantics { contentDescription = "正在更新订阅 ${provider.name}" },
+                        contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(24.dp)) }
+                } else if (provider.updateKey != null) {
+                    ActionIcon(R.drawable.ic_refresh, "更新订阅 ${provider.name}", enabled = enabled,
+                        tint = colors.primary, onClick = onUpdate)
                 }
             }
             if (provider.expire != null || updated != null) {
@@ -157,15 +178,20 @@ private fun QuotaProgress(usage: SubscriptionUsage) {
         percent >= 70 -> if (colors.surface.luminance() < .5f) Color(0xFFFFCA80) else Color(0xFF895000)
         else -> colors.primary
     }
-    LinearProgressIndicator(
-        progress = { (percent / 100).coerceIn(0f, 1f) },
-        modifier = Modifier.fillMaxWidth().height(6.dp).semantics {
-            contentDescription = "流量使用进度"
-            stateDescription = "已用 ${bytes(usage.used, true)} / ${bytes(usage.total, true)}" +
-                "（${percentage.toPlainString()}%），剩余 ${bytes(usage.remaining, true)}"
-        },
-        color = tint, trackColor = colors.outlineVariant,
-    )
+    val label = "${percentage.toPlainString()}%"
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        LinearProgressIndicator(
+            progress = { (percent / 100).coerceIn(0f, 1f) },
+            modifier = Modifier.weight(1f).height(6.dp).semantics {
+                contentDescription = "流量使用进度"
+                stateDescription = "已用 ${bytes(usage.used, true)} / ${bytes(usage.total, true)}" +
+                    "（$label），剩余 ${bytes(usage.remaining, true)}"
+            },
+            color = tint, trackColor = colors.outlineVariant,
+        )
+        Text(label, color = tint, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    }
 }
 
 @Composable

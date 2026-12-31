@@ -32,6 +32,7 @@ internal data class Dashboard(
     val proxyTesting: ProxyTestState = ProxyTestState(),
     val busy: Boolean = false,
     val updating: Update? = null,
+    val updatingProvider: String? = null,
     val message: String = "",
     val traffic: List<Traffic> = emptyList(),
     val resources: List<Resources> = emptyList(),
@@ -61,6 +62,7 @@ internal interface DashboardActions {
     fun setRoutingMode(mode: RoutingMode)
     fun testProxies(target: ProxyTarget)
     fun stopProxyTests()
+    fun updateSubscription(provider: ProxyProvider)
     fun upgrade(target: Update)
     fun observe(feed: Feed?)
     fun clearLogs()
@@ -126,10 +128,13 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         refresh()
     }
 
-    private fun perform(writing: Boolean = false, update: Update? = null, block: suspend () -> String) {
+    private fun perform(
+        writing: Boolean = false, update: Update? = null, provider: String? = null, block: suspend () -> String,
+    ) {
         if (state.value.busy) return
         proxyTests.stop()
-        mutable.update { it.copy(busy = true, updating = update, message = "", proxyTesting = ProxyTestState()) }
+        mutable.update { it.copy(busy = true, updating = update, updatingProvider = provider,
+            message = "", proxyTesting = ProxyTestState()) }
         viewModelScope.launch {
             val result = try {
                 block()
@@ -142,7 +147,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
                 mutable.update { it.copy(version = null, routingMode = null, groups = emptyList(), nodes = emptyMap()) }
                 describe(e) + if (writing) "。请刷新核实结果，勿重复提交。" else ""
             }
-            mutable.update { it.copy(busy = false, updating = null, message = result) }
+            mutable.update { it.copy(busy = false, updating = null, updatingProvider = null, message = result) }
         }
     }
 
@@ -197,6 +202,31 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         proxyTests.start(viewModelScope, target, metadata, controller::delay)
 
     override fun stopProxyTests() = proxyTests.stop()
+
+    override fun updateSubscription(provider: ProxyProvider) {
+        val key = provider.updateKey ?: return
+        val current = state.value
+        if (current.version == null || provider !in current.subscriptions.orEmpty()) return
+        perform(writing = true, provider = key) {
+            try {
+                controller.updateProvider(key)
+            } catch (e: IOException) {
+                // A failed provider download is not a controller disconnect. Keep the existing cards.
+                return@perform when {
+                    e is ApiError && e.code == 503 -> "订阅更新失败，请检查订阅来源"
+                    e is ApiError && e.code == 404 -> "未找到该订阅，请在设置中刷新"
+                    else -> describe(e) + "。请刷新核实结果，勿重复提交。"
+                }
+            }
+            // A 204 confirms the write. Replace the two related snapshots together, without a second PUT.
+            val (providers, proxies) = optional { controller.providers() to controller.proxies() }
+                ?: return@perform "订阅已更新，列表读取失败，请在设置中刷新"
+            currentCoroutineContext().ensureActive()
+            mutable.update { it.copy(subscriptions = providers.subscriptions, subscriptionError = null,
+                groups = proxies.groups, nodes = providers.nodes + proxies.nodes) }
+            "订阅已更新"
+        }
+    }
 
     override fun upgrade(target: Update) {
         val previous = state.value.version ?: return

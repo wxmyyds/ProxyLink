@@ -148,6 +148,28 @@ class ControllerTest {
         assertEquals(3, server.requestCount)
     }
 
+    @Test fun providerUpdateUsesTheOriginalKeyEvenWithoutNodesAndOnlyAccepts204() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"providers":{
+            "源 /%":{"name":"display","vehicleType":"HTTP"}}}"""))
+        val provider = api.providers().subscriptions.single()
+        assertEquals("display", provider.name)
+        val key = checkNotNull(provider.updateKey)
+        assertEquals("源 /%", key)
+        server.takeRequest()
+        server.enqueue(MockResponse().setResponseCode(204))
+        api.updateProvider(key)
+        val request = server.takeRequest()
+        assertEquals("PUT", request.method)
+        assertEquals("/providers/proxies/%E6%BA%90%20%2F%25", request.path)
+        assertEquals("Bearer test-only", request.getHeader("Authorization"))
+        assertEquals("", request.body.readUtf8())
+        server.enqueue(MockResponse().setBody("private"))
+        val failure = runCatching { api.updateProvider(key) }.exceptionOrNull() as ApiError
+        assertEquals(200, failure.code)
+        assertFalse(failure.toString().contains("private"))
+        assertEquals(3, server.requestCount)
+    }
+
     @Test fun ambiguousOrSensitiveProviderKeysAreNotUsedForProbes() = runBlocking {
         server.enqueue(MockResponse().setBody("""{"providers":{
             "a":{"vehicleType":"HTTP","proxies":[{"name":"same"},{"name":"unique"}]},
@@ -157,10 +179,11 @@ class ControllerTest {
         }}"""))
         val result = api.providers()
         assertEquals(setOf("unique"), result.nodes.keys)
-        assertEquals(4, result.subscriptions.size)
+        assertEquals(listOf("a", "b", null, null), result.subscriptions.map { it.updateKey })
         assertFalse(result.toString().contains("example.invalid"))
         for (key in listOf("", ".", "..", "https://example.invalid/", "src?secret")) {
             assertTrue(runCatching { api.delay("A", key) }.exceptionOrNull() is IOException)
+            assertTrue(runCatching { api.updateProvider(key) }.exceptionOrNull() is IOException)
         }
         assertEquals(1, server.requestCount)
     }
@@ -178,8 +201,9 @@ class ControllerTest {
         assertThrows(JSONException::class.java) { runBlocking { api.delay("A") } }
     }
 
-    @Test fun delayAndModeDoNotRetryTimeoutsServiceFailuresOrRedirects() {
-        val calls = listOf<suspend () -> Unit>({ api.mode() }, { api.setMode(RoutingMode.DIRECT) }, { api.delay("A") })
+    @Test fun delayModeAndProviderUpdateDoNotRetryTimeoutsServiceFailuresOrRedirects() {
+        val calls = listOf<suspend () -> Unit>({ api.mode() }, { api.setMode(RoutingMode.DIRECT) },
+            { api.delay("A") }, { api.updateProvider("source") })
         for (call in calls) {
             for (code in listOf(302, 404, 408, 503, 504)) {
                 server.enqueue(MockResponse().setResponseCode(code)
@@ -187,7 +211,7 @@ class ControllerTest {
                 assertEquals(code, assertThrows(ApiError::class.java) { runBlocking { call() } }.code)
             }
         }
-        assertEquals(15, server.requestCount)
+        assertEquals(20, server.requestCount)
     }
 
     @Test fun selectEncodesOneSegmentAndJson() = runBlocking {
@@ -243,7 +267,7 @@ class ControllerTest {
         val providers = api.providers()
         val nodes = providers.nodes
         val source = providers.subscriptions.single()
-        assertEquals(ProxyProvider("source", "HTTP"), source)
+        assertEquals(ProxyProvider("source", "HTTP", updateKey = "source"), source)
         assertEquals("/providers/proxies", server.takeRequest().path)
         assertTrue(nodes.getValue("a").unavailable)
         assertNull(nodes.getValue("c").delayMs)
@@ -295,7 +319,7 @@ class ControllerTest {
         assertEquals(2000000000L, cards[2].expire)
         assertEquals(5368709120L, cards[2].usage?.used)
         assertEquals(5368709120L, cards[2].usage?.remaining)
-        assertEquals(ProxyProvider("static", "File"), cards.last())
+        assertEquals(ProxyProvider("static", "File", updateKey = "static"), cards.last())
         assertFalse(result.toString().contains("example.invalid"))
         assertEquals(1, server.requestCount)
     }
