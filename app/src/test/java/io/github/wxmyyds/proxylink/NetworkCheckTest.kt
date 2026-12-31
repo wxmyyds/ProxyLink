@@ -92,8 +92,9 @@ class NetworkCheckTest {
         assertEquals("https://api.ipapi.is/", requests.single().url.toString())
         assertEquals(ExitSlot(ExitApi.IPIP), checks.state.value.exits[0])
         assertEquals(ExitSlot(ExitApi.IPAPI, ExitResult.Failed), checks.state.value.exits[1])
+        val completed = checks.state.value
         checks.stop()
-        assertEquals(NetworkState(), checks.state.value)
+        assertEquals(completed, checks.state.value)
         assertEquals(1, requests.size)
     }
 
@@ -181,16 +182,17 @@ class NetworkCheckTest {
             assertEquals(listOf("https://api.ip.sb/geoip", "https://ipwho.is/", "https://myip.ipip.net/json"),
                 requests.sorted())
             checks.stop()
-            assertEquals(NetworkState(), checks.state.value)
+            assertEquals(updated, checks.state.value)
         } finally {
             release.complete(Unit)
         }
     }
 
-    @Test fun tabsKeepBothResultsAndSourcesButBackgroundForgetsThem() = synthetic {
+    @Test fun tabsAndBackgroundKeepBothResultsAndSourcesButNeverTheRevealFlag() = synthetic {
         val requests = AtomicInteger()
         val finish = CompletableDeferred<Unit>()
-        val checks = NetworkChecks { request, _ ->
+        val session = NetworkSession()
+        val checks = NetworkChecks(session) { request, _ ->
             requests.incrementAndGet()
             if (request.url.host == ExitApi.IPWHOIS.host) {
                 finish.await()
@@ -213,14 +215,18 @@ class NetworkCheckTest {
             complete.exits.map { (it.result as ExitResult.Success).address(true) })
         checks.leaveOverview()
         assertEquals(complete, checks.state.value)
+        checks.start(this, NetworkRequest.ToggleVisibility)
+        assertTrue(checks.state.value.reveal)
         checks.stop()
-        assertEquals(NetworkState(), checks.state.value)
+        assertEquals(complete, checks.state.value)
+        assertEquals(complete, NetworkChecks(session).state.value)
+        assertEquals(NetworkState(), NetworkChecks().state.value)
         assertEquals(2, requests.get())
     }
 
     @Test fun coldLaunchChecksAllTargetsOnlyOnceAcrossForegroundAndModelChanges() = synthetic {
         val requests = ConcurrentLinkedQueue<String>()
-        val session = LatencySession()
+        val session = NetworkSession()
         fun modelChecks() = NetworkChecks(session) { request, _ ->
             requests.add(request.url.host)
             when (request.url.host) {
@@ -253,8 +259,8 @@ class NetworkCheckTest {
         checks.startOnce(this)
         val reopened = modelChecks()
         reopened.startOnce(this)
-        assertEquals(NetworkState(samples = samples), checks.state.value)
-        assertEquals(NetworkState(samples = samples), reopened.state.value)
+        assertEquals(NetworkState(samples = samples, exits = retained), checks.state.value)
+        assertEquals(checks.state.value, reopened.state.value)
         coroutineContext.job.children.toList().joinAll()
         assertEquals(expected, requests.groupingBy { it }.eachCount())
         checks.start(this, NetworkRequest.Lookup)
@@ -263,7 +269,7 @@ class NetworkCheckTest {
     }
 
     @Test fun partialTimingsSurviveLeavingAndCanBeReplacedByAManualRun() = synthetic {
-        val session = LatencySession()
+        val session = NetworkSession()
         val first = AtomicBoolean(true)
         val retry = AtomicBoolean(false)
         val checks = NetworkChecks(session) { request, _ ->
@@ -289,6 +295,41 @@ class NetworkCheckTest {
         coroutineContext.job.children.toList().joinAll()
         assertEquals(LatencyTarget.entries.associateWith { List(NETWORK_ROUNDS) { 0 } }, checks.state.value.samples)
         assertFalse(checks.state.value.measuring)
+    }
+
+    @Test fun cancelledRefreshRestoresOnlySameSourceResultsAndRejectsLateResponses() = synthetic {
+        val session = NetworkSession()
+        val refreshing = AtomicBoolean(false)
+        val started = Channel<Unit>(3)
+        val finish = CompletableDeferred<Unit>()
+        val checks = NetworkChecks(session) { request, _ ->
+            if (refreshing.get()) {
+                started.send(Unit)
+                withContext(NonCancellable) { finish.await() }
+                null
+            } else if (request.url.host == ExitApi.IPIP.host) {
+                """{"ret":"ok","data":{"ip":"192.0.2.1"}}""".encodeUtf8()
+            } else """{"ip":"192.0.2.2"}""".encodeUtf8()
+        }
+        checks.start(this, NetworkRequest.Lookup)
+        val done = checks.state.first { !it.checking }
+        assertTrue(done.exits.all { it.result is ExitResult.Success })
+        refreshing.set(true)
+        try {
+            checks.start(this, NetworkRequest.Lookup)
+            repeat(2) { started.receive() }
+            checks.start(this, NetworkRequest.Select(1, ExitApi.IPAPI))
+            started.receive()
+            checks.stop()
+        } finally {
+            finish.complete(Unit)
+        }
+        coroutineContext.job.children.toList().joinAll()
+        val stopped = checks.state.value
+        assertFalse(stopped.checking)
+        assertSame(done.exits[0], stopped.exits[0])
+        assertEquals(ExitSlot(ExitApi.IPAPI), stopped.exits[1])
+        assertEquals(stopped, NetworkChecks(session).state.value)
     }
 
     @Test fun stopCancelsAllSixInFlightRequestsBeforeAnySampleArrives() = synthetic {

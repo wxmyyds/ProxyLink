@@ -75,7 +75,7 @@ internal interface DashboardActions {
     fun network(request: NetworkRequest)
 }
 
-private val latencySession = LatencySession()
+private val networkSession = NetworkSession()
 
 internal class DashboardModel(application: Application) : AndroidViewModel(application), DashboardActions {
     private val settings = ClientSettings(application)
@@ -87,7 +87,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     private var connections: Job? = null
     private var metadata: Job? = null
     private val proxyTests = ProxyTests(mutable)
-    private val checks = NetworkChecks(latencySession)
+    private val checks = NetworkChecks(networkSession)
     private var observing: Feed? = null
     private val historyDirectory = application.noBackupFilesDir
     private var historyStore = HistoryStore(historyDirectory, state.value.port)

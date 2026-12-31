@@ -78,17 +78,28 @@ internal data class NetworkState(
     fun withExit(index: Int, slot: ExitSlot) = copy(exits = exits.toMutableList().apply { set(index, slot) })
 }
 
-// Only the launch flag and anonymous timings outlive a screen model. Never retain exit data here.
-internal class LatencySession {
+// Process memory only. Never carry a reveal flag or in-flight work into a restored screen.
+internal class NetworkSession {
     val startupClaimed = AtomicBoolean()
-    @Volatile var samples: Map<LatencyTarget, List<Int>> = emptyMap()
+    @Volatile var snapshot = NetworkState()
+        private set
+
+    @Synchronized
+    fun keepSamples(samples: Map<LatencyTarget, List<Int>>) {
+        snapshot = snapshot.copy(samples = samples)
+    }
+
+    @Synchronized
+    fun keepExit(index: Int, slot: ExitSlot) {
+        snapshot = snapshot.withExit(index, slot)
+    }
 }
 
 internal class NetworkChecks(
-    private val session: LatencySession = LatencySession(),
+    private val session: NetworkSession = NetworkSession(),
     private val fetch: suspend (Request, Int) -> ByteString? = ::fetchPublic,
 ) {
-    private val mutable = MutableStateFlow(NetworkState(samples = session.samples))
+    private val mutable = MutableStateFlow(session.snapshot)
     val state: StateFlow<NetworkState> = mutable.asStateFlow()
     private var measurements: Job? = null
     private val lookups = arrayOfNulls<Job>(state.value.exits.size)
@@ -132,7 +143,7 @@ internal class NetworkChecks(
         leaveOverview()
         lookups.forEach { it?.cancel() }
         lookups.fill(null)
-        mutable.value = NetworkState(samples = session.samples)
+        mutable.value = session.snapshot
     }
 
     // A cancelled worker must not publish between a replacement/stop and its next suspension.
@@ -146,7 +157,7 @@ internal class NetworkChecks(
 
     private fun measure(scope: CoroutineScope) {
         if (state.value.measuring) return
-        session.samples = emptyMap()
+        session.keepSamples(emptyMap())
         mutable.value = state.value.copy(samples = emptyMap(), measuring = true)
         measurements = scope.launch(Dispatchers.Default) {
             for (target in LatencyTarget.entries) launch {
@@ -162,7 +173,7 @@ internal class NetworkChecks(
                     } else 0
                     publish { state ->
                         val samples = state.samples + (target to (state.samples[target].orEmpty() + sample))
-                        session.samples = samples
+                        session.keepSamples(samples)
                         val running = LatencyTarget.entries.any { samples[it]?.size != NETWORK_ROUNDS }
                         state.copy(samples = samples, measuring = running)
                     }
@@ -173,11 +184,17 @@ internal class NetworkChecks(
 
     private fun lookup(scope: CoroutineScope, index: Int, api: ExitApi) {
         lookups[index]?.cancel()
+        // An interrupted refresh can reuse the last result, but never under a different source.
+        if (session.snapshot.exits[index].api != api) session.keepExit(index, ExitSlot(api))
         mutable.value = state.value.withExit(index, ExitSlot(api, ExitResult.Loading)).copy(reveal = false)
         lookups[index] = scope.launch(Dispatchers.Default) {
             val body = fetch(publicGet("https://${api.host}${api.path}"), 32 * 1024)
             val result = body?.let { parseExit(api, it.utf8()) } ?: ExitResult.Failed
-            publish { it.withExit(index, ExitSlot(api, result)) }
+            publish {
+                val slot = ExitSlot(api, result)
+                session.keepExit(index, slot)
+                it.withExit(index, slot)
+            }
         }
     }
 }
