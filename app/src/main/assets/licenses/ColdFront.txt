@@ -1,4 +1,4 @@
-ColdFront — MD3E theme, personalization, app bar, section titles, segmented list and menu reference
+ColdFront — MD3E theme, personalization, app bar, section titles, segmented list, saved device cards and menu reference
 
 MIT License
 

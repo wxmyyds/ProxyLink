@@ -1,119 +1,209 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 
 package io.github.wxmyyds.proxylink
 
+import android.content.ClipData
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.launch
 
-private val clock = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault())
+private val clock = DateTimeFormatter.ofPattern("HH:mm:ss")
+private enum class LogFilter(val label: String) {
+    ALL("全部"), INFO("信息"), WARNING("警告"), ERROR("错误");
 
-private fun LogEntry.severity() = when (level.lowercase()) {
-    "fatal", "error", "panic" -> 2
-    "warn", "warning" -> 1
-    else -> 0
+    fun includes(level: String) = when (this) {
+        ALL -> true
+        INFO -> level == "INFO"
+        WARNING -> level == "WARN" || level == "WARNING"
+        ERROR -> level == "FATAL" || level == "ERROR" || level == "PANIC"
+    }
+}
+
+private class LogLine(val key: String, val time: String, val level: String, val message: String) {
+    fun plainText() = "$time [$level] $message"
+}
+
+// The backend can emit identical records in the same millisecond. Count from the oldest
+// first so an arrival at the top doesn't change the keys of the rows being read.
+private fun List<LogEntry>.lines(filter: LogFilter, query: String): List<LogLine> {
+    val clock = clock.withZone(ZoneId.systemDefault())
+    val occurrences = mutableMapOf<Long, Int>()
+    return mapNotNull { entry ->
+        val level = entry.level.uppercase()
+        if (!filter.includes(level)) return@mapNotNull null
+        val time = clock.format(Instant.ofEpochMilli(entry.received))
+        if (query.isNotEmpty() && !level.contains(query, ignoreCase = true) && !time.contains(query) &&
+            !entry.message.contains(query, ignoreCase = true)) return@mapNotNull null
+        val sequence = occurrences[entry.received] ?: 0
+        occurrences[entry.received] = sequence + 1
+        LogLine("${entry.received}:$sequence", time, level, entry.message)
+    }.asReversed()
 }
 
 @Composable
 internal fun LogsPage(state: Dashboard, actions: DashboardActions, scroll: LazyListState,
-                      paused: Boolean, togglePause: () -> Unit) {
+                      bar: TopAppBarState, modifier: Modifier, active: Boolean, paused: Boolean, togglePause: () -> Unit) {
+    val logs = state.logs
+    val error = state.logError
     var query by remember { mutableStateOf("") }
-    var filter by rememberSaveable { mutableIntStateOf(0) }
+    var filter by remember { mutableStateOf(LogFilter.ALL) }
+    // Only freeze what is shown. Selection handles must not move as live entries arrive.
+    // Never save the snapshot, search terms, or formatted text into a saved-state Bundle.
+    var snapshot by remember { mutableStateOf<List<LogEntry>?>(null) }
+    val source = snapshot ?: logs
     val needle = query.trim()
-    val results = remember(state.logs, filter, needle) {
-        state.logs.asReversed().filter { entry ->
-            (filter == 0 || entry.severity() == filter) && (entry.level.contains(needle, true) ||
-                entry.message.contains(needle, true) || clock.format(Instant.ofEpochMilli(entry.received)).contains(needle))
-        }
+    val results = remember(source, filter, needle) { source.lines(filter, needle) }
+    val text = remember(results) { results.joinToString("\n", transform = LogLine::plainText) }
+    val export = rememberLogExport(text)
+    val focus = LocalFocusManager.current
+    val clipboard = rememberSensitiveClipboard()
+    val scope = rememberCoroutineScope()
+    val copy: (String) -> Unit = { value ->
+        scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("ProxyLink", value))) }
     }
-    val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Dot(when {
-                paused -> colors.outline
-                state.logError != null -> colors.error
-                else -> colors.primary
-            })
-            Spacer(Modifier.width(8.dp))
-            SectionTitle(when {
-                paused -> "已暂停"
-                state.logError != null -> "日志流中断"
-                else -> "实时日志"
-            } + " · ${results.size}", Modifier.weight(1f).padding(top = 8.dp), inset = 0.dp)
-            ActionIcon(R.drawable.ic_refresh, "重连日志", enabled = !paused) { actions.observe(Feed.LOGS) }
-            ActionIcon(R.drawable.ic_clear, "清空日志", enabled = state.logs.isNotEmpty(), onClick = actions::clearLogs)
-            ActionIcon(if (paused) R.drawable.ic_play else R.drawable.ic_pause,
-                if (paused) "继续日志" else "暂停日志", tonal = true, onClick = togglePause)
-        }
-        if (state.logError != null && !paused) Text(state.logError, Modifier.padding(8.dp),
-            color = colors.error, style = MaterialTheme.typography.bodySmall)
-        Spacer(Modifier.height(6.dp))
-        SearchField(query, "搜索日志、级别或时间") {
-            query = it
-            scroll.requestScrollToItem(0)
-        }
-        Spacer(Modifier.height(6.dp))
-        ConnectedOptions(listOf("全部", "警告", "错误"), filter) {
-            filter = it
-            scroll.requestScrollToItem(0)
-        }
-        if (results.isEmpty()) EmptyState(R.drawable.ic_article, when {
-            state.logs.isNotEmpty() -> "没有匹配的日志"
-            paused -> "继续后接收新日志"
-            state.logError != null -> "请重新连接日志流"
-            else -> "等待日志"
+    val awayFromTop by remember(scroll) { derivedStateOf { scroll.canScrollBackward } }
+    fun resetPosition() {
+        focus.clearFocus()
+        scroll.requestScrollToItem(0)
+    }
+
+    val status = when {
+        paused -> "已暂停"
+        error != null -> "已中断"
+        snapshot != null -> "快照"
+        else -> "实时"
+    }
+    val playback = when {
+        paused -> StreamAction("继续日志", R.drawable.ic_play, run = togglePause)
+        error != null -> StreamAction("重连日志", R.drawable.ic_refresh) { actions.observe(Feed.LOGS) }
+        else -> StreamAction("暂停日志", R.drawable.ic_pause, run = togglePause)
+    }
+    val commands = buildList {
+        add(StreamAction("原始视图", R.drawable.ic_article, source.isNotEmpty(), checked = snapshot != null) {
+            snapshot = if (snapshot == null) logs else null
+            resetPosition()
         })
-        LazyColumn(state = scroll, contentPadding = PaddingValues(vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(RowGap)) {
-            itemsIndexed(results) { index, entry ->
-                Surface(Modifier.fillMaxWidth(), shape = rowShapes(index, results.size).shape,
-                    color = colors.surfaceBright) {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            val tint = when (entry.severity()) {
-                                2 -> colors.error
-                                1 -> if (colors.surface.luminance() < .5f) Color(0xFFFFCA80) else Color(0xFF895000)
-                                else -> colors.tertiary
+        add(StreamAction("复制筛选结果", R.drawable.ic_content_copy, text.isNotEmpty()) { copy(text) })
+        add(StreamAction("导出日志", R.drawable.ic_save, export != null) { export?.invoke() })
+        if (awayFromTop) add(StreamAction("回到顶部", R.drawable.ic_up, run = ::resetPosition))
+        add(StreamAction("清空日志", R.drawable.ic_clear, source.isNotEmpty()) {
+            snapshot = null
+            actions.clearLogs()
+            resetPosition()
+        })
+    }
+    StreamPage(
+        title = SettingsDetail.LOGS.title, bar = bar, active = active, modifier = modifier, showBack = true,
+        choices = LogFilter.entries, selected = filter, label = LogFilter::label,
+        choose = { filter = it; resetPosition() }, status = status, count = results.size, total = source.size,
+        query = query, placeholder = "搜索正文、级别或时间",
+        search = { query = it; scroll.requestScrollToItem(0) }, playback = playback, menu = commands,
+    ) {
+        if (!paused && error != null) Text(error, color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium)
+        LazyColumn(Modifier.fillMaxSize().testTag("logs"), state = scroll,
+            contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(RowGap)) {
+            // A stable first item follows new arrivals at the top without moving older rows under a reader.
+            item("start") { Spacer(Modifier.height(1.dp)) }
+            when {
+                results.isEmpty() -> item("empty") {
+                    EmptyState(R.drawable.ic_article, when {
+                        source.isNotEmpty() -> "没有匹配的日志"
+                        paused -> "继续后接收新日志"
+                        error != null -> "请重新连接日志流"
+                        else -> "等待日志"
+                    })
+                }
+                snapshot != null -> item("raw") {
+                    // A lazy item per line prevents selection across offscreen records.
+                    CompositionLocalProvider(LocalClipboard provides clipboard) {
+                        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceBright) {
+                            SelectionContainer(Modifier.fillMaxWidth().padding(16.dp)) {
+                                Text(text, Modifier.testTag("raw-logs"), fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.bodySmall)
                             }
-                            Text(entry.level.uppercase(), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold, color = tint)
-                            Text(clock.format(Instant.ofEpochMilli(entry.received)), fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                         }
-                        Text(buildAnnotatedString {
-                            var start = 0
-                            while (needle.isNotEmpty()) {
-                                val i = entry.message.indexOf(needle, start, ignoreCase = true)
-                                if (i < 0) break
-                                append(entry.message.substring(start, i))
-                                start = i + needle.length
-                                withStyle(SpanStyle(colors.onPrimaryContainer, background = colors.primaryContainer)) {
-                                    append(entry.message.substring(i, start))
-                                }
-                            }
-                            append(entry.message.substring(start))
-                        }, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
+                else -> itemsIndexed(results, key = { _, line -> line.key }, contentType = { _, _ -> "log" }) { i, line ->
+                    LogRow(line, i, results.size, needle, copy)
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun LogRow(line: LogLine, index: Int, count: Int, needle: String, copy: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
+    val onCopy by rememberUpdatedState {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        copy(line.plainText())
+    }
+    val tint = when {
+        LogFilter.ERROR.includes(line.level) -> colors.error
+        LogFilter.WARNING.includes(line.level) ->
+            if (colors.surface.luminance() < .5f) Color(0xFFFFCA80) else Color(0xFF895000)
+        else -> colors.primary
+    }
+    ListItem(
+        modifier = Modifier.fillMaxWidth().clip(rowShapes(index, count).shape)
+            .pointerInput(line.key) { detectTapGestures(onLongPress = { onCopy() }) }
+            .semantics { onLongClick("复制这条日志") { onCopy(); true } },
+        colors = ListItemDefaults.colors(containerColor = colors.surfaceBright),
+        overlineContent = {
+            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(highlight(line.level, needle), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold, color = tint)
+                Text(highlight(line.time, needle), style = MaterialTheme.typography.labelMedium,
+                    fontFamily = FontFamily.Monospace, color = colors.onSurfaceVariant)
+            }
+        },
+        headlineContent = { Text(highlight(line.message, needle), style = MaterialTheme.typography.bodyMedium) },
+    )
+}
+
+@Composable
+private fun highlight(value: String, query: String) = buildAnnotatedString {
+    append(value)
+    if (query.isNotEmpty()) {
+        val style = SpanStyle(MaterialTheme.colorScheme.onPrimaryContainer,
+            background = MaterialTheme.colorScheme.primaryContainer)
+        var start = value.indexOf(query, ignoreCase = true)
+        while (start >= 0) {
+            addStyle(style, start, start + query.length)
+            start = value.indexOf(query, start + query.length, ignoreCase = true)
         }
     }
 }
