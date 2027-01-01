@@ -130,7 +130,7 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, actions: Dashboa
             ) { Text("切换为" + modes.single().label + "模式") }
             modes.size == 1 -> SectionTitle("代理模式 · " + modes.single().label)
         }
-        if (routing == null) Text("无法读取代理模式，请到「设置 → 后端」刷新", Modifier.padding(8.dp),
+        if (routing == null) Text("无法读取代理模式，请到「设置 → 后端」重新连接", Modifier.padding(8.dp),
             color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         else if (routing.current == null) Hint("当前为自定义模式")
         if (groups.isEmpty()) {

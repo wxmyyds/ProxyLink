@@ -13,7 +13,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -51,13 +54,16 @@ internal enum class SettingsDetail(
     val title: String, val summary: String, val icon: Int, private val needsConnection: Boolean = true,
 ) {
     BACKEND("后端", "后端类型、连接地址和密钥", R.drawable.ic_link, needsConnection = false),
-    SUBSCRIPTIONS("订阅", "查看用量、到期时间和更新订阅", R.drawable.ic_cloud_download),
-    UPDATES("在线更新", "更新核心或 Web 面板", R.drawable.ic_sync),
+    SUBSCRIPTIONS("订阅", "查看用量、添加和更新订阅", R.drawable.ic_cloud_download),
+    UPDATES("在线更新", "更新核心、Web 面板或重启后端", R.drawable.ic_sync),
     THEME("主题设置", "配色、明暗模式和返回动画", R.drawable.ic_theme, needsConnection = false),
+    HOTSPOT("LSP Hook", "替换 Wi-Fi 热点的 IPv4 网段", R.drawable.ic_connections, needsConnection = false),
     LOGS("日志", "查看和筛选核心运行日志", R.drawable.ic_article),
     ABOUT("关于", "客户端版本与项目许可", R.drawable.ic_info, needsConnection = false);
 
-    fun available(state: Dashboard) = !needsConnection || (this == UPDATES && state.updating == Update.CORE) ||
+    fun available(state: Dashboard) = !needsConnection ||
+        (this == UPDATES && (state.updating == Update.CORE || state.restarting)) ||
+        (this == SUBSCRIPTIONS && state.subscriptionBlocker == null) ||
         (state.version != null && (this != SUBSCRIPTIONS || state.backend.mihomo))
 }
 
@@ -65,7 +71,7 @@ private val settingsPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16
 
 private val settingsGroups = listOf(
     "核心" to listOf(SettingsDetail.BACKEND, SettingsDetail.SUBSCRIPTIONS, SettingsDetail.UPDATES),
-    "通用" to listOf(SettingsDetail.THEME, SettingsDetail.LOGS),
+    "通用" to listOf(SettingsDetail.THEME, SettingsDetail.HOTSPOT, SettingsDetail.LOGS),
     "其他" to listOf(SettingsDetail.ABOUT),
 )
 
@@ -126,86 +132,76 @@ internal fun BackendPage(state: Dashboard, scroll: LazyListState, active: Boolea
                         leading = { Glyph(R.drawable.ic_chip) }, enabled = enabled,
                         supporting = { Text(if (draft.type == BackendType.MIHOMO) "External Controller" else "Clash API") },
                     ) { draft.changeTarget { draft.type = it } }
-                    ChoiceRow("协议", 1, 2, BackendProtocol.entries, draft.protocol, { it.name },
+                    ChoiceRow("通信协议", 1, 2, BackendProtocol.entries, draft.protocol, { it.name },
                         leading = { Glyph(R.drawable.ic_globe) }, enabled = enabled,
                         supporting = { Text(if (draft.protocol == BackendProtocol.HTTP) "仅限本机连接" else "验证服务器证书") },
                     ) { draft.changeTarget { draft.protocol = it } }
                 }
             }
             item("host") {
-                BackendField("主机", "controller-host", draft.host, KeyboardType.Uri, enabled,
-                    error = endpoint == null,
-                    hint = when {
-                        endpoint != null -> "域名或 IP 地址，不含协议和端口"
+                ConfigField("主机", "controller-host", draft.host, KeyboardType.Uri, enabled,
+                    when {
+                        endpoint != null -> null
                         draft.protocol == BackendProtocol.HTTP -> "HTTP 仅限本机，远程连接请选择 HTTPS"
                         else -> "请输入有效的域名或 IP 地址"
                     }) { host -> draft.changeTarget { draft.host = host } }
             }
             item("port") {
-                BackendField("端口", "controller-port", draft.port, KeyboardType.Number, enabled,
-                    error = port == null,
-                    hint = if (port == null) "请输入 1–65535 的整数端口" else "管理接口端口，不是代理端口",
+                ConfigField("端口", "controller-port", draft.port, KeyboardType.Number, enabled,
+                    if (port == null) "请输入 1–65535 的整数端口" else null,
                 ) { value -> draft.changeTarget { draft.port = value } }
             }
             item("secret") {
-                BackendField("密钥", "controller-secret", draft.secret, KeyboardType.Password, enabled,
-                    error = !validSecret, hint = when {
-                        !validSecret -> "不能包含空格、换行或非 ASCII 字符"
-                        draft.keepSecret -> "已加密保存，输入新密钥可替换"
-                        draft.cleared -> "保存后移除密钥"
-                        else -> "未启用鉴权可留空，密钥将加密保存"
-                    },
+                ConfigField("密钥", "controller-secret", draft.secret, KeyboardType.Password, enabled,
+                    if (validSecret) null else "不能包含空格、换行或非 ASCII 字符",
                     trailing = if (draft.keepSecret) ({
                         ActionIcon(R.drawable.ic_close, "移除已保存密钥", enabled = enabled) { draft.cleared = true }
                     }) else null,
                 ) { draft.secret = it }
             }
-            item("feedback") {
-                Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val feedback = when {
-                        state.busy -> "正在连接…"
-                        draft.endpointChanged -> "地址已修改，保存后连接"
-                        state.version != null -> "核心版本  ${state.version}"
-                        else -> state.message.ifBlank { "未连接" }
-                    }
-                    Text(feedback, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (draft.changed || state.version == null) item("feedback") {
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.End) {
                     if (draft.changed) TextButton(onClick = cancel, enabled = enabled) { Text("取消") }
-                    else TextButton(onClick = refresh, enabled = enabled) {
-                        Text(if (state.version == null) "重试" else "刷新")
+                    else {
+                        Text(if (state.busy) "正在连接…" else state.message.ifBlank { "未连接" },
+                            Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = refresh, enabled = enabled) { Text("重试") }
                     }
                 }
             }
         }
-        val expanded = !scroll.canScrollBackward
-        val label = "保存并连接"
-        val colors = MaterialTheme.colorScheme
-        // Extended FAB has no enabled parameter. Block both touch and accessibility activation.
-        val semantics = if (canSave) Modifier.semantics { contentDescription = label }
-        else Modifier.clearAndSetSemantics {
-            role = Role.Button
-            contentDescription = label
-            disabled()
+        FormAction("保存并连接", R.drawable.ic_save, Modifier.align(Alignment.End),
+            expanded = !scroll.canScrollBackward, enabled = canSave, busy = state.busy) {
+            if (endpoint != null) {
+                focus.clearFocus()
+                connect(endpoint, if (draft.keepSecret) null else draft.secret)
+            }
         }
-        SmallExtendedFloatingActionButton(
-            modifier = Modifier.align(Alignment.End).padding(16.dp).then(semantics),
-            expanded = expanded, text = { Text(label) },
-            icon = { if (state.busy) LoadingIndicator(Modifier.size(24.dp)) else Glyph(R.drawable.ic_save) },
-            containerColor = if (canSave) colors.primaryContainer else colors.surfaceContainerHighest,
-            contentColor = if (canSave) colors.onPrimaryContainer else colors.onSurface.copy(alpha = .38f),
-            onClick = {
-                if (canSave && endpoint != null) {
-                    focus.clearFocus()
-                    connect(endpoint, if (draft.keepSecret) null else draft.secret)
-                }
-            },
-        )
     }
 }
 
 @Composable
-internal fun UpdatesPage(state: Dashboard, scroll: LazyListState, upgrade: (Update) -> Unit) {
-    var confirmation by remember(state.session) { mutableStateOf<Update?>(null) }
+internal fun FormAction(label: String, icon: Int, modifier: Modifier, expanded: Boolean,
+                        enabled: Boolean, busy: Boolean = false, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    // Extended FAB has no enabled parameter. Block both touch and accessibility activation.
+    val semantics = if (enabled) Modifier.semantics { contentDescription = label }
+        else Modifier.clearAndSetSemantics { role = Role.Button; contentDescription = label; disabled() }
+    SmallExtendedFloatingActionButton(
+        modifier = modifier.padding(16.dp).then(semantics), expanded = expanded, text = { Text(label) },
+        icon = { if (busy) LoadingIndicator(Modifier.size(24.dp)) else Glyph(icon) },
+        containerColor = if (enabled) colors.primaryContainer else colors.surfaceContainerHighest,
+        contentColor = if (enabled) colors.onPrimaryContainer else colors.onSurface.copy(alpha = .38f),
+        onClick = { if (enabled) onClick() },
+    )
+}
+
+@Composable
+internal fun UpdatesPage(state: Dashboard, scroll: LazyListState, upgrade: (Update) -> Unit, restart: () -> Unit) {
+    var confirmation by remember(state.session, state.version) { mutableStateOf<Update?>(null) }
+    var confirmRestart by remember(state.session, state.version) { mutableStateOf(false) }
     val canUpdate = state.version != null && !state.busy
     LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = settingsPadding,
         verticalArrangement = Arrangement.spacedBy(RowGap)) {
@@ -218,6 +214,7 @@ internal fun UpdatesPage(state: Dashboard, scroll: LazyListState, upgrade: (Upda
                     leading = { Glyph(if (core) R.drawable.ic_chip else R.drawable.ic_globe) },
                     supporting = { Text(when {
                         !core -> "更新浏览器中的控制面板"
+                        state.restarting -> "重启期间暂不可用"
                         state.version == null -> state.message
                         else -> "当前版本  " + state.version
                     }) },
@@ -225,7 +222,25 @@ internal fun UpdatesPage(state: Dashboard, scroll: LazyListState, upgrade: (Upda
                 )
             }
         }
+        if (state.backend.mihomo) item("restart") {
+            Column(Modifier.fillMaxWidth().padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { confirmRestart = true }, enabled = canUpdate,
+                    modifier = Modifier.heightIn(min = 48.dp)) { Text("重启后端") }
+                if (state.restarting) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text(if (state.version != null) "正在提交重启请求…" else "正在等待后端恢复…",
+                        Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+            }
+        }
     }
+    if (confirmRestart) AlertDialog(
+        onDismissRequest = { confirmRestart = false },
+        title = { Text("重启后端？") },
+        text = { Text("将重启 ${state.backend.base} 上的 Mihomo，当前网络连接可能短暂中断。") },
+        confirmButton = { TextButton(onClick = { confirmRestart = false; restart() }, enabled = canUpdate) { Text("确认重启") } },
+        dismissButton = { TextButton(onClick = { confirmRestart = false }) { Text("取消") } },
+    )
     val target = confirmation ?: return
     AlertDialog(
         onDismissRequest = { confirmation = null },
@@ -287,7 +302,12 @@ internal fun AboutPage(scroll: LazyListState) {
         item("app") {
             Column(Modifier.fillMaxWidth().padding(vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Glyph(R.drawable.ic_launcher, modifier = Modifier.clip(CircleShape), size = 80.dp, color = Color.Unspecified)
+                Surface(Modifier.size(80.dp), shape = CircleShape, color = colorResource(R.color.route_background)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Glyph(R.drawable.ic_launcher, modifier = Modifier.requiredSize(108.dp),
+                            color = colorResource(R.color.route_foreground))
+                    }
+                }
                 Text("ProxyLink", style = MaterialTheme.typography.headlineMedium)
             }
         }
@@ -303,13 +323,14 @@ internal fun AboutPage(scroll: LazyListState) {
 }
 
 @Composable
-private fun BackendField(label: String, tag: String, value: String, keyboard: KeyboardType,
-                         enabled: Boolean, error: Boolean, hint: String,
+internal fun ConfigField(label: String, tag: String, value: String, keyboard: KeyboardType,
+                         enabled: Boolean, problem: String?,
                          trailing: (@Composable () -> Unit)? = null, change: (String) -> Unit) {
     Surface(shape = rowShapes(0, 1).shape, color = MaterialTheme.colorScheme.surfaceBright) {
-        OutlinedTextField(value, change, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag(tag),
-            enabled = enabled, singleLine = true, isError = error, label = { Text(label) },
-            shape = MaterialTheme.shapes.extraSmall, supportingText = { Text(hint) }, trailingIcon = trailing,
+        OutlinedTextField(value, change, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag(tag)
+            .semantics { if (problem != null) error(problem) },
+            enabled = enabled, singleLine = true, isError = problem != null, label = { Text(label) },
+            shape = MaterialTheme.shapes.extraSmall, trailingIcon = trailing,
             visualTransformation = if (keyboard == KeyboardType.Password) PasswordVisualTransformation()
                 else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(keyboardType = keyboard),

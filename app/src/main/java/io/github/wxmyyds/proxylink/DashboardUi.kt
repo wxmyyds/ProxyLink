@@ -70,7 +70,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     val messages = remember { SnackbarHostState() }
     val colors = MaterialTheme.colorScheme
     val feed = when {
-        state.version == null -> null
+        state.editor != null || state.version == null -> null
         page == Page.HOME -> Feed.OVERVIEW
         detail == SettingsDetail.LOGS && !paused -> Feed.LOGS
         else -> null
@@ -82,7 +82,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
         onStopOrDispose { actions.stopNetwork() }
     }
     // Network checks do not depend on controller login or the lazy card being visible.
-    if (page == Page.HOME) LifecycleStartEffect(actions) {
+    if (page == Page.HOME && state.editor == null) LifecycleStartEffect(actions) {
         actions.trackNetwork(true)
         onStopOrDispose { actions.trackNetwork(false) }
     }
@@ -97,10 +97,17 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     }
     LaunchedEffect(state.message) {
         // Offline forms render their own status. A finished upgrade can instead land on Settings.
-        if (state.message.isNotEmpty() && (state.version != null ||
+        if (state.editor == null && state.message.isNotEmpty() && (state.version != null ||
                 (!state.busy && page == Page.SETTINGS && detail != SettingsDetail.BACKEND))) {
             messages.showSnackbar(state.message)
         }
+    }
+    if (state.editor != null) {
+        SubscriptionEditor(state, state.editor, actions)
+        return
+    }
+    LaunchedEffect(state.subscriptionNotice) {
+        state.subscriptionNotice?.let { messages.showSnackbar(it) }
     }
     BackHandler(page != Page.HOME && detail == null) { navigate(Page.HOME) }
     SettingsNavigation(detail, state.appearance.predictiveBack, onBack = { selectedDetail = null }) { shown ->
@@ -155,9 +162,11 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                                 BackendPage(state, scroll, shown == detail, actions::refresh, actions::connect, showHeading = false)
                             }
                             SettingsDetail.SUBSCRIPTIONS -> Detail {
-                                SubscriptionsPage(state, scroll, active = shown == detail, onUpdate = actions::updateSubscription)
+                                SubscriptionsPage(state, scroll, active = shown == detail, onUpdate = actions::updateSubscription,
+                                    onAdd = { actions.openSubscription() })
                             }
-                            SettingsDetail.UPDATES -> Detail { UpdatesPage(state, scroll, actions::upgrade) }
+                            SettingsDetail.UPDATES -> Detail { UpdatesPage(state, scroll, actions::upgrade, actions::restartBackend) }
+                            SettingsDetail.HOTSPOT -> Detail { HotspotPage(state.hotspot, scroll, actions::saveHotspot) }
                             SettingsDetail.THEME -> Detail { ThemeSettingsPage(state.appearance, scroll, actions::setAppearance) }
                             SettingsDetail.LOGS -> CompositionLocalProvider(LocalMessages provides messages) {
                                 key(state.session) {

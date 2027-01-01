@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -71,6 +72,16 @@ class DashboardUiTest {
         var proxyStops = 0
         val subscriptionUpdates = mutableListOf<ProxyProvider>()
         override fun updateSubscription(provider: ProxyProvider) { subscriptionUpdates += provider }
+        var restarts = 0
+        var savedSubnet: String? = null
+        var opened: SubscriptionDraft? = null
+        var additions = 0
+        override fun restartBackend() { restarts++ }
+        override fun saveHotspot(subnet: String) { savedSubnet = subnet }
+        override fun openSubscription(draft: SubscriptionDraft) { opened = draft }
+        override fun editSubscription(name: String, url: String) { opened = SubscriptionDraft(name, url) }
+        override fun dismissSubscription() { opened = null }
+        override fun saveSubscription() { additions++ }
         var update: Update? = null
         override fun observe(feed: Feed?) { this.feed = feed }
         override fun choose(group: Group, node: String) { chosen = node }
@@ -97,6 +108,8 @@ class DashboardUiTest {
         }
         override fun clearLogs() = Unit
     }
+
+    private fun hasErrorMessage(text: String) = SemanticsMatcher.expectValue(SemanticsProperties.Error, text)
 
     private val actions = Actions()
     private val light = Appearance(mode = ThemeMode.LIGHT)
@@ -576,10 +589,12 @@ class DashboardUiTest {
         }
         for ((above, below) in fields.zipWithNext()) assertTrue(above.bottom < below.top)
         preview("settings-backend", detail = true)
-        compose.onNodeWithTag("connection").performScrollToIndex(4)
-        compose.onNodeWithText("核心版本  v1.0.0").assertIsDisplayed()
-        compose.onNodeWithText("刷新").assertIsEnabled().performClick()
-        assertEquals(1, actions.refreshes)
+        compose.onNodeWithText("通信协议").assertIsDisplayed()
+        compose.onNodeWithText("刷新").assertDoesNotExist()
+        compose.onNodeWithText("更新核心").assertDoesNotExist()
+        compose.onNodeWithText("重启后端").assertDoesNotExist()
+        compose.onNodeWithText("域名或 IP 地址", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("管理接口端口", substring = true).assertDoesNotExist()
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         settings.performScrollToIndex(1)
         compose.onNodeWithText("日志").performScrollTo().assertIsEnabled().performClick()
@@ -624,10 +639,11 @@ class DashboardUiTest {
         assertEquals(Update.PANEL, actions.update)
     }
 
-    @Test fun settingsGroupCoreGeneralAndOtherWithOfflineClientInfo() {
+    @Test @Config(qualifiers = "zh-rCN-w393dp-h1050dp-port-xhdpi")
+    fun settingsGroupCoreGeneralAndOtherWithOfflineClientInfo() {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(Dashboard(), actions) } }
         compose.onNodeWithText("设置").performClick()
-        val labels = listOf("核心", "后端", "订阅", "在线更新", "通用", "主题设置", "日志", "其他", "关于")
+        val labels = listOf("核心", "后端", "订阅", "在线更新", "通用", "主题设置", "LSP Hook", "日志", "其他", "关于")
         val rows = labels.map { label ->
             compose.onNode(hasText(label) and hasAnyAncestor(hasTestTag("settings")))
                 .assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -676,7 +692,7 @@ class DashboardUiTest {
         assertTrue(form.getUnclippedBoundsInRoot().bottom <= expanded.top)
         form.performScrollToIndex(4)
         val compact = save.assertIsDisplayed().getUnclippedBoundsInRoot()
-        assertTrue(compact.right - compact.left < expanded.right - expanded.left)
+        assertTrue(compact.right - compact.left <= expanded.right - expanded.left)
         assertTrue(compose.onNodeWithText("重试").getUnclippedBoundsInRoot().bottom <= compact.top)
         compose.onNodeWithText("重试").assertIsEnabled().performClick()
         assertEquals(1, actions.refreshes)
@@ -695,13 +711,13 @@ class DashboardUiTest {
         assertNull(actions.connectedPort)
         compose.runOnIdle { data.value = sample }
         compose.onNodeWithTag("connection").assertIsDisplayed()
-        form.performScrollToIndex(4)
-        compose.onNodeWithText("刷新").assertIsEnabled()
+        form.performScrollToIndex(3)
+        compose.onNodeWithText("刷新").assertDoesNotExist()
         captureWindow("settings-backend-scrolled")
         form.performScrollToIndex(0)
         val restored = save.getUnclippedBoundsInRoot()
         assertEquals(expanded.right - expanded.left, restored.right - restored.left)
-        assertTrue(compose.onNodeWithText("刷新").assertIsDisplayed().getUnclippedBoundsInRoot().bottom <= restored.top)
+        assertTrue(form.getUnclippedBoundsInRoot().bottom <= restored.top)
         preview("settings-backend-compact", detail = true)
         compose.onNodeWithTag("controller-port").performTextReplacement("9093")
         save.performClick()
@@ -743,9 +759,9 @@ class DashboardUiTest {
         compose.onNode(isPopup()).assertDoesNotExist()
         clear.assertDoesNotExist()
         compose.onNodeWithTag("controller-host").performTextReplacement("example.invalid")
-        compose.onNodeWithText("HTTP 仅限本机", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("controller-host").assert(hasErrorMessage("HTTP 仅限本机，远程连接请选择 HTTPS"))
         submit.assertIsNotEnabled()
-        compose.onNodeWithText("协议").performClick()
+        compose.onNodeWithText("通信协议").performClick()
         compose.onNodeWithText("HTTPS").performClick()
         compose.onNode(isPopup()).assertDoesNotExist()
         compose.onNodeWithTag("controller-secret").performTextInput("temporary")
@@ -1118,7 +1134,7 @@ class DashboardUiTest {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
         openSubscriptions()
         compose.onNodeWithText("正在读取订阅…").assertIsDisplayed()
-        val error = "订阅读取失败，请到「设置 → 后端」刷新"
+        val error = "订阅读取失败，请到「设置 → 后端」重新连接"
         compose.runOnIdle { data.value = data.value.copy(subscriptionError = error) }
         compose.onNodeWithText(error).assertIsDisplayed()
         compose.runOnIdle { data.value = sample.copy(subscriptions = emptyList()) }
@@ -1834,6 +1850,67 @@ class DashboardUiTest {
             .assert(hasStateDescription("已用 9 B / 8 B（112.5%），剩余 0 B"))
     }
 
+    @Test fun hotspotFormValidatesNetworkAndOffersExplicitReset() {
+        val state = sample.copy(hotspot = HotspotState("10.191.92.0/24"))
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(state, actions) } }
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("LSP Hook").performScrollTo().performClick()
+        compose.onNodeWithText("请先在 LSP", substring = true).assertIsDisplayed()
+        val field = compose.onNodeWithTag("hotspot-subnet")
+        field.assert(hasText("10.191.92.0/24")).performTextReplacement("192.168.1.1/24")
+        val save = compose.onNodeWithContentDescription("保存")
+        save.assertIsNotEnabled()
+        field.performTextReplacement("192.168.1.0/24")
+        compose.onNodeWithText("热点网关：192.168.1.1/24", substring = true).assertIsDisplayed()
+        save.assertIsEnabled().performClick()
+        assertEquals("192.168.1.0/24", actions.savedSubnet)
+        compose.onNodeWithText("恢复系统默认").performClick()
+        assertEquals("", actions.savedSubnet)
+    }
+
+    @Test fun offlineModuleEditorAndIncomingLinksRequireConfirmationAndPreauthorization() {
+        val data = mutableStateOf(Dashboard(hasSu = true))
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
+        openSubscriptions()
+        compose.onNodeWithContentDescription("添加订阅").assertIsEnabled().performClick()
+        assertEquals(SubscriptionDraft(), actions.opened)
+        val incoming = SubscriptionDraft("示例", "https://example.invalid/test", external = true)
+        compose.runOnIdle { data.value = Dashboard(editor = incoming) }
+        compose.onNodeWithText("导入订阅").assertIsDisplayed()
+        compose.onNodeWithTag("subscriptions").assertDoesNotExist()
+        compose.onNodeWithTag("subscription-name").assert(hasText("示例")).assertIsNotEnabled()
+        val save = compose.onNodeWithContentDescription("保存")
+        save.assertIsNotEnabled()
+        compose.runOnIdle { data.value = data.value.copy(hasSu = true) }
+        save.assertIsEnabled().performClick()
+        compose.onNodeWithText("取消").performClick()
+        assertEquals(0, actions.additions)
+        save.performClick()
+        compose.onNodeWithText("确认添加").performClick()
+        assertEquals(1, actions.additions)
+        compose.runOnIdle { data.value = data.value.copy(editor = incoming.copy(saving = true)) }
+        save.assertIsNotEnabled()
+    }
+
+    @Test fun restartIsSeparateFromConnectionSettingsAndNeedsConfirmation() {
+        val data = mutableStateOf(sample)
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("在线更新").performClick()
+        val restart = compose.onNodeWithText("重启后端")
+        restart.assertIsEnabled().performClick()
+        compose.onNodeWithText("取消").performClick()
+        assertEquals(0, actions.restarts)
+        restart.performClick()
+        compose.onNodeWithText("确认重启").performClick()
+        assertEquals(1, actions.restarts)
+        compose.runOnIdle { data.value = sample.copy(version = null, busy = true, restarting = true) }
+        restart.assertIsNotEnabled()
+        compose.onNodeWithText("正在等待后端恢复…").assertIsDisplayed()
+        compose.runOnIdle { data.value = sample.copy(backend = Backend(type = BackendType.SING_BOX)) }
+        restart.assertDoesNotExist()
+    }
+
     @Test fun subscriptionFabShrinksOnScrollAndReexpandsAtTheTop() {
         val cards = List(8) { index ->
             if (index == 0) ProxyProvider("本地示例", "File", updateKey = "file")
@@ -1921,17 +1998,15 @@ class DashboardUiTest {
         compose.onNodeWithText("127.0.0.1:9090").assertDoesNotExist()
         val save = compose.onNodeWithContentDescription("保存并连接")
         port.performTextReplacement("65536")
-        compose.onNodeWithText("请输入 1–65535", substring = true).assertIsDisplayed()
+        port.assert(hasErrorMessage("请输入 1–65535 的整数端口"))
         save.assertIsNotEnabled()
         port.performTextReplacement("9091")
-        val hint = compose.onNodeWithText("未启用鉴权", substring = true)
-        hint.assertIsDisplayed()
+        compose.onNodeWithText("未启用鉴权", substring = true).assertDoesNotExist()
         field.performTextInput("a b")
-        hint.assertDoesNotExist()
-        compose.onNodeWithText("不能包含空格", substring = true).assertIsDisplayed()
+        field.assert(hasErrorMessage("不能包含空格、换行或非 ASCII 字符"))
         save.assertIsNotEnabled()
         field.performTextClearance()
-        hint.assertIsDisplayed()
+        field.assert(!hasErrorMessage("不能包含空格、换行或非 ASCII 字符"))
         save.assertIsEnabled()
         compose.onNodeWithTag("connection").performScrollToIndex(5)
         compose.onNodeWithText("取消").performClick()

@@ -1,6 +1,7 @@
+<!-- Google Material Symbols Rounded: route, FILL 1. Converted from SVG. Apache-2.0. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
-    <path android:fillColor="#005E56" android:pathData="M0,0h48v48h-48z" />
-    <path android:strokeColor="#9FF5D6" android:strokeWidth="5" android:strokeLineCap="round"
-        android:pathData="M17,26L13,30A6,6 0,0 0,22 38L28,32M31,22L35,18A6,6 0,0 0,26 10L20,16M19,29L29,19" />
+    android:width="108dp" android:height="108dp" android:viewportWidth="1536" android:viewportHeight="1536">
+    <group android:translateX="288" android:translateY="1248">
+        <path android:fillColor="@color/route_foreground" android:pathData="M360-120q-66 0-113-47t-47-113v-327q-35-13-57.5-43.5T120-720q0-50 35-85t85-35q50 0 85 35t35 85q0 39-22.5 69.5T280-607v327q0 33 23.5 56.5T360-200q33 0 56.5-23.5T440-280v-400q0-66 47-113t113-47q66 0 113 47t47 113v327q35 13 57.5 43.5T840-240q0 50-35 85t-85 35q-50 0-85-35t-35-85q0-39 22.5-70t57.5-43v-327q0-33-23.5-56.5T600-760q-33 0-56.5 23.5T520-680v400q0 66-47 113t-113 47Z" />
+    </group>
 </vector>

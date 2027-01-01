@@ -1,0 +1,5 @@
+<resources>
+    <string name="module_description">为 Wi-Fi 热点指定 IPv4 网段</string>
+    <color name="route_background">#E2E0FF</color>
+    <color name="route_foreground">#393979</color>
+</resources>

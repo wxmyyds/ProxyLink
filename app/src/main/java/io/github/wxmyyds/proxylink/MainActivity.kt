@@ -2,6 +2,7 @@
 
 package io.github.wxmyyds.proxylink
 
+import android.content.Intent
 import android.graphics.Color.TRANSPARENT
 import android.os.Build
 import android.os.Bundle
@@ -30,6 +31,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (savedInstanceState == null) importLink(intent)
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
             ProxyLinkTheme(state.appearance) { dark ->
@@ -40,6 +42,18 @@ class MainActivity : ComponentActivity() {
                 DashboardScreen(state, model)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        importLink(intent)
+    }
+
+    private fun importLink(source: Intent) {
+        if (source.action != Intent.ACTION_VIEW && source.action != Intent.ACTION_SEND) return
+        setIntent(Intent(this, MainActivity::class.java))
+        val draft = subscriptionFrom(source) ?: SubscriptionDraft(external = true, error = "无法识别订阅链接，请检查后手动填写")
+        model.openSubscription(draft)
     }
 }
 

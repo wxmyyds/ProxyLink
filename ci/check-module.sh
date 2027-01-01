@@ -4,6 +4,9 @@ set -euo pipefail
 for script in module/*.sh ci/version.sh; do dash -n "$script"; done
 node --check module/webroot/app.js
 node ci/check-webui.mjs
+# Host tests use only t.TempDir fixtures and the public configuration template.
+go -C module/subscription test -mod=readonly -count=1 ./...
+go -C module/subscription mod verify
 grep -Fx 'id=proxylink' module/module.prop
 grep -Fx 'external-controller: 127.0.0.1:9090' module/config.yaml
 if grep -q '^secret:' module/config.yaml; then exit 1; fi

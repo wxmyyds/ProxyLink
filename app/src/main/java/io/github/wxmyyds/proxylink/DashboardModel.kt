@@ -36,6 +36,11 @@ internal data class Dashboard(
     val proxyTesting: ProxyTestState = ProxyTestState(),
     val busy: Boolean = false,
     val updating: Update? = null,
+    val restarting: Boolean = false,
+    val hotspot: HotspotState = HotspotState(),
+    val hasSu: Boolean = false,
+    val editor: SubscriptionDraft? = null,
+    val subscriptionNotice: String? = null,
     val updatingProvider: String? = null,
     val message: String = "",
     val traffic: List<Traffic> = emptyList(),
@@ -55,6 +60,14 @@ internal data class Dashboard(
     val logs: List<LogEntry> = emptyList(),
     val logError: String? = null,
 ) {
+    val subscriptionBlocker get() = when {
+        !hasSu -> "需要在 KernelSU 中预先授予 SU 权限，然后重新启动应用"
+        backendReadError || !backend.mihomo || backend.protocol != BackendProtocol.HTTP ||
+            backend.host != "127.0.0.1" -> "仅支持本机 ProxyLink 模块的 Mihomo 后端"
+        else -> null
+    }
+    val canAddSubscription get() = subscriptionBlocker == null && !busy && editor?.saving != true
+
     // A failed read is not an empty archive. Explicit clearing lets the user recover persistence.
     val canClearHistory get() = history.rows.isNotEmpty() || historyUnreadable
 }
@@ -68,6 +81,12 @@ internal interface DashboardActions {
     fun setRoutingMode(mode: RoutingMode)
     fun testProxies(target: ProxyTarget)
     fun stopProxyTests()
+    fun restartBackend()
+    fun saveHotspot(subnet: String)
+    fun openSubscription(draft: SubscriptionDraft = SubscriptionDraft())
+    fun editSubscription(name: String, url: String)
+    fun dismissSubscription()
+    fun saveSubscription()
     fun updateSubscription(provider: ProxyProvider)
     fun upgrade(target: Update)
     fun observe(feed: Feed?)
@@ -86,7 +105,9 @@ private val networkSession = NetworkSession()
 
 internal class DashboardModel(application: Application) : AndroidViewModel(application), DashboardActions {
     private val settings = ClientSettings(application)
-    private val mutable = MutableStateFlow(Dashboard(busy = true, appearance = settings.appearance))
+    private val hotspot = HotspotSettings(application)
+    private val mutable = MutableStateFlow(Dashboard(busy = true, appearance = settings.appearance,
+        hotspot = HotspotState(hotspot.subnet)))
     val state = mutable.asStateFlow()
     private lateinit var controller: Controller
     private var stream: Job? = null
@@ -103,7 +124,27 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
 
     init {
         viewModelScope.launch { checks.state.collect { value -> mutable.update { it.copy(network = value) } } }
+        viewModelScope.launch {
+            val granted = withContext(Dispatchers.IO) { ModuleController.preauthorized }
+            mutable.update { it.copy(hasSu = granted) }
+        }
+        viewModelScope.launch {
+            HotspotService.connection.collect {
+                val result = withContext(Dispatchers.IO) { hotspot.publish() }
+                mutable.update { current -> if (current.hotspot.saving || result.subnet != current.hotspot.subnet)
+                    current else current.copy(hotspot = result) }
+            }
+        }
         restoreBackend()
+    }
+
+    override fun saveHotspot(subnet: String) {
+        if (state.value.hotspot.saving || (subnet.isNotEmpty() && hotspotGateway(subnet) == null)) return
+        mutable.update { it.copy(hotspot = it.hotspot.copy(saving = true, failed = false, message = "")) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { hotspot.save(subnet) }
+            mutable.update { it.copy(hotspot = result) }
+        }
     }
 
     override fun setAppearance(value: Appearance) {
@@ -155,16 +196,18 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         historyStore = HistoryStore(historyDirectory, backend)
         controller = Controller(backend, secret)
         mutable.update { Dashboard(session = it.session + 1, backend = backend, hasSecret = secret.isNotEmpty(),
-            appearance = it.appearance, network = checks.state.value) }
+            appearance = it.appearance, network = checks.state.value, hotspot = it.hotspot,
+            hasSu = it.hasSu, editor = it.editor) }
         refresh()
     }
 
     private fun perform(
-        writing: Boolean = false, update: Update? = null, provider: String? = null, block: suspend () -> String,
+        writing: Boolean = false, update: Update? = null, provider: String? = null,
+        restarting: Boolean = false, block: suspend () -> String,
     ) {
         if (state.value.busy) return
         proxyTests.stop()
-        mutable.update { it.copy(busy = true, updating = update, updatingProvider = provider,
+        mutable.update { it.copy(busy = true, updating = update, updatingProvider = provider, restarting = restarting,
             message = "", proxyTesting = ProxyTestState()) }
         viewModelScope.launch {
             val result = try {
@@ -177,7 +220,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
                 val rejected = e is ApiError && e.code in 400..499
                 describe(e) + if (writing && !rejected) "。请刷新核实结果，勿重复提交。" else ""
             }
-            mutable.update { it.copy(busy = false, updating = null, updatingProvider = null, message = result) }
+            mutable.update { it.copy(busy = false, updating = null, updatingProvider = null, restarting = false, message = result) }
         }
     }
 
@@ -193,7 +236,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         metadata?.cancel()
         val mode = optional { controller.mode() }
         val proxies = optional { controller.proxies() }
-        val error = if (proxies == null) "代理组读取失败，请到「设置 → 后端」刷新" else null
+        val error = if (proxies == null) "代理组读取失败，请到「设置 → 后端」重新连接" else null
         mutable.update { it.copy(version = version, routing = mode, groupsError = error,
             groups = proxies?.groups.orEmpty(), nodes = proxies?.nodes.orEmpty(),
             subscriptions = null, subscriptionError = null) }
@@ -206,7 +249,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
             val snapshot = optional { controller.providers() }
             currentCoroutineContext().ensureActive()
             mutable.update {
-                if (snapshot == null) it.copy(subscriptionError = "订阅读取失败，请到「设置 → 后端」刷新")
+                if (snapshot == null) it.copy(subscriptionError = "订阅读取失败，请到「设置 → 后端」重新连接")
                 else it.copy(nodes = snapshot.nodes + it.nodes, subscriptions = snapshot.subscriptions)
             }
         }
@@ -226,7 +269,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         perform(writing = true) {
             controller.select(group.name, node)
             val proxies = optional { controller.proxies() }
-                ?: return@perform "节点选择已提交，回读失败，请到「设置 → 后端」刷新"
+                ?: return@perform "节点选择已提交，回读失败，请到「设置 → 后端」重新连接"
             mutable.update { it.copy(groups = proxies.groups, groupsError = null,
                 nodes = it.nodes.filterValues { node -> node.provider != null } + proxies.nodes) }
             if (proxies.groups.any { it.name == group.name && it.current == node }) "已切换节点"
@@ -241,7 +284,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
             controller.setMode(mode)
             val confirmed = optional { controller.mode() }
             mutable.update { it.copy(routing = confirmed) }
-            if (confirmed == null) return@perform "模式已提交，回读失败，请到「设置 → 后端」刷新"
+            if (confirmed == null) return@perform "模式已提交，回读失败，请到「设置 → 后端」重新连接"
             if (confirmed.current == mode) "已切换为${mode.label}模式"
             else "已提交，但控制器确认的模式为${confirmed.current?.label ?: "自定义"}"
         }
@@ -252,6 +295,37 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     }
 
     override fun stopProxyTests() = proxyTests.stop()
+
+    override fun openSubscription(draft: SubscriptionDraft) {
+        val current = state.value
+        if (current.editor != null && current.editor != SubscriptionDraft()) return
+        if (!draft.external && !current.canAddSubscription) return
+        mutable.update { it.copy(editor = draft, subscriptionNotice = null) }
+    }
+
+    override fun editSubscription(name: String, url: String) {
+        val draft = state.value.editor ?: return
+        if (draft.saving || name.length > 256 || url.length > 8192) return
+        mutable.update { it.copy(editor = draft.copy(name = name, url = url, error = null)) }
+    }
+
+    override fun dismissSubscription() {
+        if (state.value.editor?.saving != true) mutable.update { it.copy(editor = null) }
+    }
+
+    override fun saveSubscription() {
+        val current = state.value
+        val draft = current.editor ?: return
+        if (!current.canAddSubscription || !draft.validName || draft.address == null) return
+        mutable.update { it.copy(editor = draft.copy(saving = true, error = null)) }
+        viewModelScope.launch {
+            val error = ModuleController.addSubscription(draft, current.backend.port)
+            mutable.update {
+                if (error != null) it.copy(editor = draft.copy(error = error))
+                else it.copy(editor = null, subscriptionNotice = "已写入模块配置。请启动或重启后端后查看订阅。")
+            }
+        }
+    }
 
     override fun updateSubscription(provider: ProxyProvider) {
         val key = provider.updateKey ?: return
@@ -264,17 +338,46 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
                 // A failed provider download is not a controller disconnect. Keep the existing cards.
                 return@perform when {
                     e is ApiError && e.code == 503 -> "订阅更新失败，请检查订阅来源"
-                    e is ApiError && e.code == 404 -> "未找到该订阅，请到「设置 → 后端」刷新"
+                    e is ApiError && e.code == 404 -> "未找到该订阅，请到「设置 → 后端」重新连接"
                     else -> describe(e) + "。请刷新核实结果，勿重复提交。"
                 }
             }
             // A 204 confirms the write. Replace the two related snapshots together, without a second PUT.
             val (providers, proxies) = optional { controller.providers() to controller.proxies() }
-                ?: return@perform "订阅已更新，列表读取失败，请到「设置 → 后端」刷新"
+                ?: return@perform "订阅已更新，列表读取失败，请到「设置 → 后端」重新连接"
             currentCoroutineContext().ensureActive()
             mutable.update { it.copy(subscriptions = providers.subscriptions, subscriptionError = null,
                 groups = proxies.groups, groupsError = null, nodes = providers.nodes + proxies.nodes) }
             "订阅已更新"
+        }
+    }
+
+    override fun restartBackend() {
+        val current = state.value
+        if (!current.backend.mihomo || current.version == null || current.editor != null) return
+        perform(writing = true, restarting = true) {
+            try {
+                controller.restart()
+            } catch (e: ApiError) {
+                return@perform if (e.code == 404 || e.code == 405) "当前后端不支持重启"
+                    else "重启请求失败：" + describe(e)
+            }
+            // Mihomo flushes status=ok *before* shutdown/exec. A restart need not change version.
+            disconnect("重启已受理，等待后端恢复…")
+            repeat(8) {
+                delay(1500)
+                val version = try {
+                    controller.version()
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    if (e is IOException && e !is BackendMismatch && (e !is ApiError || e.code in 500..599)) return@repeat
+                    return@perform "重启已受理，无法确认后端恢复：" + describe(e)
+                }
+                val error = loadGroups(version)
+                val result = "重启已受理，后端已响应：$version"
+                return@perform if (error == null) result else "$result；$error"
+            }
+            "重启已受理，但尚未确认后端恢复，请稍后重试连接"
         }
     }
 

@@ -6,7 +6,11 @@ Android（普通应用）→ 本机 HTTP 或 HTTPS / Bearer → Mihomo External 
 
 KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日志和启动环境
 
-客户端默认连接 `127.0.0.1:9090`。仅 `127.0.0.1`、`localhost`（固定映射至 `127.0.0.1`）与 `::1` 可使用 HTTP；HTTPS 使用系统信任链与主机名校验。API 与 WebSocket 共享同一经校验的端点，不使用系统 HTTP 代理，不跟随重定向。概览的 HTTPS 检测使用单独的无鉴权客户端。应用不管理后端设备的进程。
+确认添加订阅 → 预授权 KernelSU → 本机模块的一次性订阅控制器 → 本模块已有配置
+
+热点设置 → libxposed 远程偏好 → 网络共享进程中的 Wi-Fi 地址分配
+
+客户端默认连接 `127.0.0.1:9090`。仅 `127.0.0.1`、`localhost`（固定映射至 `127.0.0.1`）与 `::1` 可使用 HTTP；HTTPS 使用系统信任链与主机名校验。API 与 WebSocket 共享同一经校验的端点，不使用系统 HTTP 代理，不跟随重定向。概览的 HTTPS 检测使用单独的无鉴权客户端。应用不自行启停进程，重启只向当前控制器提交 API 请求。
 
 ## 客户端结构与设置
 
@@ -14,8 +18,8 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 
 一级页面依次为概览、代理、连接和设置。手机底栏与宽屏侧栏共用目的地和图标选择逻辑；Material Symbols Rounded 默认实心，导航未选中时为空心。每个分页内的 `LargeFlexibleTopAppBar` 与正文共用横向位移和独立的纵向折叠状态；概览在线时在 actions 放统计设置，连接和日志页放搜索、暂停及更多操作。设置二级页隐藏一级导航，在 `navigationIcon` 使用 28dp 返回箭头，支持 RTL 镜像，各自保留列表与顶栏位置。页面只经 `DashboardActions` 提交操作；MIUIX 留待后续阶段复用同一模型和事件处理。
 
-- 设置首页按「核心」「通用」「其他」排列：核心含后端、订阅、在线更新；通用含主题设置、日志；其他含关于。一级页每行显示标题和简短用途说明，按组内实际行数计算分段圆角。「后端」将主机、端口、密钥分成独立列表项，不重复显示地址；核心版本、反馈及重试在表单下方，「保存并连接」使用随滚动收展的扩展 FAB。
-- 未连接时可进入「后端」「主题设置」「关于」；「订阅」「日志」「在线更新」依赖控制器，断开后返回设置首页，重连不恢复旧确认框。
+- 设置首页按「核心」「通用」「其他」排列：核心含后端、订阅、在线更新；通用含主题设置、LSP Hook、日志；其他含关于。一级页每行显示标题和简短用途说明，按组内实际行数计算分段圆角。「后端」只提供类型、通信协议、主机、端口、密钥，不显示输入框下方说明、版本、更新列表或进程操作。校验通过错误语义和输入框状态反馈，「保存并连接」使用随滚动收展的扩展 FAB。
+- 未连接时可进入「后端」「主题设置」「LSP Hook」「关于」。预授权本机模块允许离线进入「订阅」以添加首条订阅；列表和更新仍依赖控制器。日志和在线更新仅在线可用，重启等待期间保留在线更新页，重连不恢复旧确认框。
 - `DashboardModel` 从私有 `ClientSettings` 读取外观、后端端点和加密凭据。外观调整即时生效并跨重连保留，不因换色重建会话。默认跟随系统，可强制浅色或深色；默认种子 `#595A9E`，Android 12 起可改用系统 `accent1_500`。参考 ColdFront 的九种调色板：Tonal Spot（默认）、Neutral、Vibrant、Expressive 使用 SPEC_2025，Rainbow、Fruit Salad、Monochrome、Fidelity、Content 使用 SPEC_2021。页面用 `surfaceContainer`，列表和卡片用 `surfaceBright`；全局消息条使用当前主题的 `surfaceContainerHighest` 与 `onSurface`。选项较多的单选设置用列表行显示当前值，点击后打开可滚动下拉菜单。
 - 设置二级页通过 AndroidX Activity 的 [PredictiveBackHandler](https://developer.android.com/develop/ui/compose/system/predictive-back) 接收返回进度，Compose 绘制前景页和包含导航栏的设置首页。拖动只更新整页缩放、圆角、偏移和底层明暗，确认返回后才切换页面；Android 14 起默认开启，开关随外观保存在本机。预览不改变选中页、不响应底层操作，取消保留当前页和日志订阅。顶栏箭头也走系统返回分发。
 - 离线表单与「设置 → 后端」复用 `BackendPage`。保存时校验端点、端口范围和可见 ASCII 密钥。Android Keystore 生成 AES-GCM 密钥，附加认证数据绑定类型、协议、规范化主机和端口；密文与端点同一文件原子替换，禁止备份。仅同一端点可保留已存密钥，主动移除后保存空密钥；读取失败不自动回退或匿名连接。保存成功后取消旧流、测速和元数据请求，清空草稿并连接。
@@ -50,6 +54,7 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 | 模式 | `GET /configs`、`PATCH /configs` | 只读写 `mode`；204 后重新 GET 确认，不保存或覆盖其他配置。初次读取失败时不预选模式，禁用模式按钮，其余代理功能可用 |
 | 代理测速 | `GET /proxies/{节点}/delay`、`GET /providers/proxies/{提供商}/{节点}/healthcheck` | 按来源选一个单节点接口，路径逐段编码；由核心访问 `https://www.gstatic.com/generate_204`，超时 5000ms，只接受正整数延迟，失败不换接口重试 |
 | 日志 | `GET /logs?level=info` | 按行读取 `type`、`payload`，显示本机接收时间；搜索和级别过滤在内存中进行 |
+| 重启后端 | [Mihomo 独立版](https://github.com/MetaCubeX/mihomo/blob/v1.19.34/hub/route/restart.go) `POST /restart` | 只提交一次。HTTP 200 且 `status=ok` 表示受理，不证明 exec 成功。停止旧流，每 1.5 秒尝试回读同一控制器版本，最多 8 次；同版本也可恢复，再读模式、代理组和订阅。sing-box 不提供该接口，不回退为本机重启。 |
 | 面板 | `POST /upgrade/ui` | 确认 `status=ok`；更新的是 external-ui，不是 KernelSU 的 webroot |
 | 核心 | `POST /upgrade` | `status=ok` 只表示受理。每 1.5 秒查询版本，最多 8 次；仅确认版本变化后恢复数据，代理组读取失败不撤销已确认版本。断连不代表成功，不自动重复 POST |
 
@@ -82,8 +87,18 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 
 - **实时流量**：下载、上传和活动连接数保留 60 秒曲线及两点缓冲；下载实线和上传虚线共用原生 Canvas 图表、纵轴和时间轴。暂停、按住或拖动只固定显示样本，不控制采集；恢复时追到最新值。活动连接趋势和内存并排显示。扣除页边距并按字体缩放后，宽度不足 260dp 时指标纵排，达到 680dp 时分为流量与统计、延迟与出口两栏。速率和累计流量为十进制，内存为二进制；保留缺失样本空白，不伪造历史。
 - **延迟与 IP**：进程首次进入前台概览即并发启动 HTTPS 延迟和双出口检测，不等待控制器鉴权或列表滚入视口。四个站点展示为只读卡片（可用宽度不超过 320dp 时单列），无样本显示「—」；有成功样本时依次显示 Max、Min 和平均延迟。进程内只自动触发一次，支持手动重测。Baidu、Cloudflare、GitHub、YouTube 并发，各串行取 10 次，按成功样本计算最小、平均和最大耗时；非节点延迟测试。公网查询默认 IPIP.net 和 IP.SB，可换 IPWhois、ipapi.is，换源只重查对应槽位。独立客户端限制超时和响应大小，禁止重定向，不传入连接数据。离开概览停止延迟检测并恢复地址遮罩；无论停留在哪个页面，退到后台都取消所有检测并恢复遮罩。`NetworkSession` 仅在进程内保留启动标记、本轮延迟样本、每行所选接口和已完成结果，地址不落盘。
-- **订阅**：参考 [ProxyProvider.vue](https://github.com/Zephyruso/zashboard/blob/bf4f00bb8d905f8a78f627af7cf84457c4db53c4/src/components/proxies/ProxyProvider.vue) 和[核心提供商响应](https://github.com/MetaCubeX/mihomo/blob/v1.19.34/adapter/provider/provider.go)，复用同一份 providers 快照，排除 `default` 与 `Compatible`。单个提供商即一张卡，类型仅接受 HTTP、File、Inline，隐藏疑似地址的名称。先将 `Expire` 按秒转换为本地日期，有用量且明确 `Expire` 为 0 时显示不限时；再将带时区的 `updatedAt` 显示为相对时间，无效时间或未来时间不展示。订阅页前台时每分钟更新相对时间，不向控制器发请求。已用百分比在日期信息右侧垂直居中，合计百分比在合计标题右侧，下方显示通栏进度条；无总额时省略，只有正额度参与合计。剩余量逐个截断至非负再合计，70% 和 90% 分别使用警告色和错误色，超额时封顶；无障碍描述保留二进制用量、总额、剩余量和真实百分比。卡片参照 ColdFront 的 `SavedDeviceCard`，用 `rowShapes` 和 `RowGap` 连成分段，合计不参与分段。单条更新仅用于 HTTP 和 File，按[核心更新路由](https://github.com/MetaCubeX/mihomo/blob/v1.19.34/hub/route/provider.go)使用原始映射键编码为单个路径段，绝不使用显示名；Inline 不提供更新。「添加订阅」仍为界面占位。
+- **订阅**：参考 [ProxyProvider.vue](https://github.com/Zephyruso/zashboard/blob/bf4f00bb8d905f8a78f627af7cf84457c4db53c4/src/components/proxies/ProxyProvider.vue) 和[核心提供商响应](https://github.com/MetaCubeX/mihomo/blob/v1.19.34/adapter/provider/provider.go)，复用同一份 providers 快照，排除 `default` 与 `Compatible`。单个提供商即一张卡，类型仅接受 HTTP、File、Inline，隐藏疑似地址的名称。先将 `Expire` 按秒转换为本地日期，有用量且明确 `Expire` 为 0 时显示不限时；再将带时区的 `updatedAt` 显示为相对时间，无效时间或未来时间不展示。订阅页前台时每分钟更新相对时间，不向控制器发请求。已用百分比在日期信息右侧垂直居中，合计百分比在合计标题右侧，下方显示通栏进度条；无总额时省略，只有正额度参与合计。剩余量逐个截断至非负再合计，70% 和 90% 分别使用警告色和错误色，超额时封顶；无障碍描述保留二进制用量、总额、剩余量和真实百分比。卡片参照 ColdFront 的 `SavedDeviceCard`，用 `rowShapes` 和 `RowGap` 连成分段，合计不参与分段。单条更新仅用于 HTTP 和 File，按[核心更新路由](https://github.com/MetaCubeX/mihomo/blob/v1.19.34/hub/route/provider.go)使用原始映射键编码为单个路径段，绝不使用显示名；Inline 不提供更新。添加本机订阅使用下述独立控制器，不将原始地址加入 providers 快照。
 - **连接统计**：首页只读展示汇总、统计起始时间和分组明细，与流量卡共用纵向懒加载列表。概览顶栏右侧的底部面板统一提供分组、排序字段、排序方向、自动清理和手动清空；排序偏好随同一后端的统计存档保存，旧存档默认下载量降序，改变排序不触发过期清理。按 ID 和开始时间比较连续快照，消失或被同 ID 新连接替换的连接用最后观测值记入汇总及五份分组；断流或退后台丢弃活动基线，不推断关闭时间。活动项每次重新聚合与已结束项合并，不重复累加。来源取 `sourceIP`，出站节点和策略组分别取 `chains` 首项与末项，不提取规则；目标依次取 `host`、`sniffHost`、`destinationIP`，域名用 OkHttp 内置公共后缀表归到可注册域；进程缺失时取路径末段。仅持久化已结束连接的汇总、分组键、计数、清理时间与偏好，不写入密钥、连接 ID、规则内容或原始响应。每个维度的已结束分组超过 2000 条时保留下载量前 1500 条，不裁剪汇总；旧存档缺少汇总时只取保留连接数最多的一个维度估算，不跨维度相加。变动每 30 秒和退后台时写入 `noBackupFilesDir`，手动清空和设置变更立即写。清理间隔为 7/30/90 天或从不。前后台间隙的短连接、关闭前最后一段流量和未保存变化可能遗漏。
+
+## 订阅导入与模块写入
+
+- `MainActivity` 的冷启动和 `onNewIntent` 接收 [Clash install-config](https://github.com/MetaCubeX/ClashMetaForAndroid/blob/main/app/src/main/java/com/github/kr328/clash/ExternalControlActivity.kt)、HTTP(S) YAML 链接和纯文本分享。手动添加和导入共用内存草稿，不读文件 URI、不下载、不在 Intent 中接受模块路径，不自动保存或覆盖正在编辑的草稿。确认框只展示目标来源，不展示令牌。
+- 进程首次加载只读检查 [KernelSU sucompat](https://github.com/tiann/KernelSU/blob/0225fe2780312e9a8187eb289356c78da5551d86/kernel/feature/sucompat.c) 的白名单虚拟路径；不执行授权探测命令，无法确认时禁用。确认保存后由 [ksud 的 -s 选择器](https://github.com/tiann/KernelSU/blob/0225fe2780312e9a8187eb289356c78da5551d86/userspace/ksud/src/su.rs) 直接启动固定的 `subscription-controller` 原生程序，不执行 Shell。stdin 是最多 16 KiB 的名称、URL、端口 JSON。只有退出码 0 和固定成功回执同时匹配才确认写入，失败不重试。预授权不能替代操作系统执行时的权限约束。
+- [模块控制器](../module/subscription/) 不常驻、不联网。只在本模块启用、路径和身份安全、已有配置与当前 HTTP 回环端口一致时持生命周期锁写入。解析单份不超过 2 MiB 的 YAML，按节点位置插入带独立缓存路径的 HTTP provider，或仅替换精确匹配的初始模板占位块。保留其他字节、锚点与注释；拒绝冲突和不支持的映射。再次解析验证、核对原文件，同目录 0600 暂存并同步、保留旧文件硬链接、原子替换、同步目录和回读；失败时不覆盖第三方修改。保存不等于核心已重载，节点和订阅列表仍由 Mihomo API 提供。
+
+## Wi-Fi 热点 Hook
+
+参考公开 [Your-AP 地址分配机制](https://github.com/quanuanc/Your-AP/blob/d97c19c2cda7aab528e6af4836d26160c147c1bf/app/src/main/java/dev/cheng/yourap/ModuleEntry.java)，按 [AOSP IpServer](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/heads/android14-release/Tethering/src/android/net/ip/IpServer.java) 适配。现代 [libxposed API 101](https://github.com/libxposed/api/tree/101.0.1) 在指定 Tethering 包就绪时挂接 `android.net.ip.IpServer.requestIpv4Address(int, boolean)`。仅动态 Wi-Fi 热点（`mInterfaceType == 0`）使用私有网络首个主机地址作为 LinkAddress，交给系统配置接口、直连路由和 DHCP。遵循 [DhcpServingParams](https://android.googlesource.com/platform/packages/modules/NetworkStack/+/refs/heads/android14-release/src/android/net/dhcp/DhcpServingParams.java) 的 /16–/30 限制。静态请求、旧 DHCP、缺失字段及读取失败沿用原行为。只同步单独的网段偏好，空值表示恢复系统分配，不共享密钥或订阅。不修改 DNS、转发或其他接口。
 
 ## 模块生命周期
 
@@ -100,4 +115,4 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 
 1. 核对控制器行为和上游 Android ARM64 发布件摘要。
 2. 实现可独立连接现有控制器的客户端、独立模块生命周期和 CI 制品；用模拟控制器和隔离目录验证写请求与异常路径。
-3. 用户确认后做测试机安装、真实切换、更新重启和回退验证；验证通过前不做自动迁移。未来 Root 配置编辑单独设计授权、校验和回滚。
+3. 用户确认后做测试机安装、真实切换、更新重启和回退验证；验证通过前不做自动迁移。订阅以外的文件编辑仍不开放。

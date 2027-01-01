@@ -155,6 +155,55 @@ class DashboardModelTest {
         requests("POST /upgrade", "GET /version", "GET /configs", "GET /proxies", "GET /providers/proxies")
     }
 
+    @Test fun restartIsSubmittedOnceAndSameVersionCanRecoverAfterDowntime() {
+        connect()
+        json(accepted)
+        status(503)
+        json(version)
+        json(rule)
+        json(proxies)
+        json(providers)
+        model.restartBackend()
+        model.restartBackend()
+        await(advance = true) { !state.busy && state.subscriptions != null }
+        assertEquals("v1", state.version)
+        assertFalse(state.restarting)
+        assertTrue(state.message.contains("后端已响应"))
+        requests("POST /restart", "GET /version", "GET /version", "GET /configs", "GET /proxies", "GET /providers/proxies")
+    }
+
+    @Test fun rejectedRestartPreservesSessionAndNoRecoveryDoesNotClaimSuccess() {
+        connect()
+        status(404)
+        model.restartBackend()
+        await()
+        assertEquals("v1", state.version)
+        assertTrue(state.message.contains("不支持重启"))
+        requests("POST /restart")
+        json(accepted)
+        repeat(8) { status(502) }
+        model.restartBackend()
+        await(advance = true)
+        assertFalse(state.restarting)
+        assertNull(state.version)
+        assertTrue(state.message.contains("尚未确认"))
+        requests("POST /restart", *Array(8) { "GET /version" })
+    }
+
+    @Test fun singBoxHasNoRestartOrModuleImport() {
+        connect(box = true)
+        model.restartBackend()
+        model.openSubscription()
+        assertNull(state.editor)
+        val incoming = SubscriptionDraft("示例", "https://example.invalid/test", external = true)
+        model.openSubscription(incoming)
+        model.saveSubscription()
+        assertSame(incoming, state.editor)
+        model.dismissSubscription()
+        assertNull(state.editor)
+        requests()
+    }
+
     @Test fun unchangedVersionIsNotSuccessAndOnlyVersionIsPolled() {
         connect()
         json(accepted)

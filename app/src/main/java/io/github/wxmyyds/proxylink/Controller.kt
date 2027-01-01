@@ -274,9 +274,18 @@ internal class Controller(private val backend: Backend, private val secret: Stri
     suspend fun upgrade(target: Update) {
         require(target in backend.updates)
         val path = if (target == Update.CORE) "upgrade" else "upgrade/ui"
+        postAction(path, updates)
+    }
+
+    suspend fun restart() {
+        require(backend.mihomo)
+        postAction("restart", singleAttempt)
+    }
+
+    private suspend fun postAction(path: String, client: OkHttpClient) {
         val post = request(path).post(ByteArray(0).toRequestBody()).build()
-        json(post, updates) {
-            if (it.getString("status") != "ok") throw JSONException("Unexpected upgrade status")
+        json(post, client) {
+            if (it.opt("status") != "ok") throw JSONException("Unexpected action status")
         }
     }
 
