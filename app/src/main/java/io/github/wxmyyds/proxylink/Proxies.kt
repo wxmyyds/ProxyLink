@@ -120,17 +120,21 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, actions: Dashboa
     val testing = state.proxyTesting
     val testEnabled = !state.busy && !testing.running
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        val modes = state.availableModes
-        if (modes.size > 1) {
-            ConnectedOptions(modes.map { it.label }, modes.indexOfFirst { it == state.routingMode },
-                enabled = !state.busy && state.routingMode != null) { actions.setRoutingMode(modes[it]) }
-        } else {
-            SectionTitle("代理模式 · " + modes.single().label)
+        val routing = state.routing
+        val modes = routing?.available ?: if (state.backend.mihomo) RoutingMode.entries else emptyList()
+        when {
+            modes.size > 1 -> ConnectedOptions(modes.map { it.label }, modes.indexOfFirst { it == routing?.current },
+                enabled = !state.busy && routing != null) { actions.setRoutingMode(modes[it]) }
+            modes.size == 1 && routing?.current == null -> FilledTonalButton(
+                onClick = { actions.setRoutingMode(modes.single()) }, enabled = !state.busy,
+            ) { Text("切换为" + modes.single().label + "模式") }
+            modes.size == 1 -> SectionTitle("代理模式 · " + modes.single().label)
         }
-        if (state.routingMode == null) Text("无法读取代理模式，请到「设置 → 后端」刷新", Modifier.padding(8.dp),
+        if (routing == null) Text("无法读取代理模式，请到「设置 → 后端」刷新", Modifier.padding(8.dp),
             color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        else if (routing.current == null) Hint("当前为自定义模式")
         if (groups.isEmpty()) {
-            EmptyState(R.drawable.ic_proxy, "暂无代理组")
+            EmptyState(R.drawable.ic_proxy, state.groupsError ?: "暂无代理组")
             return@Column
         }
         Spacer(Modifier.height(6.dp))

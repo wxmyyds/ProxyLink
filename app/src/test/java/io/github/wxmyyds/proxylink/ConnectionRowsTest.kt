@@ -99,7 +99,7 @@ class ConnectionRowsTest {
     @Test fun ratesUseAdjacentCountersAndElapsedMillisThenCloseOnceAtLastTotals() {
         val tracker = ConnectionTracker()
         fun update(time: Long, down: Long, up: Long) = tracker.update(frame("""{"id":"a",
-            "start":"1970-01-01T00:00:00Z","download":$down,"upload":$up}"""), time).active.single()
+            "start":"1970-01-01T00:00:00Z","download":$down,"upload":$up}"""), now = time, elapsedMillis = time).active.single()
         val first = update(1000, 10, 10)
         assertNull(first.downRate)
         assertNull(first.upRate)
@@ -121,13 +121,31 @@ class ConnectionRowsTest {
         assertEquals(closed.closed, tracker.update(frame(), 9000).closed)
     }
 
+    @Test fun ratesUseMonotonicIntervalsButSnapshotAndEndTimesFollowWallClock() {
+        val tracker = ConnectionTracker()
+        fun sample(wall: Long, elapsed: Long, bytes: Int) = tracker.update(frame("""{"id":"a",
+            "start":"1970-01-01T00:00:00Z","download":$bytes,"upload":$bytes}"""), wall, elapsed)
+        val first = sample(1000, 10, 0)
+        assertNull(first.active.single().downRate)
+        val forward = sample(62000, 1010, 1000)
+        assertEquals(62000L, forward.time)
+        assertEquals(1000L, forward.active.single().downRate)
+        val backward = sample(3000, 2010, 2000)
+        assertEquals(3000L, backward.time)
+        assertEquals(1000L, backward.active.single().upRate)
+        assertEquals("3 秒", backward.active.single().value(ConnectionField.START, backward.time))
+        val ended = tracker.update(frame(), now = 4000, elapsedMillis = 3010).closed.single()
+        assertEquals(4000L, ended.ended)
+        assertEquals("4 秒", ended.value(ConnectionField.START, 9000))
+    }
+
     @Test fun interruptionPreservesClosedRowsWithoutInventingClosuresOrRates() {
         val tracker = ConnectionTracker()
         val live = frame("""{"id":"a","download":1},{"id":"b"}""")
         tracker.update(frame("""{"id":"done"}"""), 1000)
-        val before = tracker.update(live, 2000)
+        val before = tracker.update(live, now = 2000, elapsedMillis = 1000)
         tracker.interrupt()
-        val resumed = tracker.update(frame("""{"id":"a","download":5000}"""), 9000)
+        val resumed = tracker.update(frame("""{"id":"a","download":5000}"""), now = 9000, elapsedMillis = 8000)
         assertNull(resumed.active.single().downRate)
         assertEquals(before.closed, resumed.closed)
         assertEquals(listOf("a", "done"), tracker.update(frame(), 10000).closed.map { it.id })

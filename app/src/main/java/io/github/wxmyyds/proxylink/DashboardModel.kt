@@ -28,9 +28,9 @@ internal data class Dashboard(
     val backend: Backend = Backend(),
     val hasSecret: Boolean = false,
     val backendReadError: Boolean = false,
-    val availableModes: List<RoutingMode> = RoutingMode.entries,
+    val routing: RoutingInfo? = null,
     val appearance: Appearance = Appearance(),
-    val routingMode: RoutingMode? = null,
+    val groupsError: String? = null,
     val groups: List<Group> = emptyList(),
     val nodes: Map<String, Node> = emptyMap(),
     val proxyTesting: ProxyTestState = ProxyTestState(),
@@ -148,10 +148,8 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     }
 
     private fun startSession(backend: Backend, secret: String) {
-        observe(null)
-        trackConnections(false)
+        disconnect()
         history = null
-        metadata?.cancel()
         proxyTests.stop()
         tracker = ConnectionTracker()
         historyStore = HistoryStore(historyDirectory, backend)
@@ -174,26 +172,34 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                observe(null)
-                trackConnections(false)
-                metadata?.cancel()
-                mutable.update { it.copy(version = null, routingMode = null, groups = emptyList(), nodes = emptyMap()) }
-                describe(e) + if (writing) "。请刷新核实结果，勿重复提交。" else ""
+                // A failed write says nothing about the health of the other controller routes.
+                if (!writing) disconnect()
+                val rejected = e is ApiError && e.code in 400..499
+                describe(e) + if (writing && !rejected) "。请刷新核实结果，勿重复提交。" else ""
             }
             mutable.update { it.copy(busy = false, updating = null, updatingProvider = null, message = result) }
         }
     }
 
-    private suspend fun loadGroups(version: String) {
+    private fun disconnect(message: String = "") {
+        observe(null)
+        trackConnections(false)
+        metadata?.cancel()
+        mutable.update { it.copy(message = message, version = null, routing = null,
+            groups = emptyList(), groupsError = null, nodes = emptyMap(), subscriptions = null, subscriptionError = null) }
+    }
+
+    private suspend fun loadGroups(version: String): String? {
         metadata?.cancel()
         val mode = optional { controller.mode() }
-        val proxies = controller.proxies()
-        mutable.update { it.copy(version = version, routingMode = mode?.current,
-            availableModes = mode?.available ?: RoutingMode.entries, groups = proxies.groups, nodes = proxies.nodes,
+        val proxies = optional { controller.proxies() }
+        val error = if (proxies == null) "代理组读取失败，请到「设置 → 后端」刷新" else null
+        mutable.update { it.copy(version = version, routing = mode, groupsError = error,
+            groups = proxies?.groups.orEmpty(), nodes = proxies?.nodes.orEmpty(),
             subscriptions = null, subscriptionError = null) }
         if (!state.value.backend.mihomo) {
             mutable.update { it.copy(subscriptions = emptyList(), subscriptionError = "sing-box 不提供代理订阅列表") }
-            return
+            return error
         }
         // Providers can report a quota even when /proxies already includes every node.
         metadata = viewModelScope.launch {
@@ -204,14 +210,14 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
                 else it.copy(nodes = snapshot.nodes + it.nodes, subscriptions = snapshot.subscriptions)
             }
         }
+        return error
     }
 
     override fun refresh() {
         if (state.value.busy) return
         if (state.value.backendReadError) return restoreBackend()
         perform {
-            loadGroups(controller.version())
-            ""
+            loadGroups(controller.version()).orEmpty()
         }
     }
 
@@ -219,8 +225,9 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         if (!group.manual || group !in state.value.groups || node !in group.choices || node == group.current) return
         perform(writing = true) {
             controller.select(group.name, node)
-            val proxies = controller.proxies()
-            mutable.update { it.copy(groups = proxies.groups,
+            val proxies = optional { controller.proxies() }
+                ?: return@perform "节点选择已提交，回读失败，请到「设置 → 后端」刷新"
+            mutable.update { it.copy(groups = proxies.groups, groupsError = null,
                 nodes = it.nodes.filterValues { node -> node.provider != null } + proxies.nodes) }
             if (proxies.groups.any { it.name == group.name && it.current == node }) "已切换节点"
             else "已提交，但控制器尚未确认选择，请刷新"
@@ -228,13 +235,15 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     }
 
     override fun setRoutingMode(mode: RoutingMode) {
-        if (state.value.routingMode == null || state.value.routingMode == mode || mode !in state.value.availableModes) return
+        val routing = state.value.routing ?: return
+        if (routing.current == mode || mode !in routing.available) return
         perform(writing = true) {
             controller.setMode(mode)
-            val confirmed = controller.mode()
-            mutable.update { it.copy(routingMode = confirmed.current, availableModes = confirmed.available) }
+            val confirmed = optional { controller.mode() }
+            mutable.update { it.copy(routing = confirmed) }
+            if (confirmed == null) return@perform "模式已提交，回读失败，请到「设置 → 后端」刷新"
             if (confirmed.current == mode) "已切换为${mode.label}模式"
-            else "已提交，但控制器确认的模式为${confirmed.current.label}"
+            else "已提交，但控制器确认的模式为${confirmed.current?.label ?: "自定义"}"
         }
     }
 
@@ -264,7 +273,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
                 ?: return@perform "订阅已更新，列表读取失败，请到「设置 → 后端」刷新"
             currentCoroutineContext().ensureActive()
             mutable.update { it.copy(subscriptions = providers.subscriptions, subscriptionError = null,
-                groups = proxies.groups, nodes = providers.nodes + proxies.nodes) }
+                groups = proxies.groups, groupsError = null, nodes = providers.nodes + proxies.nodes) }
             "订阅已更新"
         }
     }
@@ -275,24 +284,22 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         perform(writing = true, update = target) {
             controller.upgrade(target)
             if (target == Update.PANEL) return@perform "控制器已确认面板更新"
-            observe(null)
-            trackConnections(false)
-            metadata?.cancel()
-            mutable.update { it.copy(message = "核心正在重启，等待新版本…", version = null,
-                routingMode = null, groups = emptyList(), nodes = emptyMap()) }
+            disconnect("核心正在重启，等待新版本…")
             // Only re-read the version. Never retry the upgrade after a disconnect.
             repeat(8) {
                 delay(1500)
                 val current = try {
                     controller.version()
-                } catch (e: ApiError) {
-                    throw e
-                } catch (_: IOException) {
-                    return@repeat
+                } catch (e: Exception) {
+                    if (e is IOException && e !is ApiError && e !is BackendMismatch) return@repeat
+                    if (e is CancellationException) throw e
+                    return@perform "更新已受理，新版本未确认：" + describe(e)
                 }
                 if (current != previous) {
-                    loadGroups(current)
-                    return@perform "核心已更新：$previous → $current"
+                    val result = "核心已更新：$previous → $current"
+                    mutable.update { it.copy(version = current, message = "") }
+                    val error = loadGroups(current)
+                    return@perform if (error == null) result else "$result；$error"
                 }
             }
             "控制器已接受更新，但尚未确认新版本，请稍后刷新"
@@ -304,6 +311,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         connections?.cancel()
         connections = null
         tracker.interrupt()
+        history?.interrupt()
         if (!enabled || state.value.version == null) {
             saveHistory()
             mutable.update { it.copy(resources = emptyList(), connections = it.connections.copy(active = emptyList(), time = 0),
@@ -339,7 +347,8 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
             currentCoroutineContext().ensureActive()
             saveHistory()
             tracker.interrupt()
-            mutable.update { it.copy(resources = emptyList(), resourcesError = error,
+            book.interrupt()
+            mutable.update { it.copy(resources = emptyList(), resourcesError = error, history = book.view(),
                 connections = it.connections.copy(active = emptyList(), time = 0)) }
         }
     }

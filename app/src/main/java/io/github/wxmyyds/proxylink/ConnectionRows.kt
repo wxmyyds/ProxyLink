@@ -29,20 +29,25 @@ private const val CLOSED_LIMIT = 500
 
 internal class ConnectionTracker {
     private var previous = emptyMap<String, ConnectionRow>()
-    private var time = 0L
+    private var previousElapsedMillis = 0L
     private var closed = emptyList<ConnectionRow>()
 
     // A gap is not an empty snapshot. Neither rates nor end times can be inferred across it.
     fun interrupt() { previous = emptyMap() }
 
-    fun update(frame: ConnectionFrame, now: Long = System.currentTimeMillis()): ConnectionSnapshot {
-        val interval = now - time
+    fun update(
+        frame: ConnectionFrame,
+        now: Long = System.currentTimeMillis(),
+        elapsedMillis: Long = System.nanoTime() / 1_000_000L,
+    ): ConnectionSnapshot {
+        // Only wall time is comparable with the controller's start timestamps.
+        val interval = elapsedMillis - previousElapsedMillis
         fun rate(before: Long?, current: Long?): Long? {
             if (interval <= 0 || before == null || current == null || current < before) return null
             return ((current - before) * 1000.0 / interval).toLong()
         }
         val active = frame.active.mapValues { (id, item) ->
-            val last = previous[id]?.takeIf { it.item.start == item.start }
+            val last = previous[id]?.takeIf { item.continues(it.item) }
             val started = if (last != null) last.started else startMillis(item.start)
             ConnectionRow(last?.target ?: ConnectionTarget(id), item, started,
                 downRate = rate(last?.item?.bytes?.down, item.bytes.down),
@@ -52,7 +57,7 @@ internal class ConnectionTracker {
             .map { it.copy(ended = now, downRate = null, upRate = null) }.toList()
         if (ended.isNotEmpty()) closed = ended + closed.take(CLOSED_LIMIT - ended.size)
         previous = active
-        time = now
+        previousElapsedMillis = elapsedMillis
         return ConnectionSnapshot(active.values.toList(), closed, now)
     }
 }

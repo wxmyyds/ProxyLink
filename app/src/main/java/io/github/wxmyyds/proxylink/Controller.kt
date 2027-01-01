@@ -52,7 +52,8 @@ internal enum class Update { PANEL, CORE }
 internal class ApiError(val code: Int) : IOException()
 internal class BackendMismatch : IOException()
 
-internal data class RoutingInfo(val current: RoutingMode, val available: List<RoutingMode>)
+// null current means a listed custom sing-box mode; a failed read has no RoutingInfo.
+internal data class RoutingInfo(val current: RoutingMode?, val available: List<RoutingMode>)
 internal const val DEFAULT_PORT = 9090
 internal val CONTROLLER_PORTS = 1..65535
 
@@ -114,7 +115,8 @@ internal class Controller(private val backend: Backend, private val secret: Stri
     }.single()
 
     suspend fun version() = json(request("version").build()) {
-        val version = it.getString("version")
+        val version = (it.opt("version") as? String)?.takeIf { value -> value.isNotBlank() }
+            ?: throw JSONException("Invalid version response")
         if (version.startsWith("sing-box ", ignoreCase = true) == backend.mihomo) throw BackendMismatch()
         version
     }
@@ -129,16 +131,20 @@ internal class Controller(private val backend: Backend, private val secret: Stri
 
     suspend fun mode(): RoutingInfo = try {
         json(request("configs").build(), singleAttempt) { config ->
-            val mode = config.opt("mode") as? String
+            val mode = (config.opt("mode") as? String)?.takeIf { it.isNotBlank() }
+                ?: throw JSONException("Invalid mode")
             val current = RoutingMode.entries.firstOrNull { it.name.equals(mode, ignoreCase = true) }
-                ?: throw JSONException("Unknown mode")
-            val available = if (backend.mihomo) RoutingMode.entries else {
+            val available = if (backend.mihomo) {
+                if (current == null) throw JSONException("Unknown mode")
+                RoutingMode.entries
+            } else {
                 val modes = config.getJSONArray("mode-list")
-                RoutingMode.entries.filter { value ->
-                    (0 until modes.length()).any { value.name.equals(modes.optString(it), ignoreCase = true) }
+                fun listed(name: String) = (0 until modes.length()).any {
+                    (modes.opt(it) as? String)?.equals(name, ignoreCase = true) == true
                 }
+                if (!listed(mode)) throw JSONException("Mode unavailable")
+                RoutingMode.entries.filter { listed(it.name) }
             }
-            if (current !in available) throw JSONException("Mode unavailable")
             RoutingInfo(current, available)
         }
     } catch (_: JSONException) { throw JSONException("Invalid mode response") }

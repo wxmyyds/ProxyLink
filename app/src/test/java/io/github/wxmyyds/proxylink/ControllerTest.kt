@@ -379,6 +379,25 @@ class ControllerTest {
         assertNull(subscriptionUsage(JSONObject("""{"Total":-1,"Download":42}""")))
     }
 
+    @Test fun versionConfirmationRequiresANonblankString() {
+        for (body in listOf("""{"version":null}""", """{"version":42}""", """{"version":" "}""")) {
+            server.enqueue(MockResponse().setBody(body))
+            assertThrows(JSONException::class.java) { runBlocking { api.version() } }
+        }
+    }
+
+    @Test fun singBoxCustomModeMustBeListedAndDoesNotInventStandardOptions() {
+        val box = Controller(Backend(type = BackendType.SING_BOX, port = server.port), "")
+        fun mode(list: String): RoutingInfo {
+            server.enqueue(MockResponse().setBody("""{"mode":"Custom","mode-list":$list}"""))
+            return runBlocking { box.mode() }
+        }
+        assertEquals(RoutingInfo(null, listOf(RoutingMode.RULE, RoutingMode.GLOBAL)),
+            mode("""["Global","Rule","CUSTOM"]"""))
+        assertEquals(RoutingInfo(null, emptyList()), mode("""["Custom"]"""))
+        assertThrows(JSONException::class.java) { mode("""["Rule","Global"]""") }
+    }
+
     @Test fun updatesUseSeparateRoutesAndCheckStatus() {
         for (target in listOf(Update.PANEL, Update.CORE)) {
             server.enqueue(MockResponse().setBody("""{"status":"ok"}"""))

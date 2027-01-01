@@ -110,7 +110,7 @@ class DashboardUiTest {
                 """{"ip":"2001:db8::10","country_code":"JP","country":"Japan","organization":"示例机构"}"""))))
     private val sample = Dashboard(
         version = "v1.0.0",
-        routingMode = RoutingMode.RULE,
+        routing = RoutingInfo(RoutingMode.RULE, RoutingMode.entries),
         groups = listOf(Group("默认线路", nodes[0], nodes), Group("影音", nodes[2], nodes),
             Group("工作", nodes[1], nodes), Group("自动优选", nodes[0], nodes, "URLTest")),
         nodes = nodes.mapIndexed { i, name -> name to Node("Example", 48 + i * 35, false, "") }.toMap(),
@@ -462,11 +462,35 @@ class DashboardUiTest {
         compose.onNodeWithText("停止测速 1/2").performClick()
         assertEquals(1, actions.proxyStops)
         assertTrue(actions.proxyTargets.isEmpty())
-        data.value = sample.copy(routingMode = null, groups = emptyList())
+        data.value = sample.copy(routing = null, groups = emptyList())
         compose.onNodeWithText("暂无代理组").assertIsDisplayed()
         for (mode in RoutingMode.entries) compose.onNodeWithText(mode.label).assertIsOff().assertIsNotEnabled()
-        data.value = sample.copy(routingMode = RoutingMode.DIRECT, groups = emptyList())
+        data.value = sample.copy(routing = RoutingInfo(RoutingMode.DIRECT, RoutingMode.entries), groups = emptyList())
         compose.onNodeWithText("直连").assertIsOn().assertIsEnabled()
+    }
+
+    @Test fun customModeOffersOnlyAdvertisedStandardTargetsWithoutSelectingOne() {
+        val box = sample.copy(backend = Backend(type = BackendType.SING_BOX),
+            routing = RoutingInfo(null, listOf(RoutingMode.RULE, RoutingMode.GLOBAL)))
+        val data = mutableStateOf(box)
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
+        compose.onNode(hasText("代理") and hasClickAction()).performClick()
+        compose.onNodeWithText("当前为自定义模式").assertIsDisplayed()
+        compose.onNodeWithText("直连").assertDoesNotExist()
+        compose.onNodeWithText("规则").assertIsOff().assertIsEnabled()
+        compose.onNodeWithText("全局").assertIsOff().assertIsEnabled()
+        preview("proxies-custom-mode")
+        compose.onNodeWithText("规则").performClick()
+        assertEquals(RoutingMode.RULE, actions.selectedMode)
+        compose.runOnIdle { data.value = box.copy(routing = RoutingInfo(null, listOf(RoutingMode.GLOBAL))) }
+        compose.onNodeWithText("切换为全局模式").assertIsEnabled().performClick()
+        assertEquals(RoutingMode.GLOBAL, actions.selectedMode)
+        compose.runOnIdle { data.value = box.copy(routing = RoutingInfo(null, emptyList())) }
+        compose.onNodeWithText("当前为自定义模式").assertIsDisplayed()
+        compose.onNodeWithText("切换为全局模式").assertDoesNotExist()
+        compose.runOnIdle { data.value = box.copy(routing = null) }
+        compose.onNodeWithText("无法读取代理模式", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("规则").assertDoesNotExist()
     }
 
     @Test fun navigateFilterAndRequireConfirmation() {
@@ -866,6 +890,27 @@ class DashboardUiTest {
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.dispatchOnBackCancelled() }
         compose.onNodeWithContentDescription("返回").performClick()
         compose.onNodeWithTag("settings").assertIsDisplayed()
+    }
+
+    @Test fun restartKeepsUpdatesVisibleAndShowsAnUnconfirmedResultEvenWhenOffline() {
+        val data = mutableStateOf(sample)
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("在线更新").performScrollTo().performClick()
+        compose.onNodeWithText("更新核心").performClick()
+        compose.onNodeWithText("确认更新").performClick()
+        assertEquals(Update.CORE, actions.update)
+        val waiting = "核心正在重启，等待新版本…"
+        compose.runOnIdle { data.value = Dashboard(busy = true, updating = Update.CORE, message = waiting) }
+        compose.onNodeWithText("更新核心").assertIsNotEnabled()
+        compose.onNodeWithText(waiting).assertIsDisplayed()
+        assertFalse(actions.tracking)
+        val result = "控制器已接受更新，但尚未确认新版本，请稍后刷新"
+        compose.runOnIdle { data.value = Dashboard(message = result) }
+        compose.onNodeWithTag("settings").assertIsDisplayed()
+        compose.onNodeWithText("在线更新").assertIsNotEnabled()
+        compose.onNodeWithText(result).assertIsDisplayed()
+        preview("settings-update-unconfirmed")
     }
 
     @Test fun losingTheControllerClosesUpdatesWithoutRestoringAnOldConfirmation() {

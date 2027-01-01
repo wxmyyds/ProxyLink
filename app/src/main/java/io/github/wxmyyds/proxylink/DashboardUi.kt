@@ -96,7 +96,11 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
         onStopOrDispose { actions.observe(null) }
     }
     LaunchedEffect(state.message) {
-        if (state.message.isNotEmpty() && state.version != null) messages.showSnackbar(state.message)
+        // Offline forms render their own status. A finished upgrade can instead land on Settings.
+        if (state.message.isNotEmpty() && (state.version != null ||
+                (!state.busy && page == Page.SETTINGS && detail != SettingsDetail.BACKEND))) {
+            messages.showSnackbar(state.message)
+        }
     }
     BackHandler(page != Page.HOME && detail == null) { navigate(Page.HOME) }
     SettingsNavigation(detail, state.appearance.predictiveBack, onBack = { selectedDetail = null }) { shown ->

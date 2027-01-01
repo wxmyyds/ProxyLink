@@ -57,8 +57,8 @@ internal enum class SettingsDetail(
     LOGS("日志", "查看和筛选核心运行日志", R.drawable.ic_article),
     ABOUT("关于", "客户端版本与项目许可", R.drawable.ic_info, needsConnection = false);
 
-    fun available(state: Dashboard) = !needsConnection || (state.version != null &&
-        (this != SUBSCRIPTIONS || state.backend.mihomo))
+    fun available(state: Dashboard) = !needsConnection || (this == UPDATES && state.updating == Update.CORE) ||
+        (state.version != null && (this != SUBSCRIPTIONS || state.backend.mihomo))
 }
 
 private val settingsPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 40.dp)
@@ -216,7 +216,11 @@ internal fun UpdatesPage(state: Dashboard, scroll: LazyListState, upgrade: (Upda
                     title = if (core) "更新核心" else "更新面板", index = index, count = state.backend.updates.size,
                     onClick = { confirmation = target }, enabled = canUpdate,
                     leading = { Glyph(if (core) R.drawable.ic_chip else R.drawable.ic_globe) },
-                    supporting = { Text(if (core) "当前版本  " + state.version.orEmpty() else "更新浏览器中的控制面板") },
+                    supporting = { Text(when {
+                        !core -> "更新浏览器中的控制面板"
+                        state.version == null -> state.message
+                        else -> "当前版本  " + state.version
+                    }) },
                     trailing = { if (state.updating == target) LoadingIndicator(Modifier.size(24.dp)) },
                 )
             }

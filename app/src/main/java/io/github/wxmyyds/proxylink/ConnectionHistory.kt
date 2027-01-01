@@ -16,6 +16,9 @@ internal data class Connection(
     val network: String = "", val type: String = "", val geo: List<String> = emptyList(),
     val inboundUser: String = "", val inboundName: String = "", val inboundPort: String = "",
 )
+// Callers look up the same ID in adjacent snapshots before checking its lifetime.
+internal fun Connection.continues(other: Connection?) = other?.start == start
+
 internal data class ConnectionFrame(
     val active: Map<String, Connection>, val upload: Long?, val download: Long?,
 )
@@ -46,6 +49,8 @@ internal data class Totals(val count: Long, val up: Long?, val down: Long?) {
     private fun sum(a: Long?, b: Long?) = if (a != null && b != null && a <= Long.MAX_VALUE - b) a + b else null
 }
 
+private fun Totals?.adding(bytes: Totals) = this?.plus(bytes) ?: bytes
+
 internal data class HistoryView(
     val dimension: Dimension = Dimension.SOURCE,
     val cleanup: Cleanup = Cleanup.MONTH,
@@ -53,7 +58,11 @@ internal data class HistoryView(
     val rows: Map<String, Totals> = emptyMap(),
     val sort: HistorySort = HistorySort.DOWNLOAD,
     val descending: Boolean = true,
+    private val aggregate: Totals? = null,
 ) {
+    // Standalone views may supply just rows; a live book includes the untrimmed aggregate.
+    val summary get() = aggregate ?: rows.values.reduceOrNull(Totals::plus)
+
     fun rankedRows(): List<Map.Entry<String, Totals>> {
         val comparator: Comparator<Map.Entry<String, Totals>> = when (sort) {
             HistorySort.NAME -> compareBy { it.key }
@@ -74,6 +83,7 @@ internal data class HistoryArchive(
     val closed: Map<Dimension, Map<String, Totals>> = emptyMap(),
     val sort: HistorySort = HistorySort.DOWNLOAD,
     val descending: Boolean = true,
+    val closedTotals: Totals? = null,
 )
 
 private fun Any?.safeText() = (this as? String)?.takeIf(::safeProviderName)
@@ -147,14 +157,22 @@ internal class ConnectionHistory(archive: HistoryArchive = HistoryArchive()) {
     private var sort = archive.sort
     private var descending = archive.descending
     private val closed = Dimension.entries.associateWith { archive.closed[it].orEmpty().toMutableMap() }
+    // Legacy dimensions overlap and may be trimmed independently. Recover from the
+    // one retaining the most connections, never a sum across dimensions.
+    private var closedTotals = archive.closedTotals ?: closed.values
+        .mapNotNull { it.values.reduceOrNull(Totals::plus) }.maxByOrNull { it.count }
     private var active: Map<String, Connection> = emptyMap()
     var dirty = false
         private set
 
+    // A gap invalidates the live baseline, not the already closed history.
+    fun interrupt() { active = emptyMap() }
+
     fun update(frame: ConnectionFrame, now: Long = System.currentTimeMillis()) {
         expire(now)
         for ((id, item) in active) {
-            if (id in frame.active) continue
+            if (item.continues(frame.active[id])) continue
+            closedTotals = closedTotals.adding(item.bytes)
             for ((key, map) in closed) map.add(key.key(item), item.bytes)
             dirty = true
         }
@@ -168,13 +186,17 @@ internal class ConnectionHistory(archive: HistoryArchive = HistoryArchive()) {
     }
 
     private fun MutableMap<String, Totals>.add(key: String, bytes: Totals) {
-        this[key] = this[key]?.plus(bytes) ?: bytes
+        this[key] = this[key].adding(bytes)
     }
 
     fun view(): HistoryView {
         val rows = closed.getValue(dimension).toMutableMap()
-        for (item in active.values) rows.add(dimension.key(item), item.bytes)
-        return HistoryView(dimension, cleanup, since, rows, sort, descending)
+        var summary = closedTotals
+        for (item in active.values) {
+            rows.add(dimension.key(item), item.bytes)
+            summary = summary.adding(item.bytes)
+        }
+        return HistoryView(dimension, cleanup, since, rows, sort, descending, summary)
     }
 
     fun configure(group: Dimension, interval: Cleanup, now: Long = System.currentTimeMillis()) {
@@ -197,13 +219,14 @@ internal class ConnectionHistory(archive: HistoryArchive = HistoryArchive()) {
     }
 
     fun clear(now: Long = System.currentTimeMillis()) {
+        closedTotals = null
         closed.values.forEach { it.clear() }
         since = now
         dirty = true
     }
 
     fun archive() = HistoryArchive(since, dimension, cleanup, closed.mapValues { it.value.toMap() },
-        sort, descending)
+        sort, descending, closedTotals)
     fun markSaved() { dirty = false }
     fun markFailed() { dirty = true }
 }

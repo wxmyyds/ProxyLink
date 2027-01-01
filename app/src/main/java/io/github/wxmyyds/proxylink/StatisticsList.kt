@@ -25,7 +25,7 @@ internal fun rememberRankedRows(view: HistoryView): Lazy<List<Map.Entry<String, 
 
 @Composable
 internal fun StatisticsHeader(view: HistoryView, error: String?) {
-    val sum = remember(view.rows) { view.rows.values.reduceOrNull { a, b -> a + b } }
+    val sum = view.summary
     val since = remember(view.since) {
         if (view.since == 0L) null else {
             val start = Instant.ofEpochMilli(view.since).atZone(ZoneId.systemDefault())
