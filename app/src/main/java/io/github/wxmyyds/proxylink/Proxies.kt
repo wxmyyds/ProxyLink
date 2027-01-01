@@ -4,7 +4,6 @@ package io.github.wxmyyds.proxylink
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.selection.selectable
@@ -112,23 +111,12 @@ private fun ProxySortMenu(sort: ProxySort, onSelect: (ProxySort) -> Unit) {
     }
 }
 
-// Only adjacent collapsed headers share corners. An expanded header is its own section.
-internal fun proxyHeaderSections(groups: List<Group>, expanded: Set<String>): List<IntRange> = buildList {
-    var start = 0
-    groups.forEachIndexed { index, group ->
-        if (group.name in expanded) {
-            if (start < index) add(start until index)
-            add(index..index)
-            start = index + 1
-        }
-    }
-    if (start < groups.size) add(start until groups.size)
-}
-
 @Composable
 internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, actions: DashboardActions) {
     val groups = state.groups
-    val sections = remember(groups, browser.expanded) { proxyHeaderSections(groups, browser.expanded) }
+    val sections = remember(groups, browser.expanded) {
+        groupHeaderSections(groups.map { it.name }, browser.expanded)
+    }
     val testing = state.proxyTesting
     val testEnabled = !state.busy && !testing.running
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -219,30 +207,12 @@ private fun GroupHeader(
     group: Group, node: Node?, expanded: Boolean, available: Int, index: Int, count: Int,
     testing: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit, onTest: () -> Unit,
 ) {
-    val angle by animateFloatAsState(if (expanded) -90f else 90f,
-        MaterialTheme.motionScheme.defaultSpatialSpec(), label = "expand")
-    SegmentedRow(
-        group.name, index, count, onClick,
-        groupTitle = { title ->
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SectionTitle(title, Modifier.weight(1f, fill = false).alignByBaseline(), inset = 0.dp)
-                Text("$available/${group.choices.size}", Modifier.alignByBaseline(), maxLines = 1,
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        },
-        modifier = modifier.semantics { stateDescription = if (expanded) "已展开" else "已收起" },
-        supporting = {
-            val current = group.current.ifBlank { "未选择" }
-            Text("${group.label} · $current", maxLines = 1, overflow = TextOverflow.Ellipsis)
-        },
-        trailing = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                DelayButton(group.name, node, selected = false, testing = testing,
-                    enabled = enabled && group.choices.isNotEmpty(), onTest = onTest)
-                Glyph(R.drawable.ic_right, modifier = Modifier.rotate(angle))
-            }
-        },
-    )
+    val current = group.current.ifBlank { "未选择" }
+    ExpandableGroupHeader(group.name, "$available/${group.choices.size}", "${group.label} · $current", expanded,
+        index, count, modifier, onClick) {
+        DelayButton(group.name, node, selected = false, testing = testing,
+            enabled = enabled && group.choices.isNotEmpty(), onTest = onTest)
+    }
 }
 
 @Composable

@@ -16,6 +16,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -48,7 +54,6 @@ internal enum class SettingsDetail(
     SUBSCRIPTIONS("订阅", "查看用量、到期时间和更新订阅", R.drawable.ic_cloud_download),
     UPDATES("在线更新", "更新核心或 Web 面板", R.drawable.ic_sync),
     THEME("主题设置", "配色、明暗模式和返回动画", R.drawable.ic_theme, needsConnection = false),
-    OVERVIEW("概览", "分组、排序和清理连接统计", R.drawable.ic_overview),
     LOGS("日志", "查看和筛选核心运行日志", R.drawable.ic_article),
     ABOUT("关于", "客户端版本与项目许可", R.drawable.ic_info, needsConnection = false);
 
@@ -60,7 +65,7 @@ private val settingsPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16
 
 private val settingsGroups = listOf(
     "核心" to listOf(SettingsDetail.BACKEND, SettingsDetail.SUBSCRIPTIONS, SettingsDetail.UPDATES),
-    "通用" to listOf(SettingsDetail.THEME, SettingsDetail.OVERVIEW, SettingsDetail.LOGS),
+    "通用" to listOf(SettingsDetail.THEME, SettingsDetail.LOGS),
     "其他" to listOf(SettingsDetail.ABOUT),
 )
 
@@ -104,14 +109,96 @@ internal fun BackendPage(state: Dashboard, scroll: LazyListState, active: Boolea
     val focus = LocalFocusManager.current
     val cancel = { focus.clearFocus(); draft = BackendDraft(state.backend, state.hasSecret) }
     BackHandler(active && draft.changed, onBack = cancel)
-    LazyColumn(Modifier.fillMaxSize().testTag("connection"), state = scroll, contentPadding = settingsPadding) {
-        if (showHeading) item("heading") { SectionTitle(SettingsDetail.BACKEND.title) }
-        item("backend") {
-            BackendForm(state, draft, refresh, cancel) { backend, secret ->
-                focus.clearFocus()
-                connect(backend, secret)
+    val port = parseControllerPort(draft.port)
+    val endpoint = Backend.parse(draft.type, draft.protocol, draft.host, port ?: DEFAULT_PORT)
+    val validSecret = validControllerSecret(draft.secret)
+    val enabled = active && !state.busy
+    val canSave = enabled && endpoint != null && port != null && validSecret
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize().testTag("connection"), state = scroll,
+            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (showHeading) item("heading") { SectionTitle(SettingsDetail.BACKEND.title) }
+            item("choices") {
+                Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
+                    ChoiceRow("后端类型", 0, 2, BackendType.entries, draft.type, BackendType::label,
+                        leading = { Glyph(R.drawable.ic_chip) }, enabled = enabled,
+                        supporting = { Text(if (draft.type == BackendType.MIHOMO) "External Controller" else "Clash API") },
+                    ) { draft.changeTarget { draft.type = it } }
+                    ChoiceRow("协议", 1, 2, BackendProtocol.entries, draft.protocol, { it.name },
+                        leading = { Glyph(R.drawable.ic_globe) }, enabled = enabled,
+                        supporting = { Text(if (draft.protocol == BackendProtocol.HTTP) "仅限本机连接" else "验证服务器证书") },
+                    ) { draft.changeTarget { draft.protocol = it } }
+                }
+            }
+            item("host") {
+                BackendField("主机", "controller-host", draft.host, KeyboardType.Uri, enabled,
+                    error = endpoint == null,
+                    hint = when {
+                        endpoint != null -> "域名或 IP 地址，不含协议和端口"
+                        draft.protocol == BackendProtocol.HTTP -> "HTTP 仅限本机，远程连接请选择 HTTPS"
+                        else -> "请输入有效的域名或 IP 地址"
+                    }) { host -> draft.changeTarget { draft.host = host } }
+            }
+            item("port") {
+                BackendField("端口", "controller-port", draft.port, KeyboardType.Number, enabled,
+                    error = port == null,
+                    hint = if (port == null) "请输入 1–65535 的整数端口" else "管理接口端口，不是代理端口",
+                ) { value -> draft.changeTarget { draft.port = value } }
+            }
+            item("secret") {
+                BackendField("密钥", "controller-secret", draft.secret, KeyboardType.Password, enabled,
+                    error = !validSecret, hint = when {
+                        !validSecret -> "不能包含空格、换行或非 ASCII 字符"
+                        draft.keepSecret -> "已加密保存，输入新密钥可替换"
+                        draft.cleared -> "保存后移除密钥"
+                        else -> "未启用鉴权可留空，密钥将加密保存"
+                    },
+                    trailing = if (draft.keepSecret) ({
+                        ActionIcon(R.drawable.ic_close, "移除已保存密钥", enabled = enabled) { draft.cleared = true }
+                    }) else null,
+                ) { draft.secret = it }
+            }
+            item("feedback") {
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val feedback = when {
+                        state.busy -> "正在连接…"
+                        draft.endpointChanged -> "地址已修改，保存后连接"
+                        state.version != null -> "核心版本  ${state.version}"
+                        else -> state.message.ifBlank { "未连接" }
+                    }
+                    Text(feedback, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (draft.changed) TextButton(onClick = cancel, enabled = enabled) { Text("取消") }
+                    else TextButton(onClick = refresh, enabled = enabled) {
+                        Text(if (state.version == null) "重试" else "刷新")
+                    }
+                }
             }
         }
+        val expanded = !scroll.canScrollBackward
+        val label = "保存并连接"
+        val colors = MaterialTheme.colorScheme
+        // Extended FAB has no enabled parameter. Block both touch and accessibility activation.
+        val semantics = if (canSave) Modifier.semantics { contentDescription = label }
+        else Modifier.clearAndSetSemantics {
+            role = Role.Button
+            contentDescription = label
+            disabled()
+        }
+        ExtendedFloatingActionButton(
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("save-backend").then(semantics),
+            expanded = expanded, text = { Text(label) },
+            icon = { if (state.busy) LoadingIndicator(Modifier.size(24.dp)) else Glyph(R.drawable.ic_save) },
+            containerColor = if (canSave) colors.primaryContainer else colors.surfaceContainerHighest,
+            contentColor = if (canSave) colors.onPrimaryContainer else colors.onSurface.copy(alpha = .38f),
+            onClick = {
+                if (canSave && endpoint != null) {
+                    focus.clearFocus()
+                    connect(endpoint, if (draft.keepSecret) null else draft.secret)
+                }
+            },
+        )
     }
 }
 
@@ -145,55 +232,6 @@ internal fun UpdatesPage(state: Dashboard, scroll: LazyListState, upgrade: (Upda
                 enabled = canUpdate) { Text("确认更新") }
         },
         dismissButton = { TextButton(onClick = { confirmation = null }) { Text("取消") } },
-    )
-}
-
-@Composable
-internal fun OverviewSettingsPage(state: Dashboard, actions: DashboardActions, scroll: LazyListState) {
-    // Don't offer edits to placeholder preferences while the current backend's archive is loading.
-    if (state.historyLoading) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
-        return
-    }
-    val history = state.history
-    val canClear = state.canClearHistory
-    var confirming by remember(state.session, state.backend, canClear) { mutableStateOf(false) }
-    LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item("options") {
-            Column {
-                SectionTitle("连接统计")
-                Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
-                    ChoiceRow("统计分组", 0, 5, Dimension.entries, history.dimension, Dimension::label,
-                        supporting = { Text("按来源、目标等汇总连接") }) {
-                        actions.configureHistory(it, history.cleanup)
-                    }
-                    ChoiceRow("排序方式", 1, 5, HistorySort.entries, history.sort, HistorySort::label,
-                        supporting = { Text("按名称、流量或连接数排列") }) {
-                        actions.sortHistory(it, it != HistorySort.NAME)
-                    }
-                    ChoiceRow("排序方向", 2, 5, listOf(false, true), history.descending,
-                        label = { if (it) "降序" else "升序" }, supporting = { Text("升序从小到大，降序相反") }) {
-                        actions.sortHistory(history.sort, it)
-                    }
-                    ChoiceRow("自动清理", 3, 5, Cleanup.entries, history.cleanup, Cleanup::label,
-                        supporting = { Text("定期清除已结束的连接统计") }) {
-                        actions.configureHistory(history.dimension, it)
-                    }
-                    SegmentedRow("清空连接统计", 4, 5, onClick = { confirming = true }, enabled = canClear,
-                        supporting = { Text("保留活动连接，不中断网络") }, trailing = { Glyph(R.drawable.ic_clear) })
-                }
-            }
-        }
-        state.historyError?.let { error -> item("error") { Hint(error) } }
-    }
-    if (confirming) AlertDialog(
-        onDismissRequest = { confirming = false }, title = { Text("清空连接统计？") },
-        text = { Text("清除本机已结束连接的全部分组统计。活动连接仍计入当前数据，不会断开连接。") },
-        confirmButton = {
-            TextButton(onClick = { confirming = false; actions.clearHistory() }, enabled = canClear) { Text("确认清空") }
-        },
-        dismissButton = { TextButton(onClick = { confirming = false }) { Text("取消") } },
     )
 }
 
@@ -260,90 +298,16 @@ internal fun AboutPage(scroll: LazyListState) {
 }
 
 @Composable
-private fun BackendStatus(state: Dashboard, refresh: () -> Unit, refreshEnabled: Boolean) {
-    ListItem(
-        modifier = Modifier.clip(rowShapes(0, 1).shape),
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceBright),
-        leadingContent = { Glyph(R.drawable.ic_link) },
-        headlineContent = { Text(state.backend.address) },
-        supportingContent = {
-            Text(state.version?.let { "核心版本  $it" }
-                ?: state.message.ifBlank { if (state.busy) "正在连接…" else "未连接" })
-        },
-        trailingContent = {
-            if (state.busy) LoadingIndicator(Modifier.size(24.dp))
-            else FilledTonalButton(refresh, enabled = refreshEnabled, shapes = ButtonDefaults.shapes()) {
-                Text(if (state.version == null) "重试" else "刷新")
-            }
-        },
-    )
-}
-
-@Composable
-private fun BackendForm(state: Dashboard, draft: BackendDraft, refresh: () -> Unit,
-                        cancel: () -> Unit, connect: (Backend, String?) -> Unit) {
-    val port = parseControllerPort(draft.port)
-    val endpoint = Backend.parse(draft.type, draft.protocol, draft.host, port ?: DEFAULT_PORT)
-    val validSecret = validControllerSecret(draft.secret)
-    val enabled = !state.busy
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        BackendStatus(state, refresh, refreshEnabled = !draft.changed)
-        Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
-            ChoiceRow("后端类型", 0, 2, BackendType.entries, draft.type, BackendType::label,
-                leading = { Glyph(R.drawable.ic_chip) }, enabled = enabled,
-                supporting = { Text(if (draft.type == BackendType.MIHOMO) "External Controller" else "Clash API") },
-            ) { draft.changeTarget { draft.type = it } }
-            ChoiceRow("协议", 1, 2, BackendProtocol.entries, draft.protocol, { it.name },
-                leading = { Glyph(R.drawable.ic_globe) }, enabled = enabled,
-                supporting = { Text(if (draft.protocol == BackendProtocol.HTTP) "仅限本机连接" else "验证服务器证书") },
-            ) { draft.changeTarget { draft.protocol = it } }
-        }
-        Surface(shape = rowShapes(0, 1).shape, color = MaterialTheme.colorScheme.surfaceBright) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                BackendField("主机", "controller-host", draft.host, KeyboardType.Uri, enabled,
-                    error = endpoint == null,
-                    hint = when {
-                        endpoint != null -> "域名或 IP 地址，不含协议和端口"
-                        draft.protocol == BackendProtocol.HTTP -> "HTTP 仅限本机，远程连接请选择 HTTPS"
-                        else -> "请输入有效的域名或 IP 地址"
-                    }) { host -> draft.changeTarget { draft.host = host } }
-                BackendField("端口", "controller-port", draft.port, KeyboardType.Number, enabled,
-                    error = port == null,
-                    hint = if (port == null) "请输入 1–65535 的整数端口" else "管理接口端口，不是代理端口",
-                ) { value -> draft.changeTarget { draft.port = value } }
-                BackendField("密钥", "controller-secret", draft.secret, KeyboardType.Password, enabled,
-                    error = !validSecret, hint = when {
-                        !validSecret -> "不能包含空格、换行或非 ASCII 字符"
-                        draft.keepSecret -> "已加密保存，输入新密钥可替换"
-                        draft.cleared -> "保存后移除密钥"
-                        else -> "未启用鉴权可留空，密钥将加密保存"
-                    },
-                    trailing = if (draft.keepSecret) ({
-                        ActionIcon(R.drawable.ic_close, "移除已保存密钥", enabled = enabled) { draft.cleared = true }
-                    }) else null,
-                ) { draft.secret = it }
-            }
-        }
-        Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (draft.changed) TextButton(onClick = cancel, enabled = enabled) { Text("取消") }
-            Button(onClick = {
-                if (endpoint != null && port != null) connect(endpoint, if (draft.keepSecret) null else draft.secret)
-            }, enabled = enabled && port != null && endpoint != null && validSecret,
-                shapes = ButtonDefaults.shapes()) { Text("保存并连接") }
-        }
-    }
-}
-
-@Composable
 private fun BackendField(label: String, tag: String, value: String, keyboard: KeyboardType,
                          enabled: Boolean, error: Boolean, hint: String,
                          trailing: (@Composable () -> Unit)? = null, change: (String) -> Unit) {
-    OutlinedTextField(value, change, Modifier.fillMaxWidth().testTag(tag),
-        enabled = enabled, singleLine = true, isError = error, label = { Text(label) },
-        shape = MaterialTheme.shapes.extraSmall, supportingText = { Text(hint) }, trailingIcon = trailing,
-        visualTransformation = if (keyboard == KeyboardType.Password) PasswordVisualTransformation()
-            else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboard),
-    )
+    Surface(shape = rowShapes(0, 1).shape, color = MaterialTheme.colorScheme.surfaceBright) {
+        OutlinedTextField(value, change, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).testTag(tag),
+            enabled = enabled, singleLine = true, isError = error, label = { Text(label) },
+            shape = MaterialTheme.shapes.extraSmall, supportingText = { Text(hint) }, trailingIcon = trailing,
+            visualTransformation = if (keyboard == KeyboardType.Password) PasswordVisualTransformation()
+                else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+        )
+    }
 }

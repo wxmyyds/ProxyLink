@@ -3,6 +3,7 @@
 package io.github.wxmyyds.proxylink
 
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -19,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -30,6 +32,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -108,6 +111,47 @@ internal fun SegmentedRow(
         if (groupTitle != null) groupTitle(title)
         else Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
+}
+
+// Only adjacent collapsed headers share corners. An expanded header is its own section.
+internal fun groupHeaderSections(groups: List<String>, expanded: Set<String>): List<IntRange> = buildList {
+    var start = 0
+    groups.forEachIndexed { index, group ->
+        if (group in expanded) {
+            if (start < index) add(start until index)
+            add(index..index)
+            start = index + 1
+        }
+    }
+    if (start < groups.size) add(start until groups.size)
+}
+
+@Composable
+internal fun ExpandableGroupHeader(
+    name: String, countLabel: String, summary: String, expanded: Boolean,
+    index: Int, count: Int, modifier: Modifier, onClick: () -> Unit,
+    action: (@Composable () -> Unit)? = null,
+) {
+    val angle by animateFloatAsState(if (expanded) -90f else 90f,
+        MaterialTheme.motionScheme.defaultSpatialSpec(), label = "expand")
+    SegmentedRow(
+        name, index, count, onClick,
+        groupTitle = { title ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SectionTitle(title, Modifier.weight(1f, fill = false).alignByBaseline(), inset = 0.dp)
+                Text(countLabel, Modifier.alignByBaseline(), maxLines = 1,
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        modifier = modifier.semantics { stateDescription = if (expanded) "已展开" else "已收起" },
+        supporting = { Text(summary, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                action?.invoke()
+                Glyph(R.drawable.ic_right, modifier = Modifier.rotate(angle))
+            }
+        },
+    )
 }
 
 @Composable

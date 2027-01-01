@@ -38,7 +38,7 @@ class ControllerTest {
             assertNull(parse(host, BackendProtocol.HTTP))
         }
         assertEquals("127.0.0.1", parse("localhost", BackendProtocol.HTTP)!!.host)
-        assertEquals("[::1]:9443", parse("[::1]", BackendProtocol.HTTP)!!.address)
+        assertEquals("http://[::1]:9443/", parse("[::1]", BackendProtocol.HTTP)!!.base.toString())
         assertEquals("https://example.org:9443/", parse("EXAMPLE.org", BackendProtocol.HTTPS)!!.base.toString())
     }
 

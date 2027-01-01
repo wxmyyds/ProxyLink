@@ -11,49 +11,38 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.github.wxmyyds.proxylink.ConnectionField.*
 
 @Composable
-internal fun ConnectionSettings(browser: ConnectionBrowser, data: List<ConnectionRow>, table: Boolean, dismiss: () -> Unit) {
+internal fun ConnectionSettings(browser: ConnectionBrowser, data: List<ConnectionRow>, dismiss: () -> Unit) {
     val options = browser.options
     val update = browser::update
     // Don't change the entries under an open menu as the next snapshot arrives.
     val sources = remember { listOf(null) + (data.map { it.item.source } + listOfNotNull(browser.source))
         .distinct().sortedWith(compareBy({ it.contains(':') }, { it.split('.').joinToString(".") { n -> n.padStart(3, '0') } })) }
     val groupFields = listOf(null) + ConnectionField.entries.filterNot { it.numeric && it != SOURCE_PORT }
-    val useTable = when (options.layout) {
-        ConnectionLayout.AUTO -> table
-        ConnectionLayout.TABLE -> true
-        ConnectionLayout.CARDS -> false
-    }
-    val fields = options.fields(useTable)
-    fun changeFields(next: List<ConnectionField>) {
-        update(if (useTable) options.copy(columns = next) else options.copy(cards = next))
-    }
+    val fields = options.cards
+    fun changeFields(next: List<ConnectionField>) = update(options.copy(cards = next))
     ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         LazyColumn(Modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp), contentPadding = PaddingValues(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(RowGap)) {
             item { SectionTitle("筛选和显示") }
             item {
-                ChoiceRow("来源", 0, 5, sources, browser.source, { it?.ifEmpty { "内部连接" } ?: "全部来源" }) {
+                ChoiceRow("来源", 0, 4, sources, browser.source, { it?.ifEmpty { "内部连接" } ?: "全部来源" }) {
                     browser.source = it
                     browser.scroll.requestScrollToItem(0)
                 }
             }
-            item { ChoiceRow("布局", 1, 5, ConnectionLayout.entries, options.layout, ConnectionLayout::label) {
-                update(options.copy(layout = it))
-            } }
-            item { ChoiceRow("排序字段", 2, 5, ConnectionField.entries, options.sort, ConnectionField::label) {
+            item { ChoiceRow("排序字段", 1, 4, ConnectionField.entries, options.sort, ConnectionField::label) {
                 update(options.sortBy(it))
             } }
-            item { ChoiceRow("排序方向", 3, 5, listOf(false, true), options.descending, { if (it) "降序" else "升序" }) {
+            item { ChoiceRow("排序方向", 2, 4, listOf(false, true), options.descending, { if (it) "降序" else "升序" }) {
                 update(options.copy(descending = it))
             } }
-            item { ChoiceRow("分组", 4, 5, groupFields, options.group, { it?.label ?: "不分组" }) {
+            item { ChoiceRow("分组", 3, 4, groupFields, options.group, { it?.label ?: "不分组" }) {
                 update(options.copy(group = it))
             } }
             item { SectionTitle("搜索", Modifier.padding(top = 12.dp)) }
@@ -69,9 +58,9 @@ internal fun ConnectionSettings(browser: ConnectionBrowser, data: List<Connectio
             if (options.hide) item {
                 OutlinedTextField(options.exclude, { update(options.copy(exclude = it.take(256))) },
                     Modifier.fillMaxWidth(), singleLine = true, label = { Text("排除正则") },
-                    isError = remember(options.exclude) { ConnectionFilter("", null, options, table).invalid })
+                    isError = remember(options.exclude) { ConnectionFilter("", null, options).invalid })
             }
-            item { SectionTitle(if (useTable) "表格列" else "卡片字段", Modifier.padding(top = 12.dp)) }
+            item { SectionTitle("卡片字段", Modifier.padding(top = 12.dp)) }
             item { SwitchRow("紧凑显示", 0, 3, options.compact, true, R.drawable.ic_article, "缩小行间留白") {
                 update(options.copy(compact = it))
             } }
@@ -83,7 +72,7 @@ internal fun ConnectionSettings(browser: ConnectionBrowser, data: List<Connectio
             } }
             item {
                 Row {
-                    TextButton({ changeFields(if (useTable) tableFields else cardFields) }) { Text("恢复默认") }
+                    TextButton({ changeFields(cardFields) }) { Text("恢复默认") }
                     TextButton({ changeFields(listOf(HOST, START, CHAIN, DOWN_RATE)) }) { Text("简洁预设") }
                 }
             }
@@ -107,7 +96,8 @@ internal fun ConnectionSettings(browser: ConnectionBrowser, data: List<Connectio
 
 @Composable
 internal fun ConnectionDetail(row: ConnectionRow, time: Long, state: Dashboard,
-                              clipboard: Clipboard, openGroup: (Group) -> Unit, dismiss: () -> Unit) {
+                              openGroup: (Group) -> Unit, dismiss: () -> Unit) {
+    val clipboard = rememberSensitiveClipboard()
     val tabs = if (row.chains.isEmpty()) listOf("详情", "数据") else listOf("详情", "数据", "代理链")
     var tab by remember(row.id, tabs.size) { mutableIntStateOf(0) }
     val path = row.chains.asReversed()

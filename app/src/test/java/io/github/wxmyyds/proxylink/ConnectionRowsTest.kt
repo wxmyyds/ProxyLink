@@ -143,7 +143,7 @@ class ConnectionRowsTest {
             {"id":"c","metadata":{"host":"empty.example.org"}}""")).active
         val defaults = ConnectionOptions()
         fun filter(query: String, options: ConnectionOptions = defaults, source: String? = null) =
-            ConnectionFilter(query, source, options, table = false)
+            ConnectionFilter(query, source, options)
         fun ConnectionFilter.ids() = rows(active, 1).map { it.id }
         assertEquals(listOf("a"), filter("API reader").ids())
         assertTrue(filter("reader", defaults.copy(searchAll = false)).ids().isEmpty())

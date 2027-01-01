@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.dp
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
@@ -283,8 +284,11 @@ class DashboardUiTest {
         compose.onNodeWithTag("page-title").assertIsDisplayed()
         val toolbar = hasAnyAncestor(hasTestTag("page-title"))
         val stream = name.startsWith("connections") || name.startsWith("logs")
-        val expected = (if (detail) 1 else 0) + (if (stream) 3 else 0)
+        val home = name.startsWith("overview")
+        val expected = (if (detail) 1 else 0) + when { stream -> 3; home -> 1; else -> 0 }
         compose.onAllNodes(hasClickAction() and toolbar).assertCountEquals(expected)
+        if (home) compose.onNode(hasContentDescription("概览设置") and toolbar).assertIsDisplayed()
+            .assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
         if (stream) {
             val title = if (detail) "日志" else "连接"
             val pause = if (detail) "暂停日志" else "暂停显示连接"
@@ -303,11 +307,12 @@ class DashboardUiTest {
         return captureWindow(name)
     }
 
-    private fun captureWindow(name: String): Bitmap {
+    private fun captureWindow(name: String, sheet: Boolean = false): Bitmap {
         // Draw the laid-out test window directly: PixelCopy waits for a hardware frame
         // that the headless Robolectric runner may never present.
         val image = compose.runOnIdle {
-            val view = compose.activity.window.decorView
+            val view = if (sheet) checkNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog().window).decorView
+                else compose.activity.window.decorView
             Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also {
                 view.draw(Canvas(it))
             }
@@ -535,9 +540,14 @@ class DashboardUiTest {
         preview("settings")
         val settings = compose.onNodeWithTag("settings")
         compose.onNodeWithText("后端").assertIsEnabled().performClick()
-        compose.onNodeWithText("127.0.0.1:9090").assertIsDisplayed()
-        compose.onNodeWithText("核心版本  v1.0.0").assertIsDisplayed()
+        compose.onNodeWithText("127.0.0.1:9090").assertDoesNotExist()
+        val fields = listOf("host", "port", "secret").map {
+            compose.onNodeWithTag("controller-$it").assertIsDisplayed().getUnclippedBoundsInRoot()
+        }
+        for ((above, below) in fields.zipWithNext()) assertTrue(above.bottom < below.top)
         preview("settings-backend", detail = true)
+        compose.onNodeWithTag("connection").performScrollToIndex(4)
+        compose.onNodeWithText("核心版本  v1.0.0").assertIsDisplayed()
         compose.onNodeWithText("刷新").assertIsEnabled().performClick()
         assertEquals(1, actions.refreshes)
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
@@ -587,7 +597,7 @@ class DashboardUiTest {
     @Test fun settingsGroupCoreGeneralAndOtherWithOfflineClientInfo() {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(Dashboard(), actions) } }
         compose.onNodeWithText("设置").performClick()
-        val labels = listOf("核心", "后端", "订阅", "在线更新", "通用", "主题设置", "概览", "日志", "其他", "关于")
+        val labels = listOf("核心", "后端", "订阅", "在线更新", "通用", "主题设置", "日志", "其他", "关于")
         val rows = labels.map { label ->
             compose.onNode(hasText(label) and hasAnyAncestor(hasTestTag("settings")))
                 .assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -626,17 +636,24 @@ class DashboardUiTest {
         preview("settings-compact")
         settings.performScrollToIndex(1)
         compose.onNodeWithText("日志").assertIsNotEnabled()
-        compose.onNode(hasText("概览") and hasAnyAncestor(hasTestTag("settings"))).assertIsNotEnabled()
+        compose.onNode(hasText("概览") and hasAnyAncestor(hasTestTag("settings"))).assertDoesNotExist()
         settings.performScrollToIndex(0)
         compose.onNodeWithText("后端").assertIsEnabled().performClick()
         compose.onNodeWithText("订阅").assertDoesNotExist()
+        val form = compose.onNodeWithTag("connection")
+        val save = compose.onNodeWithContentDescription("保存并连接")
+        val expanded = save.assertIsDisplayed().getUnclippedBoundsInRoot()
+        form.performScrollToIndex(4)
+        val compact = save.assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(compact.right - compact.left < expanded.right - expanded.left)
+        assertTrue(compose.onNodeWithText("重试").getUnclippedBoundsInRoot().bottom <= compact.top)
         compose.onNodeWithText("重试").assertIsEnabled().performClick()
         assertEquals(1, actions.refreshes)
         compose.onNodeWithTag("controller-port").performTextReplacement("9092")
         compose.onNodeWithTag("controller-secret").performTextInput("a b")
         compose.onNode(isDialog()).assertDoesNotExist()
-        compose.onNodeWithText("保存并连接").assertIsNotEnabled()
-        compose.onNodeWithText("重试").assertIsNotEnabled()
+        save.assertIsNotEnabled()
+        compose.onNodeWithText("重试").assertDoesNotExist()
         backGesture()
         compose.onNodeWithTag("background-route").assertDoesNotExist()
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.dispatchOnBackCancelled() }
@@ -647,14 +664,21 @@ class DashboardUiTest {
         assertNull(actions.connectedPort)
         compose.runOnIdle { data.value = sample }
         compose.onNodeWithTag("connection").assertIsDisplayed()
+        form.performScrollToIndex(4)
         compose.onNodeWithText("刷新").assertIsEnabled()
+        captureWindow("settings-backend-scrolled")
+        form.performScrollToIndex(0)
+        val restored = save.getUnclippedBoundsInRoot()
+        assertEquals(expanded.right - expanded.left, restored.right - restored.left)
         preview("settings-backend-compact", detail = true)
         compose.onNodeWithTag("controller-port").performTextReplacement("9093")
-        compose.onNodeWithText("保存并连接").performScrollTo().performClick()
+        save.performClick()
         assertEquals(9093, actions.connectedPort)
         assertFalse(actions.usedKey)
         compose.runOnIdle { data.value = Dashboard(session = 1, backend = Backend(port = 9093), message = "连接失败") }
-        compose.onNodeWithText("127.0.0.1:9093").performScrollTo().assertIsDisplayed()
+        form.performScrollToIndex(4)
+        compose.onNodeWithTag("controller-port").assert(hasText("9093"))
+        compose.onNodeWithText("127.0.0.1:9093").assertDoesNotExist()
         compose.onNodeWithText("连接失败").assertIsDisplayed()
         compose.onNodeWithText("重试").assertIsEnabled()
         compose.onNodeWithText("取消").assertDoesNotExist()
@@ -670,9 +694,9 @@ class DashboardUiTest {
         compose.setContent { ProxyLinkTheme(dark) { DashboardScreen(data.value, actions) } }
         compose.onNodeWithText("设置").performClick()
         compose.onNodeWithText("后端").performClick()
-        val submit = compose.onNodeWithText("保存并连接")
+        val submit = compose.onNodeWithContentDescription("保存并连接")
         val clear = compose.onNodeWithContentDescription("移除已保存密钥")
-        submit.performScrollTo().performClick()
+        submit.performClick()
         assertTrue(actions.keptKey)
         clear.performClick()
         submit.performClick()
@@ -694,12 +718,14 @@ class DashboardUiTest {
         compose.onNode(isPopup()).assertDoesNotExist()
         compose.onNodeWithTag("controller-secret").performTextInput("temporary")
         compose.onNodeWithTag("controller-port").performTextReplacement("443")
-        submit.performScrollTo().performClick()
+        submit.performClick()
         val endpoint = Backend(BackendType.SING_BOX, BackendProtocol.HTTPS, "example.invalid", 443)
         assertEquals(endpoint, actions.connectedBackend)
         assertFalse(actions.usedKey || actions.keptKey)
         compose.runOnIdle { data.value = sample.copy(session = 2, backend = endpoint) }
-        compose.onNodeWithText("example.invalid:443").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("example.invalid:443").assertDoesNotExist()
+        compose.onNodeWithTag("controller-host").assert(hasText("example.invalid"))
+        compose.onNodeWithTag("controller-port").assert(hasText("443"))
         preview("settings-backend-dark", detail = true)
         compose.onNodeWithContentDescription("返回").performClick()
         compose.onNodeWithText("在线更新").performClick()
@@ -907,12 +933,8 @@ class DashboardUiTest {
         compose.onNodeWithText("示例订阅").assertIsDisplayed()
         compose.onNodeWithContentDescription("返回").performClick()
         preview("settings-wide-dark")
-        openOverviewSettings()
-        compose.onNodeWithText("连接统计").assertIsDisplayed()
-        compose.onNodeWithText("自动清理").assertIsDisplayed()
-        compose.onNodeWithText("订阅").assertDoesNotExist()
+        compose.onNode(hasText("概览") and hasAnyAncestor(hasTestTag("settings"))).assertDoesNotExist()
         assertNull(actions.feed)
-        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithText("日志").assertIsDisplayed().performClick()
         compose.onNodeWithText("概览").assertDoesNotExist()
         compose.onNodeWithText("示例线路暂不可用").assertIsDisplayed()
@@ -983,12 +1005,12 @@ class DashboardUiTest {
         }
     }
 
-    @Test fun expandedProxyHeadersBreakTheListOnBothSides() {
-        val groups = sample.groups
-        assertEquals(listOf(0..3), proxyHeaderSections(groups, emptySet()))
-        assertEquals(listOf(0..0, 1..1, 2..3), proxyHeaderSections(groups, setOf("影音")))
-        assertEquals(listOf(0..2, 3..3), proxyHeaderSections(groups, setOf("自动优选")))
-        assertEquals(listOf(0..0, 1..1, 2..2, 3..3), proxyHeaderSections(groups, setOf("影音", "工作")))
+    @Test fun expandedGroupHeadersBreakTheListOnBothSides() {
+        val groups = sample.groups.map { it.name }
+        assertEquals(listOf(0..3), groupHeaderSections(groups, emptySet()))
+        assertEquals(listOf(0..0, 1..1, 2..3), groupHeaderSections(groups, setOf("影音")))
+        assertEquals(listOf(0..2, 3..3), groupHeaderSections(groups, setOf("自动优选")))
+        assertEquals(listOf(0..0, 1..1, 2..2, 3..3), groupHeaderSections(groups, setOf("影音", "工作")))
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample, actions) } }
         compose.onNode(hasText("代理") and hasClickAction()).performClick()
         val middle = compose.onNodeWithText("影音")
@@ -1053,11 +1075,13 @@ class DashboardUiTest {
 
     private fun selectStreamFilter(current: String, next: String) {
         val button = compose.onNodeWithTag("stream-filter")
-        button.assert(hasText(current)).performClick()
-        compose.onNode(hasText(current) and isSelected()).assertIsDisplayed()
-        compose.onNodeWithText(next).performClick()
+        button.assert(hasText(current)).assertValueEquals("已收起").assertTouchHeightIsEqualTo(48.dp).performClick()
+        button.assertValueEquals("已展开")
+        compose.onNode(hasText(current) and isSelected() and hasAnyAncestor(isPopup())).assertIsDisplayed()
+        compose.onNode(hasText(next) and hasAnyAncestor(isPopup())).performClick()
         compose.onNode(isPopup()).assertDoesNotExist()
-        button.assert(hasText(next))
+        button.assert(hasText(next)).assertValueEquals("已收起")
+        if (next == "全部") button.assertIsNotSelected() else button.assertIsSelected()
     }
 
     private fun connectionSample(): ConnectionSnapshot {
@@ -1104,6 +1128,24 @@ class DashboardUiTest {
         assertNull(actions.feed)
     }
 
+    @Test fun connectionGroupsUseTheSameExpandableHeadersAsProxies() {
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample.copy(connections = connectionSample()), actions) } }
+        compose.onNodeWithText("连接").performClick()
+        compose.onNodeWithContentDescription("更多连接操作").performClick()
+        compose.onNodeWithText("筛选和显示").performClick()
+        compose.onNodeWithText("布局").assertDoesNotExist()
+        compose.onNodeWithText("分组").performClick()
+        compose.onNode(hasText("来源 IP") and hasAnyAncestor(isPopup())).performClick()
+        dismissSheet()
+        val header = compose.onNode(hasText("192.0.2.1") and hasText("来源 IP"))
+        header.assertValueEquals("已收起").performClick()
+        header.assertValueEquals("已展开")
+        compose.onNodeWithText("api.example.org:443").assertIsDisplayed()
+        captureWindow("connections-grouped")
+        header.performClick().assertValueEquals("已收起")
+        compose.onNodeWithText("api.example.org:443").assertDoesNotExist()
+    }
+
     @Test fun closedConnectionsNeverEnableTheBatchAction() {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample.copy(connections = connectionSample()), actions) } }
         compose.onNodeWithText("连接").performClick()
@@ -1132,11 +1174,11 @@ class DashboardUiTest {
     }
 
     @Test @Config(qualifiers = "zh-rCN-w960dp-h800dp-land-mdpi")
-    fun wideConnectionTableSupportsOrderingAndDetail() {
+    fun wideConnectionsUseTheSameCardsAndDetail() {
         compose.setContent { ProxyLinkTheme(dark) { DashboardScreen(sample.copy(connections = connectionSample()), actions) } }
         compose.onNodeWithText("连接").performClick()
-        compose.onNodeWithText("主机 ↑").performClick()
-        compose.onNodeWithText("主机 ↓").assertIsDisplayed()
+        compose.onNodeWithText("主机 ↑").assertDoesNotExist()
+        compose.onNodeWithContentDescription("断开 api.example.org:443").assertIsDisplayed()
         preview("connections-wide-dark")
         compose.onNodeWithText("api.example.org:443").performClick()
         compose.onNodeWithText("连接 ID").assertIsDisplayed()
@@ -1208,12 +1250,17 @@ class DashboardUiTest {
     }
 
     private fun openOverviewSettings() {
-        compose.onNodeWithTag("settings").performScrollToIndex(1)
-        compose.onNode(hasText("概览") and hasAnyAncestor(hasTestTag("settings")))
-            .performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithContentDescription("概览设置").assertIsDisplayed().assertIsEnabled().performClick()
+        compose.onNodeWithTag("overview-settings").assertIsDisplayed()
     }
 
-    @Test fun overviewShowsReadOnlyHistoryAndFollowsTheOrderChosenInSettings() {
+    private fun dismissSheet() {
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss))
+            .performSemanticsAction(SemanticsActions.Dismiss)
+        compose.waitForIdle()
+    }
+
+    @Test fun overviewShowsReadOnlyHistoryAndFollowsTheOrderChosenInSheet() {
         compose.setContent { ProxyLinkTheme(light) {
             val (sort, descending) = actions.sorting.value
             DashboardScreen(sample.copy(history = sample.history.copy(sort = sort, descending = descending)), actions)
@@ -1237,7 +1284,6 @@ class DashboardUiTest {
         compose.onNodeWithContentDescription("排序方式").assertDoesNotExist()
         compose.onNodeWithContentDescription("切换为升序").assertDoesNotExist()
         preview("overview-history")
-        compose.onNodeWithText("设置").performClick()
         openOverviewSettings()
         compose.onNodeWithText("排序方式").performClick()
         compose.onNode(hasText("下载") and isSelected()).assertIsDisplayed()
@@ -1248,21 +1294,20 @@ class DashboardUiTest {
         compose.waitForIdle()
         assertEquals(HistorySort.UPLOAD to false, actions.sorting.value)
         assertEquals(0, actions.clearCount)
-        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        compose.onNode(hasText("概览") and hasClickAction() and !hasAnyAncestor(hasTestTag("settings"))).performClick()
+        dismissSheet()
+        compose.onNodeWithTag("overview-settings").assertDoesNotExist()
         compose.onNodeWithTag("overview").performScrollToIndex(2)
         assertTrue(second.getUnclippedBoundsInRoot().top < first.getUnclippedBoundsInRoot().top)
     }
 
-    @Test fun settingsCanRecoverUnreadableHistoryButCannotClearAnEmptyArchive() {
+    @Test fun overviewSheetCanRecoverUnreadableHistoryButCannotClearAnEmptyArchive() {
         val data = mutableStateOf(sample.copy(history = HistoryView()))
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
-        compose.onNodeWithText("设置").performClick()
         openOverviewSettings()
         val clear = compose.onNodeWithText("清空连接统计")
         clear.assertIsNotEnabled()
         compose.runOnIdle { data.value = data.value.copy(historyUnreadable = true, historyError = "历史读取失败") }
-        compose.onNodeWithText("历史读取失败").assertIsDisplayed()
+        compose.onNode(hasText("历史读取失败") and hasAnyAncestor(hasTestTag("overview-settings"))).assertIsDisplayed()
         clear.assertIsEnabled().performClick()
         compose.onNodeWithText("确认清空").performClick()
         compose.waitForIdle()
@@ -1289,18 +1334,14 @@ class DashboardUiTest {
     @Test fun overviewSettingsConfigureGroupingAndCleanupAndRequireConfirmationToClear() {
         val data = mutableStateOf(sample)
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
-        compose.onNodeWithText("设置").performClick()
         openOverviewSettings()
-        compose.onNodeWithText("连接统计").assertIsDisplayed()
-        compose.onNodeWithText("来源 IP · 2 项").assertDoesNotExist()
-        compose.onNodeWithText("总流量").assertDoesNotExist()
-        compose.onNodeWithText("192.0.2.7").assertDoesNotExist()
+        val inSheet = hasAnyAncestor(hasTestTag("overview-settings"))
+        compose.onNode(hasText("连接统计") and inSheet).assertIsDisplayed()
+        compose.onNode(hasText("来源 IP · 2 项") and inSheet).assertDoesNotExist()
         compose.onNodeWithText("清空连接统计").assertIsEnabled()
-        compose.onNodeWithText("订阅").assertDoesNotExist()
-        compose.onNodeWithText("延迟").assertDoesNotExist()
-        assertNull(actions.feed)
+        assertEquals(Feed.OVERVIEW, actions.feed)
         assertTrue(actions.tracking)
-        preview("settings-overview", detail = true)
+        captureWindow("overview-settings", sheet = true)
         compose.onNodeWithText("清空连接统计").performClick()
         compose.onNodeWithText("取消").performClick()
         assertEquals(0, actions.clearCount)
@@ -1323,13 +1364,10 @@ class DashboardUiTest {
         assertEquals(Cleanup.QUARTER, actions.cleanup)
         assertEquals(Dimension.GROUP, actions.dimension)
         assertEquals(1, actions.clearCount)
-        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        compose.onNodeWithTag("settings").assertIsDisplayed()
-        compose.onNode(hasText("概览") and hasAnyAncestor(hasTestTag("settings"))).assertIsDisplayed()
-        compose.onNodeWithText("日志").assertIsDisplayed()
-        assertEquals(listOf(true, false), actions.networkLifecycle)
-        assertNull(actions.feed)
-        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        dismissSheet()
+        compose.onNodeWithTag("overview-settings").assertDoesNotExist()
+        assertEquals(listOf(true), actions.networkLifecycle)
+        assertEquals(Feed.OVERVIEW, actions.feed)
         compose.onNodeWithTag("overview").performScrollToIndex(2)
         compose.onNodeWithText("策略组 · 1 项").assertIsDisplayed()
         compose.onNodeWithText("65 次连接").assertIsDisplayed()
@@ -1742,26 +1780,28 @@ class DashboardUiTest {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(Dashboard(), actions) } }
         val port = compose.onNodeWithTag("controller-port")
         val field = compose.onNodeWithTag("controller-secret")
-        compose.onNodeWithText("127.0.0.1:9090").assertIsDisplayed()
+        compose.onNodeWithText("127.0.0.1:9090").assertDoesNotExist()
+        val save = compose.onNodeWithContentDescription("保存并连接")
         port.performTextReplacement("65536")
         compose.onNodeWithText("请输入 1–65535", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("保存并连接").assertIsNotEnabled()
+        save.assertIsNotEnabled()
         port.performTextReplacement("9091")
         val hint = compose.onNodeWithText("未启用鉴权", substring = true)
         hint.assertIsDisplayed()
         field.performTextInput("a b")
         hint.assertDoesNotExist()
         compose.onNodeWithText("不能包含空格", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("保存并连接").assertIsNotEnabled()
+        save.assertIsNotEnabled()
         field.performTextClearance()
         hint.assertIsDisplayed()
-        compose.onNodeWithText("保存并连接").assertIsEnabled()
+        save.assertIsEnabled()
+        compose.onNodeWithTag("connection").performScrollToIndex(5)
         compose.onNodeWithText("取消").performClick()
         assertNull(actions.connectedPort)
         port.assert(hasText("9090"))
         port.performTextReplacement("9092")
         field.performTextInput("test-only")
-        compose.onNodeWithText("保存并连接").performScrollTo().performClick()
+        save.performClick()
         compose.waitForIdle()
         assertEquals(9092, actions.connectedPort)
         assertTrue(actions.usedKey)

@@ -75,6 +75,58 @@ internal fun Overview(state: Dashboard, scroll: LazyListState, actions: Dashboar
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun OverviewSettingsAction(state: Dashboard, actions: DashboardActions, active: Boolean) {
+    var open by remember(active, state.session, state.backend) { mutableStateOf(false) }
+    val ready = active && !state.historyLoading
+    ActionIcon(R.drawable.ic_tune, "概览设置", enabled = ready) { open = true }
+    if (!open || !ready) return
+
+    val history = state.history
+    val canClear = state.canClearHistory
+    var confirming by remember(canClear) { mutableStateOf(false) }
+    ModalBottomSheet(onDismissRequest = { open = false },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().testTag("overview-settings").verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+            SectionTitle("连接统计")
+            Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
+                ChoiceRow("统计分组", 0, 5, Dimension.entries, history.dimension, Dimension::label,
+                    supporting = { Text("按来源、目标等汇总连接") }) {
+                    actions.configureHistory(it, history.cleanup)
+                }
+                ChoiceRow("排序方式", 1, 5, HistorySort.entries, history.sort, HistorySort::label,
+                    supporting = { Text("按名称、流量或连接数排列") }) {
+                    actions.sortHistory(it, it != HistorySort.NAME)
+                }
+                ChoiceRow("排序方向", 2, 5, listOf(false, true), history.descending,
+                    label = { if (it) "降序" else "升序" }, supporting = { Text("升序从小到大，降序相反") }) {
+                    actions.sortHistory(history.sort, it)
+                }
+                ChoiceRow("自动清理", 3, 5, Cleanup.entries, history.cleanup, Cleanup::label,
+                    supporting = { Text("定期清除已结束的连接统计") }) {
+                    actions.configureHistory(history.dimension, it)
+                }
+                SegmentedRow("清空连接统计", 4, 5, onClick = { confirming = true }, enabled = canClear,
+                    supporting = { Text("保留活动连接，不中断网络") }, trailing = { Glyph(R.drawable.ic_clear) })
+            }
+            state.historyError?.let { error ->
+                Spacer(Modifier.height(8.dp))
+                Hint(error)
+            }
+        }
+    }
+    if (confirming) AlertDialog(
+        onDismissRequest = { confirming = false }, title = { Text("清空连接统计？") },
+        text = { Text("清除本机已结束连接的全部分组统计。活动连接仍计入当前数据，不会断开连接。") },
+        confirmButton = {
+            TextButton(onClick = { confirming = false; actions.clearHistory() }, enabled = canClear) { Text("确认清空") }
+        },
+        dismissButton = { TextButton(onClick = { confirming = false }) { Text("取消") } },
+    )
+}
+
 @Composable
 internal fun OverviewSection(
     title: String, trailing: (@Composable () -> Unit)? = null,

@@ -155,7 +155,6 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                             }
                             SettingsDetail.UPDATES -> Detail { UpdatesPage(state, scroll, actions::upgrade) }
                             SettingsDetail.THEME -> Detail { ThemeSettingsPage(state.appearance, scroll, actions::setAppearance) }
-                            SettingsDetail.OVERVIEW -> Detail { OverviewSettingsPage(state, actions, scroll) }
                             SettingsDetail.LOGS -> CompositionLocalProvider(LocalMessages provides messages) {
                                 key(state.session) {
                                     LogsPage(state, actions, scroll, bar, body, shown == detail, paused) { paused = !paused }
@@ -175,7 +174,11 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                                         navigate(Page.PROXIES)
                                     }
                                 }
-                            } else PageLayout(title, barStates[index], maxPageWidth) {
+                            } else PageLayout(title, barStates[index], maxPageWidth, actions = {
+                                if (current == Page.HOME && state.version != null) {
+                                    OverviewSettingsAction(state, actions, active = page == current && detail == null)
+                                }
+                            }) {
                                 when {
                                     current == Page.SETTINGS -> SettingsPage(state, settingsScroll) {
                                         if (page == Page.SETTINGS && detail == null) selectedDetail = it
