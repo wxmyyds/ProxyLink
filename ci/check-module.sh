@@ -3,6 +3,7 @@ set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true ]]
 for script in module/*.sh ci/version.sh; do dash -n "$script"; done
 node --check module/webroot/app.js
+node ci/check-webui.mjs
 grep -Fx 'id=proxylink' module/module.prop
 grep -Fx 'external-controller: 127.0.0.1:9090' module/config.yaml
 if grep -q '^secret:' module/config.yaml; then exit 1; fi
@@ -63,6 +64,10 @@ control stop
 touch "$mod/disable"
 expect_fail 'disabled' start
 rm "$mod/disable"
+mv "$mod/config.yaml" "$mod/template"
+expect_fail 'Cannot deploy configuration' start
+[[ ! -e $data/config.yaml && -z $(find "$data" -name '.config.*' -print -quit) ]]
+mv "$mod/template" "$mod/config.yaml"
 expect_fail 'conflicting service' start
 [[ $(stat -c %a "$data") == 700 && $(stat -c %a "$data/config.yaml") == 600 ]]
 grep -Eq '^secret: "[a-f0-9]{32}"$' "$data/config.yaml"
@@ -105,6 +110,45 @@ expect_fail 'Config validation failed' start
 [[ $(wc -l < "$root/requests") == 6 ]]
 grep -Fx 'custom config' "$data/config.yaml"
 grep -Fx 'exit 44' "$data/bin/mihomo"
+# Validation can block: recheck disabled, removal and conflict markers before launch.
+cat > "$data/bin/mihomo" <<'SH'
+#!/bin/sh
+[ "$1" = -t ] || exit 43
+case "$MODE" in
+    disable|remove) touch "$FIXTURE_DIR/module/$MODE" ;;
+    conflict) rm "$FIXTURE_DIR/adb/modules/other-service/disable" ;;
+esac
+SH
+for marker in disable remove; do
+    MODE=$marker expect_fail 'disabled' start
+    rm "$mod/$marker"
+done
+MODE=conflict expect_fail 'conflicting service' start
+touch "$other/disable"
+# A fake child publishes only synthetic /proc entries. Intercept kill in the test copy;
+# no test signal may reach a process even if a PID is stale or recycled.
+cat > "$root/adb/ksu/bin/busybox" <<'SH'
+#!/bin/sh
+set -eu
+[ "$1" = setuidgid ] && [ "$2" = root:3004 ] || exit 2
+proc=$FIXTURE_DIR/proc/$$
+mkdir -p "$proc"
+printf '%s\0' "$3" "$4" "$5" > "$proc/cmdline"
+echo "$$" > "$FIXTURE_DIR/child"
+ln -s "$3" "$proc/exe"
+SH
+cat > "$root/mock-signal" <<'SH'
+kill() {
+    [ "$1" = -TERM ] && [ "$2" = "$(cat "$FIXTURE_DIR/child")" ] || return 1
+    echo "$2" >> "$FIXTURE_DIR/stopped"
+    rm "$FIXTURE_DIR/proc/$2/exe"
+}
+SH
+sed -i '1a. "$FIXTURE_DIR/mock-signal"' "$mod/control.sh"
+mkdir "$data/mihomo.pid"
+MODE=valid expect_fail 'startup rolled back' start
+cmp "$root/child" "$root/stopped"
+rmdir "$data/mihomo.pid"
 # Check both executable and exact arguments in a synthetic proc tree.
 echo $$ > "$data/mihomo.pid"
 mkdir -p "$root/proc/$$"
