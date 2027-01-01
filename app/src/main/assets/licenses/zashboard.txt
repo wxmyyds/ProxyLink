@@ -1,10 +1,13 @@
 zashboard v3.30.0 — MIT License
 https://github.com/Zephyruso/zashboard/tree/bf4f00bb8d905f8a78f627af7cf84457c4db53c4
 
-Adapted for ProxyLink's native Android overview: src/assembly/{connections,overview}.ts,
+Adapted for ProxyLink's native Android connections and overview:
+src/views/ConnectionsPage.vue, src/components/connections/, src/store/connections.ts,
+src/helper/search.ts, src/assembly/{connections,overview}.ts,
 src/assembly/driver/clash.ts, src/store/conn-history.ts, src/components/overview/
 (ChartsCard, ProviderTrafficOverview, ConnectionHistory,
 ConnectionStatus, LatencyChart and IPCheck), src/api/{geoip,latency}.ts.
+Provider card reference for the subscriptions page: src/components/proxies/ProxyProvider.vue.
 
 Copyright 2024 Zephyruso
 

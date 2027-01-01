@@ -1,0 +1,147 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
+package io.github.wxmyyds.proxylink
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import io.github.wxmyyds.proxylink.ConnectionField.*
+
+@Composable
+internal fun ConnectionSettings(browser: ConnectionBrowser, data: List<ConnectionRow>, dismiss: () -> Unit) {
+    val options = browser.options
+    val update = browser::update
+    // Don't change the entries under an open menu as the next snapshot arrives.
+    val sources = remember { listOf(null) + (data.map { it.item.source } + listOfNotNull(browser.source))
+        .distinct().sortedWith(compareBy({ it.contains(':') }, { it.split('.').joinToString(".") { n -> n.padStart(3, '0') } })) }
+    val groupFields = listOf(null) + ConnectionField.entries.filterNot { it.numeric && it != SOURCE_PORT }
+    val fields = options.cards
+    fun changeFields(next: List<ConnectionField>) = update(options.copy(cards = next))
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        LazyColumn(Modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp), contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(RowGap)) {
+            item { SectionTitle("筛选和显示") }
+            item {
+                ChoiceRow("来源", 0, 4, sources, browser.source, { it?.ifEmpty { "内部连接" } ?: "全部来源" }) {
+                    browser.source = it
+                    browser.scroll.requestScrollToItem(0)
+                }
+            }
+            item { ChoiceRow("排序字段", 1, 4, ConnectionField.entries, options.sort, ConnectionField::label) {
+                update(options.sortBy(it))
+            } }
+            item { ChoiceRow("排序方向", 2, 4, listOf(false, true), options.descending, { if (it) "降序" else "升序" }) {
+                update(options.copy(descending = it))
+            } }
+            item { ChoiceRow("分组", 3, 4, groupFields, options.group, { it?.label ?: "不分组" }) {
+                update(options.copy(group = it))
+            } }
+            item { SectionTitle("搜索", Modifier.padding(top = 12.dp)) }
+            item { SwitchRow("搜索全部字段", 0, 3, options.searchAll, true, R.drawable.ic_search, "包含未展示的字段") {
+                update(options.copy(searchAll = it))
+            } }
+            item { SwitchRow("正则搜索", 1, 3, options.regex, true, R.drawable.ic_filter, "空格分词，所有词都要匹配") {
+                update(options.copy(regex = it))
+            } }
+            item { SwitchRow("快速隐藏", 2, 3, options.hide, true, R.drawable.ic_close, "排除匹配正则的连接") {
+                update(options.copy(hide = it))
+            } }
+            if (options.hide) item {
+                OutlinedTextField(options.exclude, { update(options.copy(exclude = it.take(256))) },
+                    Modifier.fillMaxWidth(), singleLine = true, label = { Text("排除正则") },
+                    isError = remember(options.exclude) { ConnectionFilter("", null, options).invalid })
+            }
+            item { SectionTitle("卡片字段", Modifier.padding(top = 12.dp)) }
+            item { SwitchRow("完整代理链", 0, 2, options.fullChain, true, R.drawable.ic_link, "显示所有中间节点") {
+                update(options.copy(fullChain = it))
+            } }
+            item { SwitchRow("反向显示", 1, 2, options.reverse, true, R.drawable.ic_proxy, "从策略组到出站节点") {
+                update(options.copy(reverse = it))
+            } }
+            item {
+                Row {
+                    TextButton({ changeFields(cardFields) }) { Text("恢复默认") }
+                    TextButton({ changeFields(listOf(HOST, START, CHAIN, DOWN_RATE)) }) { Text("简洁预设") }
+                }
+            }
+            itemsIndexed(fields + ConnectionField.entries.filterNot { it in fields }, key = { _, it -> it.name }) { i, field ->
+                val shown = i < fields.size
+                SegmentedRow(field.label, i, ConnectionField.entries.size, onClick = {
+                    if (!shown) changeFields(fields + field) else if (fields.size > 1) changeFields(fields - field)
+                }, enabled = !shown || fields.size > 1,
+                    leading = { Checkbox(shown, onCheckedChange = null) },
+                    trailing = if (shown) ({
+                        Row {
+                            fun move(to: Int) = changeFields(fields.toMutableList().apply { add(to, removeAt(i)) })
+                            ActionIcon(R.drawable.ic_up, "上移${field.label}", enabled = i > 0) { move(i - 1) }
+                            ActionIcon(R.drawable.ic_down, "下移${field.label}", enabled = i < fields.lastIndex) { move(i + 1) }
+                        }
+                    }) else null)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ConnectionDetail(row: ConnectionRow, time: Long, state: Dashboard, reverse: Boolean,
+                              openGroup: (Group) -> Unit, dismiss: () -> Unit) {
+    val clipboard = rememberSensitiveClipboard()
+    val tabs = if (row.chains.isEmpty()) listOf("详情", "数据") else listOf("详情", "数据", "代理链")
+    var tab by remember(row.id, tabs.size) { mutableIntStateOf(0) }
+    val groups = row.orderedChain(reverse).mapNotNull { name -> state.groups.find { it.name == name } }
+    var groupName by remember(row.target, reverse) { mutableStateOf<String?>(null) }
+    val group = groups.find { it.name == groupName } ?: groups.firstOrNull()
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            ConnectedOptions(tabs, tab) { tab = it }
+            CompositionLocalProvider(LocalClipboard provides clipboard) {
+                key(tab, groupName) {
+                    LazyColumn(Modifier.testTag("connection-detail"), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(RowGap)) {
+                        when (tab) {
+                            0 -> {
+                                val values = listOf("连接 ID" to row.id) + ConnectionField.entries.map {
+                                    (if (it == START) "持续时间" else it.label) to row.value(it, time, reverse)
+                                }.filter { it.second != "—" }
+                                itemsIndexed(values) { i, (label, text) ->
+                                    Surface(shape = rowShapes(i, values.size).shape, color = MaterialTheme.colorScheme.surfaceBright) {
+                                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                                            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                            SelectionContainer { Text(text) }
+                                        }
+                                    }
+                                }
+                            }
+                            1 -> item {
+                                Hint("仅展示部分字段，仍含访问记录，请谨慎分享")
+                                SelectionContainer { Text(row.json(), Modifier.padding(vertical = 12.dp),
+                                    style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
+                            }
+                            else -> {
+                                item { Text(row.value(CHAIN, time, reverse), Modifier.padding(12.dp)) }
+                                if (group != null) {
+                                    item { ChoiceRow("策略组", 0, 1, groups.map { it.name }, group.name, { it }) { groupName = it } }
+                                    item {
+                                        TextButton(onClick = { dismiss(); openGroup(group) }) {
+                                            Text("在代理页查看策略组")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

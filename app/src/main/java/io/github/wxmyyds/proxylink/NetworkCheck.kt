@@ -2,6 +2,7 @@ package io.github.wxmyyds.proxylink
 
 import java.io.IOException
 import java.net.Proxy
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
@@ -52,8 +53,8 @@ internal fun latencyStats(samples: List<Int>): LatencyStats? {
 internal sealed interface ExitResult {
     data object Loading : ExitResult
     data object Failed : ExitResult
-    class Success(private val masked: String, private val full: String) : ExitResult {
-        fun display(reveal: Boolean) = if (reveal) full else masked
+    class Success(private val masked: String, private val ip: String, val country: String) : ExitResult {
+        fun address(reveal: Boolean) = if (reveal) ip else masked
     }
 }
 
@@ -68,27 +69,44 @@ internal sealed interface NetworkRequest {
 
 internal data class NetworkState(
     val samples: Map<LatencyTarget, List<Int>> = emptyMap(),
+    val measuring: Boolean = false,
     val exits: List<ExitSlot> = listOf(ExitSlot(ExitApi.IPIP), ExitSlot(ExitApi.IPSB)),
     val reveal: Boolean = false,
 ) {
-    val measuring get() = samples.values.any { it.size < NETWORK_ROUNDS }
     val checking get() = exits.any { it.result == ExitResult.Loading }
 
     fun withExit(index: Int, slot: ExitSlot) = copy(exits = exits.toMutableList().apply { set(index, slot) })
 }
 
+// Process memory only. Never carry a reveal flag or in-flight work into a restored screen.
+internal class NetworkSession {
+    val startupClaimed = AtomicBoolean()
+    @Volatile var snapshot = NetworkState()
+        private set
+
+    @Synchronized
+    fun keepSamples(samples: Map<LatencyTarget, List<Int>>) {
+        snapshot = snapshot.copy(samples = samples)
+    }
+
+    @Synchronized
+    fun keepExit(index: Int, slot: ExitSlot) {
+        snapshot = snapshot.withExit(index, slot)
+    }
+}
+
 internal class NetworkChecks(
-    private val startupClaimed: AtomicBoolean = AtomicBoolean(),
+    private val session: NetworkSession = NetworkSession(),
     private val fetch: suspend (Request, Int) -> ByteString? = ::fetchPublic,
 ) {
-    private val mutable = MutableStateFlow(NetworkState())
+    private val mutable = MutableStateFlow(session.snapshot)
     val state: StateFlow<NetworkState> = mutable.asStateFlow()
     private var measurements: Job? = null
     private val lookups = arrayOfNulls<Job>(state.value.exits.size)
 
     @Synchronized
     fun startOnce(scope: CoroutineScope) {
-        if (!scope.isActive || !startupClaimed.compareAndSet(false, true)) return
+        if (!scope.isActive || !session.startupClaimed.compareAndSet(false, true)) return
         start(scope, NetworkRequest.Measure)
         start(scope, NetworkRequest.Lookup)
     }
@@ -113,12 +131,19 @@ internal class NetworkChecks(
     }
 
     @Synchronized
-    fun stop() {
+    fun leaveOverview() {
         measurements?.cancel()
         measurements = null
+        // A tab change only masks addresses. Already-started lookups may finish in the foreground.
+        mutable.value = state.value.copy(measuring = false, reveal = false)
+    }
+
+    @Synchronized
+    fun stop() {
+        leaveOverview()
         lookups.forEach { it?.cancel() }
         lookups.fill(null)
-        mutable.value = NetworkState()
+        mutable.value = session.snapshot
     }
 
     // A cancelled worker must not publish between a replacement/stop and its next suspension.
@@ -132,7 +157,8 @@ internal class NetworkChecks(
 
     private fun measure(scope: CoroutineScope) {
         if (state.value.measuring) return
-        mutable.value = state.value.copy(samples = LatencyTarget.entries.associateWith { emptyList() })
+        session.keepSamples(emptyMap())
+        mutable.value = state.value.copy(samples = emptyMap(), measuring = true)
         measurements = scope.launch(Dispatchers.Default) {
             for (target in LatencyTarget.entries) launch {
                 repeat(NETWORK_ROUNDS) {
@@ -146,8 +172,10 @@ internal class NetworkChecks(
                         elapsed.roundToInt().coerceAtLeast(1)
                     } else 0
                     publish { state ->
-                        val values = state.samples.getValue(target) + sample
-                        state.copy(samples = state.samples + (target to values))
+                        val samples = state.samples + (target to (state.samples[target].orEmpty() + sample))
+                        session.keepSamples(samples)
+                        val running = LatencyTarget.entries.any { samples[it]?.size != NETWORK_ROUNDS }
+                        state.copy(samples = samples, measuring = running)
                     }
                 }
             }
@@ -156,11 +184,17 @@ internal class NetworkChecks(
 
     private fun lookup(scope: CoroutineScope, index: Int, api: ExitApi) {
         lookups[index]?.cancel()
+        // An interrupted refresh can reuse the last result, but never under a different source.
+        if (session.snapshot.exits[index].api != api) session.keepExit(index, ExitSlot(api))
         mutable.value = state.value.withExit(index, ExitSlot(api, ExitResult.Loading)).copy(reveal = false)
         lookups[index] = scope.launch(Dispatchers.Default) {
             val body = fetch(publicGet("https://${api.host}${api.path}"), 32 * 1024)
             val result = body?.let { parseExit(api, it.utf8()) } ?: ExitResult.Failed
-            publish { it.withExit(index, ExitSlot(api, result)) }
+            publish {
+                val slot = ExitSlot(api, result)
+                session.keepExit(index, slot)
+                it.withExit(index, slot)
+            }
         }
     }
 }
@@ -237,25 +271,26 @@ internal fun parseExit(api: ExitApi, json: String): ExitResult.Success? {
     } else root
     val ip = (data.opt("ip") as? String)?.trim() ?: return null
     val masked = maskAddress(ip) ?: return null
-    val labels = when (api) {
-        ExitApi.IPIP -> {
-            val location = data.optJSONArray("location")
-            List(location?.length() ?: 0) { location?.opt(it).field() }
-        }
-        ExitApi.IPSB -> listOf(data.opt("country").field(),
-            data.opt("organization").field().ifEmpty { data.opt("asn_organization").field() })
+    val country = when (api) {
+        ExitApi.IPIP -> data.optJSONArray("location")?.opt(0).field()
+        ExitApi.IPSB -> data.countryName()
         ExitApi.IPWHOIS -> {
             if (data.opt("success") != true) return null
-            listOf(data.opt("country").field(), data.optJSONObject("connection")?.opt("org").field())
+            data.countryName()
         }
         ExitApi.IPAPI -> {
             if (data.has("error")) return null
-            listOf(data.opt("cc").field(), data.opt("asn_org").field().ifEmpty { data.opt("company_name").field() })
+            data.optJSONObject("location")?.countryName().orEmpty().ifBlank { countryCodeName(data.opt("cc").field()) }
         }
     }
-    val clean = labels.map { if (it.contains(ip, ignoreCase = true)) "" else it }
-    val label = clean.filter { it.isNotBlank() }.distinct().joinToString(" ").take(160)
-    val privateLabel = if (api == ExitApi.IPIP) "${clean.firstOrNull().orEmpty().ifBlank { "**" }} ** ** **" else label
-    fun format(text: String, address: String) = if (text.isBlank()) address else "$text ($address)"
-    return ExitResult.Success(format(privateLabel, masked), format(label, ip))
+    return ExitResult.Success(masked, ip, country.takeUnless { it.contains(ip, ignoreCase = true) }.orEmpty())
+}
+
+private fun JSONObject.countryName() =
+    countryCodeName(opt("country_code").field()).ifBlank { opt("country").field() }
+
+private fun countryCodeName(code: String): String {
+    val region = code.uppercase(Locale.ROOT)
+    if (region.length != 2 || region !in Locale.getISOCountries()) return ""
+    return Locale.Builder().setRegion(region).build().getDisplayCountry(Locale.SIMPLIFIED_CHINESE)
 }
