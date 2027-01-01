@@ -42,6 +42,7 @@ internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actio
     val live = state.connections.liveTargets
     fun canClose(row: ConnectionRow) = row.target in live
     val pending = closing.intersect(live)
+    // Display direction must not change the group key or collapse an expanded chain.
     val groups = remember(rows, options.group) {
         options.group?.let { field -> rows.groupBy { it.value(field, snapshot.time) } }
     }
@@ -64,7 +65,7 @@ internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actio
     }
     StreamPage(
         title = Page.CONNECTIONS.title, bar = bar, active = active,
-        choices = ConnectionTab.entries, selected = tab, unfiltered = ConnectionTab.ALL, label = ConnectionTab::label,
+        choices = ConnectionTab.entries, selected = tab, label = ConnectionTab::label,
         choose = {
             browser.tab = it
             browser.expanded = emptySet()
@@ -115,7 +116,8 @@ internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actio
                         val records = groups.getValue(name)
                         val open = name in browser.expanded
                         item(key = "group:${options.group}:$name", contentType = "header") {
-                            ExpandableGroupHeader(name, "${records.size} 条", options.group?.label.orEmpty(),
+                            val title = if (options.group == CHAIN) records.first().value(CHAIN, snapshot.time, options.reverse) else name
+                            ExpandableGroupHeader(title, "${records.size} 条", options.group?.label.orEmpty(),
                                 open, index - range.first, range.last - range.first + 1, Modifier.animateItem(),
                                 onClick = {
                                     browser.expanded = if (open) browser.expanded - name else browser.expanded + name
@@ -130,7 +132,7 @@ internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actio
     if (settings) ConnectionSettings(browser, data) { settings = false }
     selected?.let { original ->
         val current = (snapshot.active + snapshot.closed).find { it.target === original.target }
-        ConnectionDetail(current ?: original, snapshot.time, state, openGroup) { selected = null }
+        ConnectionDetail(current ?: original, snapshot.time, state, options.reverse, openGroup) { selected = null }
     }
     if (closing.isNotEmpty()) AlertDialog(onDismissRequest = { closing = emptySet() },
         title = { Text(if (pending.isEmpty()) "所选连接已失效" else "断开 ${pending.size} 条连接？") },

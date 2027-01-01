@@ -301,7 +301,7 @@ class DashboardUiTest {
                     .assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
             }
             compose.onNode(hasSetTextAction()).assertDoesNotExist()
-            compose.onNodeWithTag("stream-filter").assertIsDisplayed()
+            compose.onNodeWithTag("stream-filter").assertIsDisplayed().assertIsSelected()
         }
         if (detail) compose.onNode(hasContentDescription("返回") and toolbar).assertIsDisplayed()
             .assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
@@ -1089,7 +1089,7 @@ class DashboardUiTest {
         compose.onNode(hasText(next) and hasAnyAncestor(isPopup())).performClick()
         compose.onNode(isPopup()).assertDoesNotExist()
         button.assert(hasText(next)).assertValueEquals("已收起")
-        if (next == "全部") button.assertIsNotSelected() else button.assertIsSelected()
+        button.assertIsSelected()
     }
 
     private fun connectionSample(): ConnectionSnapshot {
@@ -1178,6 +1178,41 @@ class DashboardUiTest {
         assertNull(actions.closing)
     }
 
+    @Test fun chainDirectionFollowsTheSwitchInBothDetailTabs() {
+        val snapshot = connectionSample()
+        val original = snapshot.active.first()
+        val row = original.copy(item = original.item.copy(chains = listOf("线路 A", "影音", "默认线路")))
+        compose.setContent { ProxyLinkTheme(light) {
+            DashboardScreen(sample.copy(connections = snapshot.copy(active = listOf(row))), actions)
+        } }
+        compose.onNodeWithText("连接").performClick()
+        fun checkPath(reverse: Boolean) {
+            val path = if (reverse) "默认线路 → 影音 → 线路 A" else "线路 A ← 影音 ← 默认线路"
+            compose.onNodeWithText("代理链  $path").assertIsDisplayed()
+            compose.onNodeWithText("api.example.org:443").performClick()
+            compose.onNodeWithTag("connection-detail").performScrollToNode(hasText(path))
+            compose.onNodeWithText(path).assertIsDisplayed()
+            if (reverse) captureWindow("connections-reverse-detail", sheet = true)
+            compose.onNode(hasText("代理链") and hasAnySibling(hasText("数据"))).performClick()
+            compose.onNodeWithText(path).assertIsDisplayed()
+            val first = if (reverse) "默认线路" else "影音"
+            compose.onNode(hasText("策略组") and hasText(first)).assertIsDisplayed()
+            if (reverse) captureWindow("connections-reverse-chain", sheet = true)
+            dismissSheet()
+        }
+        checkPath(false)
+        compose.onNodeWithContentDescription("更多连接操作").performClick()
+        compose.onNodeWithText("筛选和显示").performClick()
+        compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("排序字段")))
+            .performScrollToNode(hasText("反向显示"))
+        compose.onNodeWithText("反向显示").assertIsOff().performClick().assertIsOn()
+        dismissSheet()
+        captureWindow("connections-reverse")
+        checkPath(true)
+        assertNull(actions.chosen)
+        assertNull(actions.closing)
+    }
+
     @Test fun connectionGroupsUseTheSameExpandableHeadersAsProxies() {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample.copy(connections = connectionSample()), actions) } }
         compose.onNodeWithText("连接").performClick()
@@ -1261,6 +1296,9 @@ class DashboardUiTest {
         selectStreamFilter("警告", "错误")
         compose.onNodeWithText("故障").assertIsDisplayed()
         compose.onNodeWithText("同一时刻").assertDoesNotExist()
+        captureWindow("logs-filtered")
+        selectStreamFilter("错误", "全部")
+        compose.onAllNodesWithText("同一时刻").assertCountEquals(2)
     }
 
     @Test fun logLongPressAndRawSelectionKeepTheDisplayedSnapshot() {

@@ -123,7 +123,7 @@ internal fun LogsPage(state: Dashboard, actions: DashboardActions, scroll: LazyL
     }
     StreamPage(
         title = SettingsDetail.LOGS.title, bar = bar, active = active, modifier = modifier, showBack = true,
-        choices = LogFilter.entries, selected = filter, unfiltered = LogFilter.ALL, label = LogFilter::label,
+        choices = LogFilter.entries, selected = filter, label = LogFilter::label,
         choose = { filter = it; resetPosition() }, status = status, count = results.size, total = source.size,
         query = query, placeholder = "搜索正文、级别或时间",
         search = { query = it; scroll.requestScrollToItem(0) }, playback = playback, menu = commands,

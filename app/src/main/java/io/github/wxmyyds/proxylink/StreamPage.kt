@@ -7,7 +7,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -17,7 +16,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -66,35 +64,27 @@ private fun StreamMenu(title: String, active: Boolean, items: List<StreamAction>
 
 @Composable
 private fun <T> StreamFilter(
-    choices: List<T>, selected: T, filtered: Boolean, label: (T) -> String, enabled: Boolean, choose: (T) -> Unit,
+    choices: List<T>, selected: T, label: (T) -> String, enabled: Boolean, choose: (T) -> Unit,
 ) {
     var expanded by remember(enabled) { mutableStateOf(false) }
     val motion = MaterialTheme.motionScheme
     val colors = MaterialTheme.colorScheme
     val angle by animateFloatAsState(if (expanded) -90f else 90f, motion.defaultSpatialSpec(), label = "filterChevron")
-    val radius by animateDpAsState(if (filtered) 16.dp else 12.dp, motion.fastSpatialSpec(), label = "filterCorner")
-    val container by animateColorAsState(when {
-        expanded -> colors.primaryContainer
-        filtered -> colors.secondaryContainer
-        else -> Color.Transparent
-    }, motion.fastEffectsSpec(), label = "filterSurface")
-    val ink by animateColorAsState(when {
-        expanded -> colors.onPrimaryContainer
-        filtered -> colors.onSecondaryContainer
-        else -> colors.onSurfaceVariant
-    }, motion.fastEffectsSpec(), label = "filterInk")
+    val container by animateColorAsState(if (expanded) colors.primaryContainer else colors.secondaryContainer,
+        motion.fastEffectsSpec(), label = "filterSurface")
+    val ink by animateColorAsState(if (expanded) colors.onPrimaryContainer else colors.onSecondaryContainer,
+        motion.fastEffectsSpec(), label = "filterInk")
     Box {
-        // The chip shows the applied value. The popup owns the single-selection semantics.
+        // This single-choice menu always has a current value, including “全部”.
         FilterChip(
-            selected = filtered, enabled = enabled, onClick = { expanded = true },
+            selected = true, enabled = enabled, onClick = { expanded = true },
             modifier = Modifier.testTag("stream-filter").semantics {
                 role = Role.Button
                 stateDescription = if (expanded) "已展开" else "已收起"
             },
-            shape = RoundedCornerShape(radius.coerceAtLeast(0.dp)),
+            shape = CircleShape,
             horizontalSpacing = 4.dp, contentPadding = PaddingValues(start = 12.dp, end = 4.dp),
-            colors = FilterChipDefaults.filterChipColors(containerColor = container, labelColor = ink,
-                iconColor = ink, selectedContainerColor = container,
+            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = container,
                 selectedLabelColor = ink, selectedTrailingIconColor = ink),
             label = {
                 AnimatedContent(label(selected), transitionSpec = {
@@ -114,7 +104,7 @@ private fun <T> StreamFilter(
 @Composable
 internal fun <T> StreamPage(
     title: String, bar: TopAppBarState, active: Boolean, modifier: Modifier = Modifier, showBack: Boolean = false,
-    choices: List<T>, selected: T, unfiltered: T, label: (T) -> String, choose: (T) -> Unit,
+    choices: List<T>, selected: T, label: (T) -> String, choose: (T) -> Unit,
     status: String, count: Int, total: Int,
     query: String, placeholder: String, search: (String) -> Unit,
     playback: StreamAction, menu: List<StreamAction>, content: @Composable ColumnScope.() -> Unit,
@@ -141,7 +131,7 @@ internal fun <T> StreamPage(
             }
             Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StreamFilter(choices, selected, selected != unfiltered, label, active, choose)
+                StreamFilter(choices, selected, label, active, choose)
                 val amount = if (count == total) "$count 条" else "$count/$total 条"
                 Text(if (status.isEmpty()) amount else "$status · $amount", style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)

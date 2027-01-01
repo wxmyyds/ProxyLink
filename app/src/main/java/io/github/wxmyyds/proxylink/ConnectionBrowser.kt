@@ -25,11 +25,8 @@ internal data class ConnectionOptions(
     val exclude: String = "direct|dns-out",
     val cards: List<ConnectionField> = cardFields,
 ) {
-    fun cardValue(row: ConnectionRow, field: ConnectionField, now: Long): String {
-        if (field != CHAIN || row.chains.isEmpty()) return row.value(field, now)
-        val hops = if (fullChain || row.chains.size < 3) row.chains else listOf(row.chains.first(), row.chains.last())
-        return if (reverse) hops.asReversed().joinToString(" → ") else hops.joinToString(" ← ")
-    }
+    fun cardValue(row: ConnectionRow, field: ConnectionField, now: Long): String =
+        row.value(field, now, reverse, fullChain)
 
     fun sortBy(field: ConnectionField) = copy(sort = field,
         descending = if (field == sort) !descending else field.numeric)
@@ -98,7 +95,7 @@ internal class ConnectionFilter(query: String, val source: String?, private val 
         val filtered = input.filter { row ->
             if (source != null && source != row.item.source) return@filter false
             if (terms.isEmpty() && exclude == null) return@filter true
-            val all = if (options.searchAll || exclude != null) ConnectionField.entries.map { row.value(it, now) } else emptyList()
+            val all = if (options.searchAll || exclude != null) ConnectionField.entries.map { row.value(it, now, options.reverse) } else emptyList()
             if (exclude != null && all.any { exclude.matcher(it).find() }) return@filter false
             val values = if (options.searchAll) all else options.cards.map { options.cardValue(row, it, now) }
             terms.all { term -> values.any { term.matcher(it).find() } }
@@ -117,7 +114,7 @@ internal class ConnectionFilter(query: String, val source: String?, private val 
             val numeric = if (options.descending) reverseOrder<Long>() else naturalOrder<Long>()
             compareBy<ConnectionRow, Long?>(nullsLast(numeric)) { number(it) }
         } else {
-            val strings = compareBy<ConnectionRow, String>(String.CASE_INSENSITIVE_ORDER) { it.value(field, now) }
+            val strings = compareBy<ConnectionRow, String>(String.CASE_INSENSITIVE_ORDER) { it.value(field, now, options.reverse) }
             if (options.descending) strings.reversed() else strings
         }
         return filtered.sortedWith(order.thenBy { it.id })

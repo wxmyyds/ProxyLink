@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.github.wxmyyds.proxylink.ConnectionField.*
@@ -92,26 +93,25 @@ internal fun ConnectionSettings(browser: ConnectionBrowser, data: List<Connectio
 }
 
 @Composable
-internal fun ConnectionDetail(row: ConnectionRow, time: Long, state: Dashboard,
+internal fun ConnectionDetail(row: ConnectionRow, time: Long, state: Dashboard, reverse: Boolean,
                               openGroup: (Group) -> Unit, dismiss: () -> Unit) {
     val clipboard = rememberSensitiveClipboard()
     val tabs = if (row.chains.isEmpty()) listOf("详情", "数据") else listOf("详情", "数据", "代理链")
     var tab by remember(row.id, tabs.size) { mutableIntStateOf(0) }
-    val path = row.chains.asReversed()
-    val groups = path.mapNotNull { name -> state.groups.find { it.name == name } }
-    var groupName by remember(row.id) { mutableStateOf(groups.firstOrNull()?.name) }
-    val group = groups.find { it.name == groupName }
+    val groups = row.orderedChain(reverse).mapNotNull { name -> state.groups.find { it.name == name } }
+    var groupName by remember(row.target, reverse) { mutableStateOf<String?>(null) }
+    val group = groups.find { it.name == groupName } ?: groups.firstOrNull()
     ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             ConnectedOptions(tabs, tab) { tab = it }
             CompositionLocalProvider(LocalClipboard provides clipboard) {
                 key(tab, groupName) {
-                    LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                    LazyColumn(Modifier.testTag("connection-detail"), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(RowGap)) {
                         when (tab) {
                             0 -> {
                                 val values = listOf("连接 ID" to row.id) + ConnectionField.entries.map {
-                                    (if (it == START) "持续时间" else it.label) to row.value(it, time)
+                                    (if (it == START) "持续时间" else it.label) to row.value(it, time, reverse)
                                 }.filter { it.second != "—" }
                                 itemsIndexed(values) { i, (label, text) ->
                                     Surface(shape = rowShapes(i, values.size).shape, color = MaterialTheme.colorScheme.surfaceBright) {
@@ -128,7 +128,7 @@ internal fun ConnectionDetail(row: ConnectionRow, time: Long, state: Dashboard,
                                     style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
                             }
                             else -> {
-                                item { Text(path.joinToString(" → "), Modifier.padding(12.dp)) }
+                                item { Text(row.value(CHAIN, time, reverse), Modifier.padding(12.dp)) }
                                 if (group != null) {
                                     item { ChoiceRow("策略组", 0, 1, groups.map { it.name }, group.name, { it }) { groupName = it } }
                                     item {

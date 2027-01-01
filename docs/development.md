@@ -30,7 +30,7 @@ APK 启用 R8 代码压缩、优化、混淆与资源裁剪。CI 核对 mapping 
 |[顶栏](https://m3.material.io/components/app-bars/specs) · [导航栏](https://m3.material.io/components/navigation-bar/specs) · [侧栏](https://m3.material.io/components/navigation-rail/specs)|大号灵活标题按页折叠，与页面一同横移；概览、代理、连接、设置四个带标签的目的地。连接使用 LAN。圆润图标未选中为空心，选中为实心。设置下的后端、订阅、在线更新、主题设置、日志、关于六个二级页隐藏一级导航，左上角显示 28dp 返回箭头，触控区至少 48dp。600dp 以下用短导航栏，其余用折叠侧栏，不同时显示。|
 |[列表](https://m3.material.io/components/lists/specs) · [菜单](https://m3.material.io/components/menus/specs)|组标题采用 titleSmall 和 primary，距组起始侧 16dp、距内容 8dp。分段行间隔 2dp，外角 16dp、内角 4dp，单项四角 16dp。分别按住代理组、连接分组再松手，展开时箭头连续旋转，四角从当前弧度连续过渡到外角，相邻收起项同步变形；快速反向操作不跳变。整行打开单选菜单，当前值、选中语义和勾选一致。短屏菜单可滚动。只读行不伪造点击。|
 |[扩展浮动操作按钮](https://m3.material.io/components/extended-fab/guidelines)|后端「保存并连接」和订阅「添加订阅」采用 MD3E 小型扩展 FAB，位于各自页面右下角，列表滚动后缩成图标，回顶展开。收起后仍读出完整操作名，末项能滚出遮挡区。订阅占位、后端输入无效或忙碌时不得提交，辅助功能标记为不可用。|
-|[筛选芯片](https://m3.material.io/components/chips/guidelines) · [尺寸](https://m3.material.io/components/chips/specs)|连接和日志共用单操作芯片，整枚打开单选菜单，触控区至少 48dp。「全部」未筛选时 12dp 圆角，应用筛选后全圆角。项目动效：展开和收起时箭头旋转、底色过渡，选项切换时文字滑动淡入淡出，宽度和圆角随值过渡。计数更新不触发动效。|
+|[筛选芯片](https://m3.material.io/components/chips/guidelines) · [尺寸](https://m3.material.io/components/chips/specs)|连接和日志共用单操作芯片，整枚打开单选菜单，触控区至少 48dp。本项目将「全部」视作当前单选值，和「活动」及各日志级别一样使用填充式全圆角。项目动效：展开和收起时箭头旋转、底色过渡，选项切换时文字滑动淡入淡出，宽度随值过渡。计数更新不触发动效。|
 |[底部面板](https://m3.material.io/components/bottom-sheets/guidelines)|已连接时点概览顶栏的调节图标打开统计设置，短屏可滚动；下滑、点遮罩或返回可关闭。关闭后保留概览滚动位置，流量订阅不重启。|
 |[开关](https://m3.material.io/components/switch/guidelines)|整行切换，尾部开关只作状态指示。动态取色行只在按压时改变圆角，松开或取消后恢复，开启和关闭的静止轮廓相同。Android 12 以下禁用动态取色，不影响调色板和主题模式。|
 |[按钮](https://m3.material.io/components/buttons/specs) · [按钮组](https://m3.material.io/components/button-groups/specs) · [图标按钮](https://m3.material.io/components/icon-buttons/specs) · [提示](https://m3.material.io/components/tooltips/guidelines)|主次操作按强调程度分层，代理模式和连接详情页签共用 [连接式单选组](https://m3.material.io/components/button-groups/guidelines)，TonalToggleButton 常规 40dp 高、触控至少 48dp，间距 2dp，默认内角 8dp、按压 4dp，选中全圆且不挤压邻项。整组不换行，使用单选辅助语义；全局测速与排序拆分按钮的常规可见高度均为 40dp，优先保证排序文字完整和箭头触控宽度，测速按钮填充剩余空间。排序左侧恢复配置顺序，箭头打开完整菜单；图标按钮有可读名称、长按提示和至少 48dp 触控区。|
@@ -46,7 +46,7 @@ Material 3 Expressive 已将旧的 [Segmented buttons](https://m3.material.io/co
 ## 新页面验证
 
 - 确认连接和日志默认只有一行筛选下拉与计数，未展开搜索时无输入框。点筛选项后下拉菜单关闭，当前值和列表同步更新。打开搜索时先返回收起搜索，再返回离页。检查「⋮」中的批量断开、原始视图、复制、导出和清空在空结果下的可用性，核对窄屏顶栏触控范围。
-- 使用虚构数据验证手机和宽屏的连接卡片、分组收展、字段配置、暂停与恢复、筛选、断开确认和已关闭记录上限。在 320dp 和放大字体下用长域名、多跳代理链和较大流量检查实际排版，不允许省略或覆盖断开按钮。切换完整链、首尾、反向和字段次序，确认仅搜可见字段与展示一致。确认概览活动连接无点击行为，订阅只从设置进入。真实断开操作须另获授权，确认前替换同 ID 连接、分批请求中断流，均不得再对失效目标发请求。
+- 使用虚构数据验证手机和宽屏的连接卡片、分组收展、字段配置、暂停与恢复、筛选、断开确认和已关闭记录上限。在 320dp 和放大字体下用长域名、多跳代理链和较大流量检查实际排版，不允许省略或覆盖断开按钮。切换完整链、首尾、反向和字段次序，确认仅搜可见字段与展示一致。开关反向显示，核对卡片、底部「详情」「代理链」的节点及箭头方向和首选策略组，JSON 的 chains 顺序保持不变。确认概览活动连接无点击行为，订阅只从设置进入。真实断开操作须另获授权，确认前替换同 ID 连接、分批请求中断流，均不得再对失效目标发请求。
 - 日志长按复制、原始视图跨行选择、筛选后复制与导出、取消和写入失败均用合成内容核对，禁止上传实际日志。Android Keystore 的设备实现、系统剪贴板和文件提供器需实机复核，Robolectric 只使用临时测试密钥。
 
 ## 授权后的实机回归清单

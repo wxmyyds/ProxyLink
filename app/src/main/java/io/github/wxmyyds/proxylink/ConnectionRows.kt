@@ -76,7 +76,10 @@ internal data class ConnectionRow(
         else destinationIP
     }
 
-    fun value(field: ConnectionField, now: Long): String = with(item) {
+    // Display order only. Preserve the controller's order in item.chains and the JSON snapshot.
+    fun orderedChain(reverse: Boolean): List<String> = if (reverse) chains.asReversed() else chains
+
+    fun value(field: ConnectionField, now: Long, reverse: Boolean = false, fullChain: Boolean = true): String = with(item) {
         when (field) {
             ConnectionField.HOST -> {
                 val name = host.ifEmpty { sniffHost }.ifEmpty { destinationIP }
@@ -106,7 +109,11 @@ internal data class ConnectionRow(
             }
             ConnectionField.REMOTE -> remoteDestination
             ConnectionField.GEO -> geo.joinToString(", ")
-            ConnectionField.CHAIN -> chains.joinToString(" ← ")
+            ConnectionField.CHAIN -> {
+                val path = orderedChain(reverse)
+                val hops = if (fullChain || path.size < 3) path else listOf(path.first(), path.last())
+                hops.joinToString(if (reverse) " → " else " ← ")
+            }
             ConnectionField.OUTBOUND -> outbound
             ConnectionField.DOWN_RATE -> downRate?.let { "${bytes(it)}/s" }.orEmpty()
             ConnectionField.UP_RATE -> upRate?.let { "${bytes(it)}/s" }.orEmpty()
