@@ -6,14 +6,18 @@ import android.graphics.Canvas
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import com.materialkolor.PaletteStyle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
@@ -1132,12 +1136,59 @@ class DashboardUiTest {
         assertNull(actions.feed)
     }
 
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h720dp-port-xhdpi")
+    fun narrowCardsWrapLongValuesAndKeepTheDisconnectTargetSeparate() {
+        val host = "service-0123456789abcdef0123456789abcdef0123456789.example.org"
+        val chain = listOf("示例出口节点 · 线路一", "自动选择 · 延迟优先", "应用分流 · 默认策略组")
+        val original = connectionSample().active.first()
+        val row = original.copy(item = original.item.copy(host = host, chains = chain,
+            bytes = Totals(1, 9876543210L, 1234567890L)), downRate = 123456789L, upRate = 98765432L)
+        val snapshot = ConnectionSnapshot(active = listOf(row), time = 360000001L)
+        val scale = mutableStateOf(1f)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, scale.value)) {
+                ProxyLinkTheme(light) { DashboardScreen(sample.copy(connections = snapshot), actions) }
+            }
+        }
+        compose.onNodeWithText("连接").performClick()
+        fun layoutOf(value: String): TextLayoutResult {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(value, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            return layouts.single().also { assertFalse(value, it.hasVisualOverflow) }
+        }
+        val address = "$host:443"
+        for (large in listOf(false, true)) {
+            if (large) compose.runOnIdle { scale.value = 1.5f }
+            assertTrue(layoutOf(address).lineCount > 1)
+            assertTrue(layoutOf("代理链  " + chain.joinToString(" ← ")).lineCount > 1)
+            for (value in listOf("下载量  1.23 GB", "上传量  9.88 GB", "下载速率  123 MB/s", "上传速率  98.8 MB/s")) {
+                layoutOf(value)
+            }
+            val close = compose.onNodeWithContentDescription("断开 $address")
+            close.assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
+            assertTrue(compose.onNodeWithText(address).getUnclippedBoundsInRoot().right <=
+                close.getUnclippedBoundsInRoot().left)
+            captureWindow(if (large) "connections-large-text" else "connections-long")
+        }
+        compose.onNodeWithContentDescription("断开 $address").performClick()
+        compose.onNodeWithText("确认断开").assertIsDisplayed()
+        compose.onNodeWithText("连接 ID").assertDoesNotExist()
+        assertNull(actions.closing)
+    }
+
     @Test fun connectionGroupsUseTheSameExpandableHeadersAsProxies() {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample.copy(connections = connectionSample()), actions) } }
         compose.onNodeWithText("连接").performClick()
         compose.onNodeWithContentDescription("更多连接操作").performClick()
         compose.onNodeWithText("筛选和显示").performClick()
         compose.onNodeWithText("布局").assertDoesNotExist()
+        val controls = compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("排序字段")))
+        controls.performScrollToNode(hasText("完整代理链"))
+        compose.onNodeWithText("完整代理链").assertIsOn()
+        compose.onNodeWithText("紧凑显示").assertDoesNotExist()
+        compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("完整代理链"))).performScrollToIndex(0)
         compose.onNodeWithText("分组").performClick()
         compose.onNode(hasText("来源 IP") and hasAnyAncestor(isPopup())).performClick()
         dismissSheet()

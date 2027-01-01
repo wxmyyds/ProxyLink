@@ -10,22 +10,27 @@ import io.github.wxmyyds.proxylink.ConnectionField.*
 
 // zashboard connection controls, adapted for the single Android session. No traffic data in prefs.
 internal enum class ConnectionTab(val label: String) { LIVE("活动"), ALL("全部"), CLOSED("已关闭") }
-internal val cardFields = listOf(HOST, START, TYPE, DOWNLOAD, UPLOAD, CHAIN, DOWN_RATE, UP_RATE)
+internal val cardFields = listOf(HOST, START, TYPE, CHAIN, DOWNLOAD, UPLOAD, DOWN_RATE, UP_RATE)
 internal val ConnectionField.numeric get() = this in listOf(START, DOWNLOAD, UPLOAD, DOWN_RATE, UP_RATE, SOURCE_PORT)
 
 internal data class ConnectionOptions(
     val sort: ConnectionField = HOST,
     val descending: Boolean = false,
     val group: ConnectionField? = null,
-    val compact: Boolean = false,
     val reverse: Boolean = false,
-    val fullChain: Boolean = false,
+    val fullChain: Boolean = true,
     val searchAll: Boolean = true,
     val regex: Boolean = false,
     val hide: Boolean = false,
     val exclude: String = "direct|dns-out",
     val cards: List<ConnectionField> = cardFields,
 ) {
+    fun cardValue(row: ConnectionRow, field: ConnectionField, now: Long): String {
+        if (field != CHAIN || row.chains.isEmpty()) return row.value(field, now)
+        val hops = if (fullChain || row.chains.size < 3) row.chains else listOf(row.chains.first(), row.chains.last())
+        return if (reverse) hops.asReversed().joinToString(" → ") else hops.joinToString(" ← ")
+    }
+
     fun sortBy(field: ConnectionField) = copy(sort = field,
         descending = if (field == sort) !descending else field.numeric)
 }
@@ -36,8 +41,8 @@ internal class ConnectionBrowser(context: Context, backend: Backend) {
     private fun field(name: String?) = ConnectionField.entries.find { it.name == name }
     var options by mutableStateOf(ConnectionOptions(
         sort = field(prefs.getString("sort", null)) ?: HOST, descending = prefs.getBoolean("descending", false),
-        group = field(prefs.getString("group", null)), compact = prefs.getBoolean("compact", false),
-        reverse = prefs.getBoolean("reverse", false), fullChain = prefs.getBoolean("full-chain", false),
+        group = field(prefs.getString("group", null)),
+        reverse = prefs.getBoolean("reverse", false), fullChain = prefs.getBoolean("full-chain", true),
         searchAll = prefs.getBoolean("search-all", true), regex = prefs.getBoolean("regex", false),
         hide = prefs.getBoolean("hide", false), exclude = prefs.getString("exclude", null) ?: "direct|dns-out",
         cards = prefs.getString("cards", null)?.split(',')?.mapNotNull(::field)?.distinct()
@@ -57,10 +62,10 @@ internal class ConnectionBrowser(context: Context, backend: Backend) {
         with(value) {
             prefs.edit().putString("sort", sort.name)
                 .putBoolean("descending", descending).putString("group", group?.name)
-                .putBoolean("compact", compact).putBoolean("reverse", reverse).putBoolean("full-chain", fullChain)
+                .putBoolean("reverse", reverse).putBoolean("full-chain", fullChain)
                 .putBoolean("search-all", searchAll).putBoolean("regex", regex).putBoolean("hide", hide)
                 .putString("exclude", exclude).putString("cards", cards.joinToString(",") { it.name })
-                .remove("layout").remove("columns").apply()
+                .remove("compact").remove("layout").remove("columns").apply()
         }
         scroll.requestScrollToItem(0)
     }
@@ -95,7 +100,7 @@ internal class ConnectionFilter(query: String, val source: String?, private val 
             if (terms.isEmpty() && exclude == null) return@filter true
             val all = if (options.searchAll || exclude != null) ConnectionField.entries.map { row.value(it, now) } else emptyList()
             if (exclude != null && all.any { exclude.matcher(it).find() }) return@filter false
-            val values = if (options.searchAll) all else options.cards.map { row.value(it, now) }
+            val values = if (options.searchAll) all else options.cards.map { options.cardValue(row, it, now) }
             terms.all { term -> values.any { term.matcher(it).find() } }
         }
         val field = options.sort

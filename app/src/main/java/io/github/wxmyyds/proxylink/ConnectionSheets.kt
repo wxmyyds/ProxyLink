@@ -61,13 +61,10 @@ internal fun ConnectionSettings(browser: ConnectionBrowser, data: List<Connectio
                     isError = remember(options.exclude) { ConnectionFilter("", null, options).invalid })
             }
             item { SectionTitle("卡片字段", Modifier.padding(top = 12.dp)) }
-            item { SwitchRow("紧凑显示", 0, 3, options.compact, true, R.drawable.ic_article, "缩小行间留白") {
-                update(options.copy(compact = it))
-            } }
-            item { SwitchRow("完整代理链", 1, 3, options.fullChain, true, R.drawable.ic_link, "显示所有中间节点") {
+            item { SwitchRow("完整代理链", 0, 2, options.fullChain, true, R.drawable.ic_link, "显示所有中间节点") {
                 update(options.copy(fullChain = it))
             } }
-            item { SwitchRow("反向显示", 2, 3, options.reverse, true, R.drawable.ic_proxy, "从策略组到出站节点") {
+            item { SwitchRow("反向显示", 1, 2, options.reverse, true, R.drawable.ic_proxy, "从策略组到出站节点") {
                 update(options.copy(reverse = it))
             } }
             item {

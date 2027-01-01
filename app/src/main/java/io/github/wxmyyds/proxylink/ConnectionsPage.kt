@@ -11,12 +11,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.github.wxmyyds.proxylink.ConnectionField.*
 
@@ -144,52 +142,82 @@ internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actio
         dismissButton = { TextButton(onClick = { closing = emptySet() }) { Text("取消") } })
 }
 
+// Keep the user's ordering. Only adjacent, related short fields can share a line.
+private fun cardLines(fields: List<ConnectionField>): List<List<ConnectionField>> = buildList {
+    var index = 1
+    while (index < fields.size) {
+        val first = fields[index++]
+        val next = fields.getOrNull(index)
+        val pair = when (first) {
+            START, TYPE -> next == START || next == TYPE
+            DOWNLOAD, UPLOAD -> next == DOWNLOAD || next == UPLOAD
+            DOWN_RATE, UP_RATE -> next == DOWN_RATE || next == UP_RATE
+            else -> false
+        }
+        add(if (pair) listOf(first, fields[index++]) else listOf(first))
+    }
+}
+
 @Composable
 private fun ConnectionCard(row: ConnectionRow, index: Int, count: Int, time: Long,
                            options: ConnectionOptions, filter: ConnectionFilter, enabled: Boolean,
                            open: () -> Unit, close: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val ended = row.ended != null
+    val typography = MaterialTheme.typography
     val highlight = SpanStyle(colors.onPrimaryContainer, background = colors.primaryContainer)
-    val spacing = if (options.compact) 4.dp else 12.dp
-    @Composable fun cell(field: ConnectionField, modifier: Modifier) {
-        val raw = row.value(field, time)
-        val value = if (field == CHAIN && row.chains.isNotEmpty()) {
-            val hops = if (options.fullChain || row.chains.size < 3) row.chains else listOf(row.chains.first(), row.chains.last())
-            if (options.reverse) hops.asReversed().joinToString(" → ") else hops.joinToString(" ← ")
-        } else raw
-        val title = field == options.cards.first()
-        val prefix = when (field) {
-            DOWN_RATE, DOWNLOAD -> "↓ "
-            UP_RATE, UPLOAD -> "↑ "
-            else -> ""
-        }
-        Text(buildAnnotatedString {
-            append(prefix); append(value)
-            filter.highlights(value) { start, end -> addStyle(highlight, start + prefix.length, end + prefix.length) }
-        }, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            color = if (title) colors.onSurface else colors.onSurfaceVariant,
-            style = if (title) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall)
-    }
-    Surface(Modifier.fillMaxWidth().alpha(if (ended) .65f else 1f).clip(rowShapes(index, count).shape)
-        .clickable(onClick = open), color = colors.surfaceBright) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(start = 16.dp, top = spacing, bottom = spacing),
-                verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                val fields = options.cards
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    cell(fields.first(), Modifier.weight(1f))
-                    if (fields.size > 1) cell(fields[1], Modifier.fillMaxWidth(.38f).wrapContentWidth(Alignment.End))
+    val fields = options.cards
+    val lines = remember(fields) { cardLines(fields) }
+    @Composable fun cell(field: ConnectionField, modifier: Modifier = Modifier) {
+        val title = field == fields.first()
+        val value = options.cardValue(row, field, time)
+        val text = buildAnnotatedString {
+            if (field != HOST && field != TYPE && field != START) {
+                withStyle(typography.labelMedium.toSpanStyle().copy(color = colors.onSurfaceVariant)) {
+                    append(field.label)
+                    append("  ")
                 }
-                fields.drop(2).chunked(3).forEach { line ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        line.forEach { field -> cell(field, Modifier.weight(if (field == CHAIN) 1.6f else 1f)) }
+            }
+            val offset = length
+            append(value)
+            filter.highlights(value) { start, end -> addStyle(highlight, offset + start, offset + end) }
+        }
+        Text(text, modifier, color = when {
+            title -> colors.onSurface
+            field == CHAIN -> colors.primary
+            field == START || field == TYPE -> colors.onSurfaceVariant
+            else -> colors.onSurface
+        }, style = when {
+            title -> typography.titleMedium
+            field == START || field == TYPE -> typography.bodySmall
+            else -> typography.bodyMedium
+        })
+    }
+    Card(Modifier.fillMaxWidth(), shape = rowShapes(index, count).shape,
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceBright)) {
+        // Sibling targets: a tap on the disconnect action must never open the detail sheet.
+        Row(Modifier.fillMaxWidth()) {
+            Column(Modifier.weight(1f).clickable(onClickLabel = "查看连接详情", onClick = open)
+                .heightIn(min = 48.dp).padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                cell(fields.first())
+                for (line in lines) {
+                    if (line.size == 1) cell(line.first())
+                    else FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (field in line) {
+                            // Measure the whole label + value before deciding if the pair fits.
+                            val width = if (field == TYPE || field == START) Modifier
+                                else Modifier.weight(1f).width(IntrinsicSize.Max)
+                            cell(field, width.alignByBaseline())
+                        }
                     }
                 }
             }
-            if (!ended) ActionIcon(R.drawable.ic_close, "断开 ${row.value(HOST, time)}", enabled = enabled, onClick = close)
-            else Box(Modifier.width(48.dp), contentAlignment = Alignment.Center) {
-                Text("已关闭", style = MaterialTheme.typography.labelSmall)
+            if (row.ended == null) {
+                ActionIcon(R.drawable.ic_close, "断开 ${row.value(HOST, time)}", enabled = enabled, onClick = close)
+            } else {
+                Text("已关闭", Modifier.padding(top = 16.dp, end = 12.dp),
+                    color = colors.onSurfaceVariant, style = typography.labelMedium)
             }
         }
     }
