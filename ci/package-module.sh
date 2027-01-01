@@ -10,12 +10,8 @@ files=(module.prop skip_mount customize.sh service.sh action.sh control.sh core.
        webroot/index.html webroot/app.js webroot/style.css)
 for file in "${files[@]}"; do cp "module/$file" "$stage/$file"; done
 sed -i "s/@COMMIT@/${version#test-}/" "$stage/module.prop"
-# Only references and digests ship with the scripts. Packaging is independent of upstream availability.
-source module/core.sh
-printf 'Optional download: Mihomo %s (GPL-3.0) · MetaCubeX and contributors\nSource: https://github.com/MetaCubeX/mihomo/tree/%s\nLicense: https://github.com/MetaCubeX/mihomo/blob/%s/LICENSE\n' \
-    "$CORE_VERSION" "$CORE_REVISION" "$CORE_REVISION" > "$stage/NOTICE"
 cp LICENSE "$stage/LICENSE"
-files+=(LICENSE NOTICE)
+files+=(LICENSE)
 archive=$PWD/dist/ProxyLink-KernelSU-arm64.zip
 rm -f "$archive"
 (cd "$stage" && zip -q -9 "$archive" "${files[@]}")
