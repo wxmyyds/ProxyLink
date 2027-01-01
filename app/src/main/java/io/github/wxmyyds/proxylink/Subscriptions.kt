@@ -91,7 +91,7 @@ internal fun SubscriptionsPage(
             }
         }
         // Visual placeholder only. Do not advertise a working write action to accessibility services.
-        ExtendedFloatingActionButton(
+        SmallExtendedFloatingActionButton(
             expanded = !scroll.canScrollBackward,
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).clearAndSetSemantics {
                 role = Role.Button

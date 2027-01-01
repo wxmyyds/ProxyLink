@@ -311,10 +311,12 @@ class DashboardUiTest {
         // Draw the laid-out test window directly: PixelCopy waits for a hardware frame
         // that the headless Robolectric runner may never present.
         val image = compose.runOnIdle {
-            val view = if (sheet) checkNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog().window).decorView
-                else compose.activity.window.decorView
+            val view = compose.activity.window.decorView
             Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also {
-                view.draw(Canvas(it))
+                val canvas = Canvas(it)
+                view.draw(canvas)
+                if (sheet) checkNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog().window)
+                    .decorView.draw(canvas)
             }
         }
         val file = File("build/ui-previews/$name.png")
@@ -643,6 +645,7 @@ class DashboardUiTest {
         val form = compose.onNodeWithTag("connection")
         val save = compose.onNodeWithContentDescription("保存并连接")
         val expanded = save.assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(form.getUnclippedBoundsInRoot().bottom <= expanded.top)
         form.performScrollToIndex(4)
         val compact = save.assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue(compact.right - compact.left < expanded.right - expanded.left)
@@ -670,6 +673,7 @@ class DashboardUiTest {
         form.performScrollToIndex(0)
         val restored = save.getUnclippedBoundsInRoot()
         assertEquals(expanded.right - expanded.left, restored.right - restored.left)
+        assertTrue(compose.onNodeWithText("刷新").assertIsDisplayed().getUnclippedBoundsInRoot().bottom <= restored.top)
         preview("settings-backend-compact", detail = true)
         compose.onNodeWithTag("controller-port").performTextReplacement("9093")
         save.performClick()

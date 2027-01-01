@@ -114,10 +114,11 @@ internal fun BackendPage(state: Dashboard, scroll: LazyListState, active: Boolea
     val validSecret = validControllerSecret(draft.secret)
     val enabled = active && !state.busy
     val canSave = enabled && endpoint != null && port != null && validSecret
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().testTag("connection"), state = scroll,
-            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // Keep the entire form viewport above the action, including while the IME is open.
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("connection"), state = scroll,
+            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (showHeading) item("heading") { SectionTitle(SettingsDetail.BACKEND.title) }
             item("choices") {
                 Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
@@ -186,8 +187,8 @@ internal fun BackendPage(state: Dashboard, scroll: LazyListState, active: Boolea
             contentDescription = label
             disabled()
         }
-        ExtendedFloatingActionButton(
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("save-backend").then(semantics),
+        SmallExtendedFloatingActionButton(
+            modifier = Modifier.align(Alignment.End).padding(16.dp).then(semantics),
             expanded = expanded, text = { Text(label) },
             icon = { if (state.busy) LoadingIndicator(Modifier.size(24.dp)) else Glyph(R.drawable.ic_save) },
             containerColor = if (canSave) colors.primaryContainer else colors.surfaceContainerHighest,
@@ -302,7 +303,7 @@ private fun BackendField(label: String, tag: String, value: String, keyboard: Ke
                          enabled: Boolean, error: Boolean, hint: String,
                          trailing: (@Composable () -> Unit)? = null, change: (String) -> Unit) {
     Surface(shape = rowShapes(0, 1).shape, color = MaterialTheme.colorScheme.surfaceBright) {
-        OutlinedTextField(value, change, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).testTag(tag),
+        OutlinedTextField(value, change, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag(tag),
             enabled = enabled, singleLine = true, isError = error, label = { Text(label) },
             shape = MaterialTheme.shapes.extraSmall, supportingText = { Text(hint) }, trailingIcon = trailing,
             visualTransformation = if (keyboard == KeyboardType.Password) PasswordVisualTransformation()
