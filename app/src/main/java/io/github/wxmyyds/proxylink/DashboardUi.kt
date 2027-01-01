@@ -10,7 +10,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -142,28 +141,41 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                 ) { padding ->
                     val body = Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()
                     if (shown != null) {
-                        PageLayout(shown.title, detailBars[shown.ordinal], 960.dp, body, showBack = true) {
-                            val scroll = detailScrolls[shown.ordinal]
-                            when (shown) {
-                                SettingsDetail.BACKEND -> BackendPage(state, scroll, shown == detail, actions::refresh,
-                                    actions::connect, showHeading = false)
-                                SettingsDetail.SUBSCRIPTIONS -> SubscriptionsPage(state, scroll, active = shown == detail,
-                                    onUpdate = actions::updateSubscription)
-                                SettingsDetail.UPDATES -> UpdatesPage(state, scroll, actions::upgrade)
-                                SettingsDetail.THEME -> ThemeSettingsPage(state.appearance, scroll, actions::setAppearance)
-                                SettingsDetail.OVERVIEW -> OverviewSettingsPage(state, actions, scroll)
-                                SettingsDetail.LOGS -> CompositionLocalProvider(LocalMessages provides messages) {
-                                    LogsPage(state, actions, scroll, paused) { paused = !paused }
-                                }
-                                SettingsDetail.ABOUT -> AboutPage(scroll)
+                        val scroll = detailScrolls[shown.ordinal]
+                        val bar = detailBars[shown.ordinal]
+                        @Composable fun Detail(content: @Composable () -> Unit) {
+                            PageLayout(shown.title, bar, 960.dp, body, showBack = true, content = content)
+                        }
+                        when (shown) {
+                            SettingsDetail.BACKEND -> Detail {
+                                BackendPage(state, scroll, shown == detail, actions::refresh, actions::connect, showHeading = false)
                             }
+                            SettingsDetail.SUBSCRIPTIONS -> Detail {
+                                SubscriptionsPage(state, scroll, active = shown == detail, onUpdate = actions::updateSubscription)
+                            }
+                            SettingsDetail.UPDATES -> Detail { UpdatesPage(state, scroll, actions::upgrade) }
+                            SettingsDetail.THEME -> Detail { ThemeSettingsPage(state.appearance, scroll, actions::setAppearance) }
+                            SettingsDetail.OVERVIEW -> Detail { OverviewSettingsPage(state, actions, scroll) }
+                            SettingsDetail.LOGS -> CompositionLocalProvider(LocalMessages provides messages) {
+                                key(state.session) {
+                                    LogsPage(state, actions, scroll, bar, body, shown == detail, paused) { paused = !paused }
+                                }
+                            }
+                            SettingsDetail.ABOUT -> Detail { AboutPage(scroll) }
                         }
                     } else {
                         HorizontalPager(pager, body, userScrollEnabled = detail == null, verticalAlignment = Alignment.Top) { index ->
                             val current = Page.entries[index]
                             val maxPageWidth = if (current == Page.HOME && state.version != null) 1120.dp else 960.dp
                             val title = if (current == Page.HOME) "ProxyLink" else current.title
-                            PageLayout(title, barStates[index], maxPageWidth) {
+                            if (current == Page.CONNECTIONS && state.version != null) {
+                                CompositionLocalProvider(LocalMessages provides messages) {
+                                    ConnectionsPage(state, browser, actions, barStates[index], active = current == page) { group ->
+                                        proxies.reveal(state.groups, group)
+                                        navigate(Page.PROXIES)
+                                    }
+                                }
+                            } else PageLayout(title, barStates[index], maxPageWidth) {
                                 when {
                                     current == Page.SETTINGS -> SettingsPage(state, settingsScroll) {
                                         if (page == Page.SETTINGS && detail == null) selectedDetail = it
@@ -171,13 +183,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                                     state.version == null -> BackendPage(state, rememberLazyListState(),
                                         current == page && detail == null, actions::refresh, actions::connect)
                                     current == Page.HOME -> Overview(state, overviewScroll, actions)
-                                    current == Page.PROXIES -> ProxyPage(state, proxies, actions)
-                                    else -> CompositionLocalProvider(LocalMessages provides messages) {
-                                        ConnectionsPage(state, browser, actions, active = current == page) { group ->
-                                            proxies.reveal(state.groups, group)
-                                            navigate(Page.PROXIES)
-                                        }
-                                    }
+                                    else -> ProxyPage(state, proxies, actions)
                                 }
                             }
                         }
@@ -190,9 +196,9 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
 
 // The title and body share the pager's translation, including a drag that snaps back.
 @Composable
-private fun PageLayout(
+internal fun PageLayout(
     title: String, barState: TopAppBarState, contentWidth: Dp, modifier: Modifier = Modifier,
-    showBack: Boolean = false, content: @Composable () -> Unit,
+    showBack: Boolean = false, actions: @Composable RowScope.() -> Unit = {}, content: @Composable () -> Unit,
 ) {
     val behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(barState)
     val background = MaterialTheme.colorScheme.background
@@ -211,6 +217,7 @@ private fun PageLayout(
             },
             title = { Text(title, Modifier.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = background, scrolledContainerColor = background),
+            actions = actions,
             scrollBehavior = behavior,
         )
         Box(Modifier.widthIn(max = contentWidth).fillMaxSize()) { content() }
@@ -249,25 +256,6 @@ internal fun SectionTitle(title: String, modifier: Modifier = Modifier, inset: D
     Text(title, modifier.padding(start = inset, bottom = 8.dp).semantics { heading() },
         style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
         maxLines = 2, overflow = TextOverflow.Ellipsis)
-}
-
-@Composable
-internal fun Dot(color: Color) = Box(Modifier.size(8.dp).background(color, CircleShape))
-
-@Composable
-internal fun SearchField(value: String, placeholder: String, onChange: (String) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    TextField(value, onChange, Modifier.fillMaxWidth(), singleLine = true, shape = CircleShape,
-        placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = { Glyph(R.drawable.ic_search) },
-        trailingIcon = if (value.isEmpty()) null else ({
-            ActionIcon(R.drawable.ic_close, "清空搜索") { onChange("") }
-        }),
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = colors.surfaceContainerHigh, unfocusedContainerColor = colors.surfaceBright,
-            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-        ),
-    )
 }
 
 @Composable

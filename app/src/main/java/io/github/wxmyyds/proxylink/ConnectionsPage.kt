@@ -25,7 +25,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actions: DashboardActions,
-                             active: Boolean, openGroup: (Group) -> Unit) {
+                             bar: TopAppBarState, active: Boolean, openGroup: (Group) -> Unit) {
     val snapshot = browser.frozen ?: state.connections
     val options = browser.options
     val tab = browser.tab
@@ -40,9 +40,10 @@ internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actio
             ConnectionTab.ALL -> snapshot.active + snapshot.closed
         }
     }
-    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val bodyWidth = minOf(maxWidth, 960.dp) - 32.dp
         val table = options.layout == ConnectionLayout.TABLE ||
-            (options.layout == ConnectionLayout.AUTO && maxWidth >= 736.dp)
+            (options.layout == ConnectionLayout.AUTO && bodyWidth >= 736.dp)
         val filter = remember(browser.query, browser.source, options, table) {
             ConnectionFilter(browser.query, browser.source, options, table)
         }
@@ -60,38 +61,39 @@ internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actio
             scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("ProxyLink", value))) }
         }
         val canWrite = active && !state.busy && !filter.invalid && state.resourcesError == null
-        Column {
-            ConnectedOptions(ConnectionTab.entries.map { it.label }, tab.ordinal) {
-                browser.tab = ConnectionTab.entries[it]
+        val frozen = browser.frozen != null
+        val commands = buildList {
+            add(StreamAction("筛选和显示", R.drawable.ic_filter) { settings = true })
+            if (!groups.isNullOrEmpty()) {
+                val all = browser.expanded.containsAll(groups.keys)
+                add(StreamAction(if (all) "收起全部分组" else "展开全部分组",
+                    if (all) R.drawable.ic_up else R.drawable.ic_down) {
+                    browser.expanded = if (all) emptySet() else groups.keys.toSet()
+                })
+            }
+            add(StreamAction("断开筛选结果", R.drawable.ic_close, canWrite && rows.any(::canClose)) {
+                closing = rows.filter(::canClose).mapTo(mutableSetOf()) { it.target }
+            })
+        }
+        StreamPage(
+            title = Page.CONNECTIONS.title, bar = bar, active = active,
+            choices = ConnectionTab.entries, selected = tab, label = ConnectionTab::label,
+            choose = {
+                browser.tab = it
                 browser.expanded = emptySet()
                 scroll.requestScrollToItem(0)
-            }
-            Spacer(Modifier.height(6.dp))
-            SearchField(browser.query, "搜索连接") {
+            },
+            status = if (frozen) "已暂停" else "", count = rows.size, total = data.size,
+            query = browser.query, placeholder = "搜索连接", search = {
                 browser.query = it.take(256)
                 scroll.requestScrollToItem(0)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val frozen = browser.frozen != null
-                val summary = if (rows.size == data.size) "${rows.size} 条" else "${rows.size}/${data.size} 条"
-                Text(if (frozen) "已暂停 · $summary" else summary, Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                if (groups != null && groups.isNotEmpty()) {
-                    val all = browser.expanded.containsAll(groups.keys)
-                    ActionIcon(if (all) R.drawable.ic_up else R.drawable.ic_down,
-                        if (all) "收起全部分组" else "展开全部分组") {
-                        browser.expanded = if (all) emptySet() else groups.keys.toSet()
-                    }
-                }
-                ActionIcon(R.drawable.ic_filter, "筛选和显示", tonal = browser.source != null || options.hide) { settings = true }
-                ActionIcon(if (frozen) R.drawable.ic_play else R.drawable.ic_pause,
-                    if (frozen) "继续显示连接" else "暂停显示连接", enabled = frozen || snapshot.time != 0L) {
-                    browser.frozen = if (frozen) null else snapshot
-                }
-                ActionIcon(R.drawable.ic_close, "断开筛选结果", enabled = canWrite && rows.any(::canClose)) {
-                    closing = rows.filter(::canClose).mapTo(mutableSetOf()) { it.target }
-                }
-            }
+            },
+            playback = StreamAction(if (frozen) "继续显示连接" else "暂停显示连接",
+                if (frozen) R.drawable.ic_play else R.drawable.ic_pause, frozen || snapshot.time != 0L) {
+                browser.frozen = if (frozen) null else snapshot
+            },
+            menu = commands,
+        ) {
             if (filter.invalid) Hint("正则表达式无效，已忽略无效条件")
             if (browser.source != null || options.hide) {
                 Hint(listOfNotNull(browser.source?.ifEmpty { "内部连接" }, if (options.hide) "已启用快速隐藏" else null).joinToString(" · "))
@@ -113,7 +115,7 @@ internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actio
             } else {
                 // One horizontal scroll container keeps the header and all visible rows aligned.
                 val tableWidth = 48.dp + options.columns.sumOf { it.columnWidth }.dp
-                val content = if (table) Modifier.horizontalScroll(horizontal).width(maxOf(this@BoxWithConstraints.maxWidth, tableWidth))
+                val content = if (table) Modifier.horizontalScroll(horizontal).width(maxOf(bodyWidth, tableWidth))
                     else Modifier.fillMaxWidth()
                 Column(content.weight(1f)) {
                     if (table) ConnectionTableHeader(options, browser::update)

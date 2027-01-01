@@ -8,7 +8,7 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 
 客户端默认连接 127.0.0.1:9090。仅允许 127.0.0.1、localhost（固定映射至 127.0.0.1）与 ::1 使用 HTTP。HTTPS 使用系统信任链与主机名校验。API 与 WebSocket 共享同一经校验的端点，不使用系统 HTTP 代理，不跟随重定向。概览的 HTTPS 检测使用单独的无鉴权客户端。应用不管理后端所在设备的进程。
 
-客户端将网络请求（Controller）、会话状态（DashboardModel）与 Compose 渲染分离。界面采用 Material 3 Expressive：小于 600dp 使用 ShortNavigationBar，其余使用折叠的 WideNavigationRail，配合 HorizontalPager 和连接式按钮。分组标题统一参考 ColdFront 的设置页，使用 titleSmall、primary 和 16dp 起始缩进，标题下留 8dp。一级页面依次为概览、代理、连接和设置。手机底栏与宽屏侧栏共用目的地和图标选择逻辑；Material Symbols Rounded 默认实心，导航未选中时为空心。设置二级页隐藏一级导航，各自保留列表和顶栏位置，返回时恢复设置首页的滚动位置。仅「日志」二级页订阅日志流，设置下的「概览」不会启动首页数据流或网络检测。每个分页内的 LargeFlexibleTopAppBar 与正文共用横向位移和独立的纵向折叠状态，一级页顶栏没有图标；七个设置二级页在 navigationIcon 位置使用与 ColdFront 相同的 28dp Material Symbols Rounded 返回箭头，支持 RTL 镜像。底栏和侧栏不跟随滑动。流订阅仍以停稳的页面为准。页面只经 DashboardActions 提交操作。MIUIX 留到后续阶段，复用同一模型和事件处理，不新增控制器。
+客户端将网络请求（Controller）、会话状态（DashboardModel）与 Compose 渲染分离。界面采用 Material 3 Expressive：小于 600dp 使用 ShortNavigationBar，其余使用折叠的 WideNavigationRail，配合 HorizontalPager 和连接式按钮。分组标题统一参考 ColdFront 的设置页，使用 titleSmall、primary 和 16dp 起始缩进，标题下留 8dp。一级页面依次为概览、代理、连接和设置。手机底栏与宽屏侧栏共用目的地和图标选择逻辑；Material Symbols Rounded 默认实心，导航未选中时为空心。设置二级页隐藏一级导航，各自保留列表和顶栏位置，返回时恢复设置首页的滚动位置。仅「日志」二级页订阅日志流，设置下的「概览」不会启动首页数据流或网络检测。每个分页内的 LargeFlexibleTopAppBar 与正文共用横向位移和独立的纵向折叠状态，仅在线连接页和日志页使用 actions 插槽；七个设置二级页在 navigationIcon 位置使用与 ColdFront 相同的 28dp Material Symbols Rounded 返回箭头，支持 RTL 镜像。底栏和侧栏不跟随滑动。流订阅仍以停稳的页面为准。页面只经 DashboardActions 提交操作。MIUIX 留到后续阶段，复用同一模型和事件处理，不新增控制器。
 
 ## 客户端设置
 
@@ -62,6 +62,8 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 优先使用 /proxies 中的名称。仅在订阅中出现的节点等候本次元数据读取，按 [提供商路由](https://github.com/MetaCubeX/mihomo/blob/v1.19.34/hub/route/provider.go) 使用唯一来源键，不使用卡片显示名。缺失、多个来源重名或来源键疑似 URL 时跳过，不猜测来源。每次只运行一批，最多三个并发请求。逐项回写结果，失败清除该项旧延迟。停止、刷新、重连、写操作或退后台会取消未完成的请求并忽略过期响应，核心已开始的探测可能自行完成。
 
 ## 连接与日志
+
+- 两页共用 StreamPage，搜索、暂停或继续与更多菜单放在折叠顶栏。标题下固定一行下拉单选和计数，连接状态、日志级别复用 ChoiceMenu。搜索框仅按需展开，返回先收起搜索并清空关键词。筛选菜单、搜索和导出不依赖列表项的生命周期。
 
 - 参考 zashboard 的 ConnectionsPage、store/connections 和 helper/search。连接页与统计共用一个前台 WebSocket，按相邻帧计数差与采样间隔推算速率，首帧及重连后首帧标记未知。只保留活动连接和最近 500 条已关闭明细，断流不视为全部关闭。暂停显示不停止统计。过滤支持多词、RE2/J 正则、来源、快速排除。字段选择和次序、布局、排序与分组按后端保存。详情仅显示允许的字段，不保留原响应，不对目标做第三方查询。代理链只负责定位并展开对应的策略组，选择节点仍在代理页完成。每条连接仅在 ID 和开始时间相同且快照连续时复用内存标识；确认和逐条提交前均按此标识核对，断流即失效。
 - 日志页面只消费当前会话的内存队列。原始视图是可选中文本快照，格式为接收时间、级别和正文，不是原始控制器响应。复制标记为敏感内容；显式导出用系统 CreateDocument，固定当次筛选快照，取消不写入，不请求存储权限。

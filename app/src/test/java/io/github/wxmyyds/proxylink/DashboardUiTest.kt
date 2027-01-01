@@ -282,7 +282,19 @@ class DashboardUiTest {
     private fun preview(name: String, detail: Boolean = false): Bitmap {
         compose.onNodeWithTag("page-title").assertIsDisplayed()
         val toolbar = hasAnyAncestor(hasTestTag("page-title"))
-        compose.onAllNodes(hasClickAction() and toolbar).assertCountEquals(if (detail) 1 else 0)
+        val stream = name.startsWith("connections") || name.startsWith("logs")
+        val expected = (if (detail) 1 else 0) + (if (stream) 3 else 0)
+        compose.onAllNodes(hasClickAction() and toolbar).assertCountEquals(expected)
+        if (stream) {
+            val title = if (detail) "日志" else "连接"
+            val pause = if (detail) "暂停日志" else "暂停显示连接"
+            for (label in listOf("搜索$title", pause, "更多${title}操作")) {
+                compose.onNode(hasContentDescription(label) and toolbar).assertIsDisplayed()
+                    .assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
+            }
+            compose.onNode(hasSetTextAction()).assertDoesNotExist()
+            compose.onNodeWithTag("stream-filter").assertIsDisplayed()
+        }
         if (detail) compose.onNode(hasContentDescription("返回") and toolbar).assertIsDisplayed()
             .assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
         else compose.onNodeWithContentDescription("返回").assertDoesNotExist()
@@ -535,11 +547,16 @@ class DashboardUiTest {
         compose.onNodeWithText("示例线路暂不可用").assertIsDisplayed()
         assertEquals(Feed.LOGS, actions.feed)
         preview("logs", detail = true)
+        compose.onNodeWithText("警告").assertDoesNotExist()
+        compose.onNodeWithContentDescription("搜索日志").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("暂不可用")
         compose.onNodeWithText("正在检查网络状态").assertDoesNotExist()
         compose.onNodeWithContentDescription("清空搜索").performClick()
         compose.onNodeWithText("正在检查网络状态").assertIsDisplayed()
-        compose.onNodeWithText("警告").performClick()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        assertEquals(Feed.LOGS, actions.feed)
+        selectStreamFilter("全部", "警告")
         compose.onNodeWithText("正在检查网络状态").assertDoesNotExist()
         compose.onNodeWithContentDescription("暂停日志").performClick()
         compose.onNodeWithContentDescription("继续日志").assertIsDisplayed()
@@ -1034,6 +1051,15 @@ class DashboardUiTest {
         assertNull(actions.feed)
     }
 
+    private fun selectStreamFilter(current: String, next: String) {
+        val button = compose.onNodeWithTag("stream-filter")
+        button.assert(hasText(current)).performClick()
+        compose.onNode(hasText(current) and isSelected()).assertIsDisplayed()
+        compose.onNodeWithText(next).performClick()
+        compose.onNode(isPopup()).assertDoesNotExist()
+        button.assert(hasText(next))
+    }
+
     private fun connectionSample(): ConnectionSnapshot {
         fun row(id: String, host: String, closed: Boolean = false) = ConnectionRow(ConnectionTarget(id),
             Connection("192.0.2.1", host, "demo", "线路 A", "默认线路", Totals(1, 2400, 91000),
@@ -1058,13 +1084,18 @@ class DashboardUiTest {
         compose.onNodeWithText("cdn.example.org:443").assertIsDisplayed()
         compose.onNodeWithContentDescription("继续显示连接").performClick()
         compose.onNodeWithText("cdn.example.org:443").assertDoesNotExist()
-        compose.onNodeWithText("已关闭").performClick()
+        compose.onNodeWithText("已关闭").assertDoesNotExist()
+        selectStreamFilter("活动", "已关闭")
         compose.onNodeWithText("old.example.org:443").assertIsDisplayed()
-        compose.onNodeWithContentDescription("断开筛选结果").assertIsNotEnabled()
-        compose.onNodeWithText("全部").performClick()
+        selectStreamFilter("已关闭", "全部")
+        compose.onNodeWithContentDescription("搜索连接").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("api 443")
         compose.onNodeWithText("old.example.org:443").assertDoesNotExist()
-        compose.onNodeWithContentDescription("断开筛选结果").performClick()
+        compose.onNodeWithText("1/2 条").assertIsDisplayed()
+        captureWindow("connections-search")
+        compose.onNodeWithContentDescription("更多连接操作").performClick()
+        compose.onNodeWithText("筛选和显示").assertIsDisplayed()
+        compose.onNodeWithText("断开筛选结果").performClick()
         compose.onNodeWithText("取消").performClick()
         assertNull(actions.closing)
         compose.onNodeWithContentDescription("断开 api.example.org:443").performClick()
@@ -1073,12 +1104,23 @@ class DashboardUiTest {
         assertNull(actions.feed)
     }
 
+    @Test fun closedConnectionsNeverEnableTheBatchAction() {
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample.copy(connections = connectionSample()), actions) } }
+        compose.onNodeWithText("连接").performClick()
+        compose.onNodeWithText("断开筛选结果").assertDoesNotExist()
+        selectStreamFilter("活动", "已关闭")
+        compose.onNodeWithContentDescription("更多连接操作").performClick()
+        compose.onNodeWithText("断开筛选结果").assertIsNotEnabled()
+        assertNull(actions.closing)
+    }
+
     @Test fun batchConfirmationNeverFollowsReusedIdsOrNewArrivals() {
         val original = connectionSample()
         val data = mutableStateOf(sample.copy(connections = original))
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
         compose.onNodeWithText("连接").performClick()
-        compose.onNodeWithContentDescription("断开筛选结果").performClick()
+        compose.onNodeWithContentDescription("更多连接操作").performClick()
+        compose.onNodeWithText("断开筛选结果").performClick()
         compose.onNodeWithText("断开 2 条连接？").assertIsDisplayed()
         val first = original.active.first()
         val fresh = listOf(first.copy(downRate = 4096), first.copy(target = ConnectionTarget("two")),
@@ -1114,12 +1156,12 @@ class DashboardUiTest {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data, actions) } }
         compose.onNodeWithText("设置").performClick()
         compose.onNodeWithText("日志").performScrollTo().performClick()
-        compose.onNodeWithContentDescription("导出日志").assertIsDisplayed()
-        compose.onNodeWithText("原始视图").assertIsDisplayed()
+        compose.onNodeWithText("导出日志").assertDoesNotExist()
+        compose.onNodeWithText("原始视图").assertDoesNotExist()
         preview("logs-compact", detail = true)
-        compose.onNodeWithText("警告").performClick()
+        selectStreamFilter("全部", "警告")
         compose.onAllNodesWithText("同一时刻").assertCountEquals(2)
-        compose.onNodeWithText("错误").performClick()
+        selectStreamFilter("警告", "错误")
         compose.onNodeWithText("故障").assertIsDisplayed()
         compose.onNodeWithText("同一时刻").assertDoesNotExist()
     }
@@ -1136,18 +1178,25 @@ class DashboardUiTest {
             assertTrue(clip.getItemAt(0).text.endsWith("[WARNING] 示例线路暂不可用"))
             assertTrue(clip.description.extras?.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE) == true)
         }
-        compose.onNodeWithText("原始视图").performClick().assertIsOn()
+        compose.onNodeWithContentDescription("更多日志操作").performClick()
+        compose.onNodeWithText("导出日志").assertIsEnabled()
+        compose.onNodeWithText("清空日志").assertIsEnabled()
+        compose.onNodeWithText("原始视图").performClick()
+        compose.onNode(isPopup()).assertDoesNotExist()
         compose.runOnIdle { data.value = sample.copy(logs = listOf(LogEntry("info", "新记录", 9000))) }
         compose.onNodeWithTag("raw-logs").assert(hasText("正在检查网络状态", substring = true))
             .assert(hasText("示例线路暂不可用", substring = true))
+        preview("logs-raw-dark", detail = true)
+        compose.onNodeWithContentDescription("更多日志操作").performClick()
+        compose.onNodeWithText("原始视图").assertIsSelected()
         compose.onNodeWithText("复制筛选结果").performClick()
         compose.runOnIdle { assertEquals(3, clipboard.primaryClip!!.getItemAt(0).text.lines().size) }
-        compose.onNodeWithContentDescription("导出日志").assertIsEnabled()
-        preview("logs-raw-dark", detail = true)
+        compose.onNodeWithContentDescription("更多日志操作").performClick()
         compose.onNodeWithText("原始视图").performClick()
         compose.onNodeWithText("新记录").assertIsDisplayed()
-        compose.onNodeWithText("错误").performClick()
-        compose.onNodeWithContentDescription("导出日志").assertIsNotEnabled()
+        selectStreamFilter("全部", "错误")
+        compose.onNodeWithContentDescription("更多日志操作").performClick()
+        compose.onNodeWithText("导出日志").assertIsNotEnabled()
         compose.onNodeWithText("复制筛选结果").assertIsNotEnabled()
     }
 

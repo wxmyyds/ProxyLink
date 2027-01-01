@@ -1,4 +1,5 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 
 package io.github.wxmyyds.proxylink
 
@@ -8,7 +9,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,7 +24,6 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -72,18 +71,9 @@ private fun List<LogEntry>.lines(filter: LogFilter, query: String): List<LogLine
 
 @Composable
 internal fun LogsPage(state: Dashboard, actions: DashboardActions, scroll: LazyListState,
-                      paused: Boolean, togglePause: () -> Unit) {
-    key(state.session) {
-        LogViewer(state.logs, state.logError, scroll, paused, togglePause,
-            reconnect = { actions.observe(Feed.LOGS) }, clear = actions::clearLogs)
-    }
-}
-
-@Composable
-internal fun LogViewer(
-    logs: List<LogEntry>, error: String?, scroll: LazyListState, paused: Boolean,
-    togglePause: () -> Unit, reconnect: () -> Unit, clear: () -> Unit,
-) {
+                      bar: TopAppBarState, modifier: Modifier, active: Boolean, paused: Boolean, togglePause: () -> Unit) {
+    val logs = state.logs
+    val error = state.logError
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(LogFilter.ALL) }
     // Only freeze what is shown. Selection handles must not move as live entries arrive.
@@ -93,7 +83,6 @@ internal fun LogViewer(
     val needle = query.trim()
     val results = remember(source, filter, needle) { source.lines(filter, needle) }
     val text = remember(results) { results.joinToString("\n", transform = LogLine::plainText) }
-    // The filter header can be disposed while the document picker is open.
     val export = rememberLogExport(text)
     val focus = LocalFocusManager.current
     val clipboard = rememberSensitiveClipboard()
@@ -107,36 +96,44 @@ internal fun LogViewer(
         scroll.requestScrollToItem(0)
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        LogToolbar(paused, error != null, results.size, source.size, snapshot != null,
-            togglePause, reconnect, jump = if (awayFromTop) ::resetPosition else null,
-            clear = {
-                snapshot = null
-                clear()
-                resetPosition()
-            })
+    val status = when {
+        paused -> "已暂停"
+        error != null -> "已中断"
+        snapshot != null -> "快照"
+        else -> "实时"
+    }
+    val playback = when {
+        paused -> StreamAction("继续日志", R.drawable.ic_play, run = togglePause)
+        error != null -> StreamAction("重连日志", R.drawable.ic_refresh) { actions.observe(Feed.LOGS) }
+        else -> StreamAction("暂停日志", R.drawable.ic_pause, run = togglePause)
+    }
+    val commands = buildList {
+        add(StreamAction("原始视图", R.drawable.ic_article, source.isNotEmpty(), checked = snapshot != null) {
+            snapshot = if (snapshot == null) logs else null
+            resetPosition()
+        })
+        add(StreamAction("复制筛选结果", R.drawable.ic_content_copy, text.isNotEmpty()) { copy(text) })
+        add(StreamAction("导出日志", R.drawable.ic_save, export != null) { export?.invoke() })
+        if (awayFromTop) add(StreamAction("回到顶部", R.drawable.ic_up, run = ::resetPosition))
+        add(StreamAction("清空日志", R.drawable.ic_clear, source.isNotEmpty()) {
+            snapshot = null
+            actions.clearLogs()
+            resetPosition()
+        })
+    }
+    StreamPage(
+        title = SettingsDetail.LOGS.title, bar = bar, active = active, modifier = modifier, showBack = true,
+        choices = LogFilter.entries, selected = filter, label = LogFilter::label,
+        choose = { filter = it; resetPosition() }, status = status, count = results.size, total = source.size,
+        query = query, placeholder = "搜索正文、级别或时间",
+        search = { query = it; scroll.requestScrollToItem(0) }, playback = playback, menu = commands,
+    ) {
+        if (!paused && error != null) Text(error, color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodyMedium)
         LazyColumn(Modifier.fillMaxSize().testTag("logs"), state = scroll,
             contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(RowGap)) {
-            // At the top this stable header follows the stream. Farther down, the first
-            // visible log key keeps the reading position without cancelling a drag or fling.
-            item("filters") {
-                Column(Modifier.padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!paused && error != null) Text(error, color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium)
-                    SearchField(query, "搜索正文、级别或时间") {
-                        query = it
-                        scroll.requestScrollToItem(0)
-                    }
-                    ConnectedOptions(LogFilter.entries.map { it.label }, filter.ordinal) {
-                        filter = LogFilter.entries[it]
-                        resetPosition()
-                    }
-                    LogViewOptions(snapshot != null, source.isNotEmpty(), text, copy, export) { raw ->
-                        snapshot = if (raw) logs else null
-                        resetPosition()
-                    }
-                }
-            }
+            // A stable first item follows new arrivals at the top without moving older rows under a reader.
+            item("start") { Spacer(Modifier.height(1.dp)) }
             when {
                 results.isEmpty() -> item("empty") {
                     EmptyState(R.drawable.ic_article, when {
@@ -161,58 +158,6 @@ internal fun LogViewer(
                     LogRow(line, i, results.size, needle, copy)
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun LogToolbar(
-    paused: Boolean, interrupted: Boolean, count: Int, total: Int, snapshot: Boolean,
-    togglePause: () -> Unit, reconnect: () -> Unit, jump: (() -> Unit)?, clear: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val status = when {
-        paused -> "已暂停"
-        interrupted -> "已中断"
-        snapshot -> "快照"
-        else -> "实时"
-    }
-    val amount = if (count == total) "$count 条" else "$count/$total"
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Dot(when {
-            paused -> colors.outline
-            interrupted -> colors.error
-            else -> colors.primary
-        })
-        Spacer(Modifier.width(8.dp))
-        SectionTitle("$status · $amount", Modifier.weight(1f).padding(top = 8.dp), inset = 0.dp)
-        if (jump != null) ActionIcon(R.drawable.ic_up, "回到顶部", onClick = jump)
-        ActionIcon(R.drawable.ic_clear, "清空日志", enabled = total > 0, onClick = clear)
-        when {
-            paused -> ActionIcon(R.drawable.ic_play, "继续日志", tonal = true, onClick = togglePause)
-            interrupted -> ActionIcon(R.drawable.ic_refresh, "重连日志", tonal = true, onClick = reconnect)
-            else -> ActionIcon(R.drawable.ic_pause, "暂停日志", tonal = true, onClick = togglePause)
-        }
-    }
-}
-
-@Composable
-private fun LogViewOptions(
-    raw: Boolean, enabled: Boolean, text: String, copy: (String) -> Unit, export: (() -> Unit)?, change: (Boolean) -> Unit,
-) {
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
-        itemVerticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).width(IntrinsicSize.Max).clip(MaterialTheme.shapes.large)
-            .toggleable(raw, enabled = enabled, role = Role.Switch, onValueChange = change)
-            .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Switch(checked = raw, onCheckedChange = null, enabled = enabled)
-            Text("原始视图", style = MaterialTheme.typography.labelLarge,
-                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { copy(text) }, enabled = text.isNotEmpty()) { Text("复制筛选结果") }
-            ActionIcon(R.drawable.ic_save, "导出日志", enabled = export != null) { export?.invoke() }
         }
     }
 }
