@@ -45,17 +45,22 @@ find_pid() {
     return 1
 }
 
+stage_config() (
+    # The EXIT handler is scoped to staging, not the lifecycle status trap.
+    temp=$(mktemp "$DATA/.config.XXXXXX") || fail 'Cannot stage config'
+    trap 'rm -f "$temp"' EXIT
+    trap 'exit 1' HUP INT TERM
+    key=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+    [ "${#key}" -eq 32 ] || fail 'Cannot generate controller key'
+    printf 'secret: "%s"\n' "$key" > "$temp" &&
+        cat "$MODDIR/config.yaml" >> "$temp" && ln -T "$temp" "$CONFIG" || fail 'Cannot deploy configuration'
+)
+
 prepare() {
-    local key temp
     [ ! -L "$DATA/bin" ] && [ ! -L "$CORE" ] && [ ! -L "$CONFIG" ] || fail 'Unexpected symbolic link'
     mkdir -p "$DATA/bin" || fail 'Cannot prepare bin directory'
     if [ ! -e "$CONFIG" ]; then
-        key=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-        [ "${#key}" -eq 32 ] || fail 'Cannot generate controller key'
-        temp=$(mktemp "$DATA/.config.XXXXXX") || fail 'Cannot stage config'
-        printf 'secret: "%s"\n' "$key" > "$temp" &&
-            cat "$MODDIR/config.yaml" >> "$temp" && mv "$temp" "$CONFIG" || fail 'Cannot deploy configuration'
-        unset key
+        stage_config || exit 1
     fi
 }
 
@@ -108,6 +113,9 @@ start() {
     describe '正在校验配置'
     note 'Validating configuration'
     "$CORE" -t -d "$DATA" >> "$LOG" 2>&1 || fail 'Config validation failed; check module log'
+    # Validation may block on external resources. Recheck before actually launching.
+    check_enabled
+    check_start
     # Do not let the daemon inherit the lock. Keep the executable in DATA for /upgrade.
     nohup "$BB" setuidgid root:3004 "$CORE" -d "$DATA" 9>&- </dev/null >> "$LOG" 2>&1 &
     p=$!
@@ -115,7 +123,15 @@ start() {
     while [ "$i" -lt 12 ]; do
         sleep 0.5
         if owned "$p"; then
-            printf '%s\n' "$p" > "$PIDFILE" || fail 'Cannot record PID'
+            if ! printf '%s\n' "$p" > "$PIDFILE"; then
+                # Roll back this child only. Never look up a replacement PID on failure.
+                if ! stop_pid "$p"; then
+                    trap - EXIT
+                    describe '无法记录 PID · 请检查进程状态'
+                    fail 'Cannot record PID; rollback not confirmed, check process status'
+                fi
+                fail 'Cannot record PID; startup rolled back'
+            fi
             trap - EXIT
             describe "运行中 · PID $p"
             note "Mihomo started: $p"
@@ -127,20 +143,26 @@ start() {
     fail 'Startup not confirmed; check module log'
 }
 
-stop() {
+stop_pid() {
     local p i
-    if ! p=$(find_pid); then printf 'Not running\n'; return 0; fi
-    owned "$p" && kill -TERM "$p" || fail 'Cannot stop process'
+    p=$1
+    owned "$p" && kill -TERM "$p" || return 1
     i=0
     while owned "$p" && [ "$i" -lt 10 ]; do
         sleep 0.5
         i=$((i + 1))
     done
     if owned "$p"; then
-        kill -KILL "$p" || fail 'Cannot terminate process'
+        kill -KILL "$p" || return 1
         sleep 0.5
     fi
-    if owned "$p"; then fail 'Process still active'; fi
+    ! owned "$p"
+}
+
+stop() {
+    local p
+    if ! p=$(find_pid); then printf 'Not running\n'; return 0; fi
+    stop_pid "$p" || fail 'Cannot confirm process stopped'
     rm -f "$PIDFILE"
     describe '已停止'
     note 'Mihomo stopped'
