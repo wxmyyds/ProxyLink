@@ -39,6 +39,7 @@ internal data class Dashboard(
     val restarting: Boolean = false,
     val hotspot: HotspotState = HotspotState(),
     val hasSu: Boolean = false,
+    val hasSubscriptionController: Boolean = false,
     val editor: SubscriptionDraft? = null,
     val subscriptionNotice: String? = null,
     val updatingProvider: String? = null,
@@ -62,6 +63,7 @@ internal data class Dashboard(
 ) {
     val subscriptionBlocker get() = when {
         !hasSu -> "需要在 KernelSU 中预先授予 SU 权限，然后重新启动应用"
+        !hasSubscriptionController -> "添加订阅需要安装包含 ARM64 订阅控制器的应用"
         backendReadError || !backend.mihomo || backend.protocol != BackendProtocol.HTTP ||
             backend.host != "127.0.0.1" -> "仅支持本机 ProxyLink 模块的 Mihomo 后端"
         else -> null
@@ -106,6 +108,7 @@ private val networkSession = NetworkSession()
 internal class DashboardModel(application: Application) : AndroidViewModel(application), DashboardActions {
     private val settings = ClientSettings(application)
     private val hotspot = HotspotSettings(application)
+    private val module = ModuleController(application)
     private val mutable = MutableStateFlow(Dashboard(busy = true, appearance = settings.appearance,
         hotspot = HotspotState(hotspot.subnet)))
     val state = mutable.asStateFlow()
@@ -125,8 +128,8 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     init {
         viewModelScope.launch { checks.state.collect { value -> mutable.update { it.copy(network = value) } } }
         viewModelScope.launch {
-            val granted = withContext(Dispatchers.IO) { ModuleController.preauthorized }
-            mutable.update { it.copy(hasSu = granted) }
+            val (granted, installed) = withContext(Dispatchers.IO) { ModuleController.preauthorized to module.installed }
+            mutable.update { it.copy(hasSu = granted, hasSubscriptionController = installed) }
         }
         viewModelScope.launch {
             HotspotService.connection.collect {
@@ -197,7 +200,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         controller = Controller(backend, secret)
         mutable.update { Dashboard(session = it.session + 1, backend = backend, hasSecret = secret.isNotEmpty(),
             appearance = it.appearance, network = checks.state.value, hotspot = it.hotspot,
-            hasSu = it.hasSu, editor = it.editor) }
+            hasSu = it.hasSu, hasSubscriptionController = it.hasSubscriptionController, editor = it.editor) }
         refresh()
     }
 
@@ -319,7 +322,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         if (!current.canAddSubscription || !draft.validName || draft.address == null) return
         mutable.update { it.copy(editor = draft.copy(saving = true, error = null)) }
         viewModelScope.launch {
-            val error = ModuleController.addSubscription(draft, current.backend.port)
+            val error = module.addSubscription(draft, current.backend.port)
             mutable.update {
                 if (error != null) it.copy(editor = draft.copy(error = error))
                 else it.copy(editor = null, subscriptionNotice = "已写入模块配置。请启动或重启后端后查看订阅。")

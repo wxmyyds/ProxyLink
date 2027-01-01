@@ -6,7 +6,7 @@ Android（普通应用）→ 本机 HTTP 或 HTTPS / Bearer → Mihomo External 
 
 KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日志和启动环境
 
-确认添加订阅 → 预授权 KernelSU → 本机模块的一次性订阅控制器 → 本模块已有配置
+确认添加订阅 → 预授权 KernelSU → APK 随附的一次性订阅控制器 → 本模块已有配置
 
 热点设置 → libxposed 远程偏好 → 网络共享进程中的 Wi-Fi 地址分配
 
@@ -93,8 +93,8 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 ## 订阅导入与模块写入
 
 - `MainActivity` 的冷启动和 `onNewIntent` 接收 [Clash install-config](https://github.com/MetaCubeX/ClashMetaForAndroid/blob/main/app/src/main/java/com/github/kr328/clash/ExternalControlActivity.kt)、HTTP(S) YAML 链接和纯文本分享。手动添加和导入共用内存草稿，不读文件 URI、不下载、不在 Intent 中接受模块路径，不自动保存或覆盖正在编辑的草稿。确认框只展示目标来源，不展示令牌。
-- 进程首次加载只读检查 [KernelSU sucompat](https://github.com/tiann/KernelSU/blob/0225fe2780312e9a8187eb289356c78da5551d86/kernel/feature/sucompat.c) 的白名单虚拟路径；不执行授权探测命令，无法确认时禁用。确认保存后由 [ksud 的 -s 选择器](https://github.com/tiann/KernelSU/blob/0225fe2780312e9a8187eb289356c78da5551d86/userspace/ksud/src/su.rs) 直接启动固定的 `subscription-controller` 原生程序，不执行 Shell。stdin 是最多 16 KiB 的名称、URL、端口 JSON。只有退出码 0 和固定成功回执同时匹配才确认写入，失败不重试。预授权不能替代操作系统执行时的权限约束。
-- [模块控制器](../module/subscription/) 不常驻、不联网。只在本模块启用、路径和身份安全、已有配置与当前 HTTP 回环端口一致时持生命周期锁写入。解析单份不超过 2 MiB 的 YAML，按节点位置插入带独立缓存路径的 HTTP provider，或仅替换精确匹配的初始模板占位块。保留其他字节、锚点与注释；拒绝冲突和不支持的映射。再次解析验证、核对原文件，同目录 0600 暂存并同步、保留旧文件硬链接、原子替换、同步目录和回读；失败时不覆盖第三方修改。保存不等于核心已重载，节点和订阅列表仍由 Mihomo API 提供。
+- 进程首次加载只读检查 [KernelSU sucompat](https://github.com/tiann/KernelSU/blob/0225fe2780312e9a8187eb289356c78da5551d86/kernel/feature/sucompat.c) 的白名单虚拟路径；不执行授权探测命令，无法确认时禁用。确认保存后由 [ksud 的 -s 选择器](https://github.com/tiann/KernelSU/blob/0225fe2780312e9a8187eb289356c78da5551d86/userspace/ksud/src/su.rs) 直接启动 APK 随附的 ARM64 原生程序，不执行 Shell。由 Android 包管理器从签名 APK 解压到 `applicationInfo.nativeLibraryDir`；仅定位其中固定的 `libproxylink_subscription.so`，不从可写数据目录、模块目录或外部链接加载程序。该文件是独立 PIE 而非 JNI 接口。未安装或不可执行时禁用写入。stdin 是最多 16 KiB 的名称、URL、端口 JSON。只有退出码 0 和固定成功回执同时匹配才确认写入，失败不重试。预授权不能替代操作系统执行时的权限约束。
+- [订阅控制器](../app/subscription/) 不常驻、不联网。只在本模块启用、`module.prop` 唯一 ID 为 `proxylink`、路径和身份安全、已有配置与当前 HTTP 回环端口一致时持生命周期锁写入。解析单份不超过 2 MiB 的 YAML，按节点位置插入带独立缓存路径的 HTTP provider，或仅替换精确匹配的初始模板占位块。保留其他字节、锚点与注释；拒绝冲突和不支持的映射。再次解析验证、核对原文件，同目录 0600 暂存并同步、保留旧文件硬链接、原子替换、同步目录和回读；失败时不覆盖第三方修改。保存不等于核心已重载，节点和订阅列表仍由 Mihomo API 提供。
 
 ## Wi-Fi 热点 Hook
 

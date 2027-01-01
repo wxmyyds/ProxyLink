@@ -5,8 +5,6 @@
 [ "$API" -ge 34 ] || abort 'This build targets Android 14 and later'
 [ -s "$MODPATH/core.sh" ] || abort 'Missing core installer'
 [ -s "$MODPATH/config.yaml" ] || abort 'Missing configuration template'
-[ -s "$MODPATH/subscription-controller" ] || abort 'Missing subscription controller'
-set_perm "$MODPATH/subscription-controller" 0 0 0755 || abort 'Controller permissions failed'
 for script in service action uninstall control; do
     set_perm "$MODPATH/$script.sh" 0 0 0755 || abort 'Script permissions failed'
 done

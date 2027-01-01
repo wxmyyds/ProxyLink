@@ -32,7 +32,9 @@ sing-box 需开启 Clash API，支持面板更新与标准模式切换，不提�
 
 ### 添加和导入订阅
 
-1. 安装配套 KernelSU 模块并完成首次配置生成。在 KernelSU 管理器中预先为 ProxyLink 授权，重新启动应用进程。应用不弹窗申请，不能确认预授权时添加和保存不可用；通过控制器查看、更新已有订阅不需要 SU。
+订阅写入工具随 APK 分发，不常驻。已有 ProxyLink 模块且配置结构兼容时，只需更新应用，无需重刷模块。
+
+1. 确保已安装并启用 ProxyLink KernelSU 模块，且已生成首次配置。在 KernelSU 管理器中预先为 ProxyLink 授权，重新启动应用进程。应用不弹窗申请，不能确认预授权时添加和保存不可用；通过控制器查看、更新已有订阅不需要 SU。
 2. 选择本机 HTTP Mihomo（回环地址，端口须与模块匹配）。打开「设置 → 订阅 → 添加订阅」，即使核心尚未启动也可添加。填写名称、HTTP(S) 地址，建议使用 HTTPS。
 3. 也可打开网站的 `clash://install-config?url=…&name=…`、`clashmeta://`、`clash-verge://` 或 `mihomo://` 同类链接，或将链接以纯文本分享给 ProxyLink。系统能分发的 HTTP(S) YAML 链接也可打开。Android 12 起未验证域名通常直接进入浏览器，这时请用「分享」。不接管全部网站，不导入本地文件或整份规则。
 4. 核对来源后点右下角「保存」并确认。首次替换模板占位订阅，此后新增独立提供商，不覆盖已有同名或同地址订阅。保存不等于已下载或生效：首次请从管理器启动，已运行时可在「在线更新」重启后端。自定义代理组需自行引用新提供商，默认模板的 `include-all` 组会包含新节点。
@@ -62,8 +64,8 @@ sing-box 需开启 Clash API，支持面板更新与标准模式切换，不提�
 
 | Artifact | 内容 |
 |---|---|
-| `ProxyLink-Android-R8` | `app-release.apk`，已开启 R8 代码优化和资源裁剪 |
-| `ProxyLink-KernelSU-arm64` | `ProxyLink-KernelSU-arm64.zip`，包内不含代理核心，直接交给 KernelSU 管理器 |
+| `ProxyLink-Android-R8` | `app-release.apk`，已开启 R8 代码优化和资源裁剪，内含 ARM64 订阅写入工具 |
+| `ProxyLink-KernelSU-arm64` | `ProxyLink-KernelSU-arm64.zip`，不含代理核心或订阅写入工具，直接交给 KernelSU 管理器 |
 | `ProxyLink-UI-previews` | 界面预览 PNG |
 
 版本名均为 `test-<提交 SHA 前 7 位>`，版本号固定为 1。APK 使用临时测试签名；签名不同或已安装版本号更高时，Android 可能拒绝覆盖安装。

@@ -27,6 +27,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
           gradle-version: '8.13'
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Test subscription controller in sandbox
+        run: |
+          bash -n ci/build-subscription.sh
+          go -C app/subscription test -mod=readonly -count=1 ./...
+          go -C app/subscription mod verify
       - name: Test and optimize client
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleRelease
       - name: Verify optimized APK and test version
@@ -39,6 +48,17 @@ jobs:
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
           grep -F "package: name='io.github.wxmyyds.proxylink' versionCode='1' versionName='test-${BUILD_SHA:0:7}'" "$RUNNER_TEMP/badging.txt"
           if grep -q '^application-debuggable' "$RUNNER_TEMP/badging.txt"; then exit 1; fi
+          generated=app/build/generated/subscription
+          helper=arm64-v8a/libproxylink_subscription.so
+          unzip -p "$apk" "lib/$helper" | cmp - "$generated/jniLibs/$helper"
+          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/manifest.txt"
+          # An absent attribute defaults to extraction. Reject explicit opt-out and
+          # require the compressed entry produced by legacy native packaging.
+          if grep -E 'android:extractNativeLibs.*0x0+$' "$RUNNER_TEMP/manifest.txt"; then exit 1; fi
+          unzip -lv "$apk" "lib/$helper" | grep -F 'Defl:'
+          for name in Go-LICENSE yaml-LICENSE yaml-NOTICE; do
+            unzip -p "$apk" "assets/licenses/$name" | cmp - "$generated/assets/licenses/$name"
+          done
           unzip -p "$apk" assets/licenses/ProxyLink.txt | cmp - LICENSE
           for name in zashboard MaterialKolor colormath MaterialSymbols RE2J libxposed; do
             unzip -p "$apk" "assets/licenses/$name.txt" | cmp - "app/src/main/assets/licenses/$name.txt"
@@ -66,13 +86,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ env.BUILD_SHA }}
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version: '1.25.x'
-          cache: false
       - name: Check lifecycle in sandbox
         run: bash ci/check-module.sh
-      - name: Package and verify KernelSU module
+      - name: Package and verify script-only module
         run: bash ci/package-module.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

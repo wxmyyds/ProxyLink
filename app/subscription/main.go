@@ -49,18 +49,15 @@ func main() {
 	if os.Geteuid() != 0 {
 		return
 	}
-	self, err := os.Stat("/proc/self/exe")
-	if err == nil {
-		status = run(os.Stdin, os.Stdout, "/data/adb", self)
-	}
+	status = run(os.Stdin, os.Stdout, "/data/adb")
 }
 
-func run(input io.Reader, output io.Writer, adb string, self os.FileInfo) int {
+func run(input io.Reader, output io.Writer, adb string) int {
 	r, ok := readRequest(input)
 	if !ok {
 		return invalid
 	}
-	if status := update(adb, self, r); status != confirmed {
+	if status := update(adb, r); status != confirmed {
 		return status
 	}
 	if n, err := io.WriteString(output, receipt); err != nil || n != len(receipt) {

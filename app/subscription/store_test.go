@@ -11,7 +11,6 @@ import (
 
 type sandbox struct {
 	adb, data, mod, config string
-	self                   os.FileInfo
 }
 
 func must(t *testing.T, err error) {
@@ -29,20 +28,16 @@ func fixture(t *testing.T, source string) sandbox {
 	must(t, os.MkdirAll(mod, 0700))
 	must(t, os.Mkdir(data, 0700))
 	must(t, os.WriteFile(filepath.Join(mod, "module.prop"), []byte("id=proxylink\n"), 0600))
-	binary := filepath.Join(mod, "subscription-controller")
-	must(t, os.WriteFile(binary, []byte("fixture"), 0755))
-	self, err := os.Stat(binary)
-	must(t, err)
 	must(t, os.WriteFile(filepath.Join(data, ".lock"), nil, 0600))
 	config := filepath.Join(data, configName)
 	must(t, os.WriteFile(config, []byte(source), 0600))
-	return sandbox{adb, data, mod, config, self}
+	return sandbox{adb, data, mod, config}
 }
 
 func (s sandbox) expect(t *testing.T, input string, want int) {
 	t.Helper()
 	var output strings.Builder
-	got := run(strings.NewReader(input), &output, s.adb, s.self)
+	got := run(strings.NewReader(input), &output, s.adb)
 	marker := ""
 	if want == 0 {
 		marker = "proxylink:added\n"
@@ -65,7 +60,7 @@ func (s sandbox) read(t *testing.T) string {
 }
 
 func TestTemplateAndReceipt(t *testing.T) {
-	template, err := os.ReadFile("../config.yaml")
+	template, err := os.ReadFile("../../module/config.yaml")
 	must(t, err)
 	original := "secret: \"synthetic\"\n" + string(template)
 	s := fixture(t, original)
@@ -124,8 +119,22 @@ func TestLifecycleGuard(t *testing.T) {
 	}
 }
 
+func TestRejectWrongModuleIdentity(t *testing.T) {
+	s := fixture(t, endpoint)
+	prop := filepath.Join(s.mod, "module.prop")
+	for _, text := range []string{"", "id=other\n", "# id=proxylink\n", "id=proxylink\nid=other\n"} {
+		must(t, os.WriteFile(prop, []byte(text), 0600))
+		s.expect(t, testInput, unavailable)
+	}
+	must(t, os.Remove(prop))
+	s.expect(t, testInput, unavailable)
+	if s.read(t) != endpoint {
+		t.Fatal("configuration modified without a matching module")
+	}
+}
+
 func TestRejectUnsafePaths(t *testing.T) {
-	for _, name := range []string{"proxylink", "proxylink/config.yaml", "proxylink/.lock", "modules", "modules/proxylink", "modules/proxylink/subscription-controller"} {
+	for _, name := range []string{"proxylink", "proxylink/config.yaml", "proxylink/.lock", "modules", "modules/proxylink", "modules/proxylink/module.prop"} {
 		s := fixture(t, endpoint)
 		path := filepath.Join(s.adb, name)
 		must(t, os.Rename(path, path+"-target"))

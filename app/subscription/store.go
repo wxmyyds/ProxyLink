@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -19,9 +20,41 @@ func regular(info os.FileInfo) bool {
 	return owned(info) && info.Mode().IsRegular() && info.Sys().(*syscall.Stat_t).Nlink == 1
 }
 
-// The only production paths are the installed executable and the service's
-// private directory. Never take a path from argv, the environment or stdin.
-func enabled(adb string, self, data os.FileInfo) bool {
+// The executable is installed by Android, independently of the KernelSU module.
+// Verify the module identity, not the presence of a companion executable there.
+func isProxyLink(mod string) bool {
+	dir, err := os.OpenRoot(mod)
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	prop, info := existing(dir, "module.prop")
+	if prop == nil {
+		return false
+	}
+	defer prop.Close()
+	const limit = 16 << 10
+	if info.Size() > limit {
+		return false
+	}
+	content, err := io.ReadAll(io.LimitReader(prop, limit+1))
+	if err != nil || len(content) > limit {
+		return false
+	}
+	found := false
+	for line := range strings.SplitSeq(string(content), "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if ok && strings.TrimSpace(key) == "id" {
+			if found || strings.TrimSpace(value) != "proxylink" {
+				return false
+			}
+			found = true
+		}
+	}
+	return found
+}
+
+func enabled(adb string, data os.FileInfo) bool {
 	parent, err := os.Lstat(filepath.Dir(adb))
 	if err != nil || !parent.IsDir() {
 		return false
@@ -34,12 +67,7 @@ func enabled(adb string, self, data os.FileInfo) bool {
 			return false
 		}
 	}
-	installed, err := os.Lstat(filepath.Join(mod, "subscription-controller"))
-	if err != nil || !regular(installed) || installed.Mode()&0100 == 0 || !os.SameFile(installed, self) {
-		return false
-	}
-	prop, err := os.Lstat(filepath.Join(mod, "module.prop"))
-	if err != nil || !regular(prop) {
+	if !isProxyLink(mod) {
 		return false
 	}
 	for _, marker := range []string{"disable", "remove"} {
@@ -82,10 +110,10 @@ func cacheAvailable(dir *os.Root, name string) bool {
 	return errors.Is(err, os.ErrNotExist)
 }
 
-func update(adb string, self os.FileInfo, r request) int {
+func update(adb string, r request) int {
 	path := filepath.Join(adb, "proxylink")
 	data, err := os.Lstat(path)
-	if err != nil || !enabled(adb, self, data) {
+	if err != nil || !enabled(adb, data) {
 		return unavailable
 	}
 	dir, err := os.OpenRoot(path)
@@ -124,7 +152,7 @@ func update(adb string, self os.FileInfo, r request) int {
 		return code
 	}
 	ready := func() int {
-		if !enabled(adb, self, data) || !cacheAvailable(dir, cache) {
+		if !enabled(adb, data) || !cacheAvailable(dir, cache) {
 			return unavailable
 		}
 		if now, err := dir.Lstat(".lock"); err != nil || !regular(now) || !os.SameFile(lockInfo, now) {

@@ -85,7 +85,7 @@ proxy-groups:
 
 func TestRefuseUnsafeYAML(t *testing.T) {
 	r := request{"new", "https://example.invalid/new", 9090}
-	template, err := os.ReadFile("../config.yaml")
+	template, err := os.ReadFile("../../module/config.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
