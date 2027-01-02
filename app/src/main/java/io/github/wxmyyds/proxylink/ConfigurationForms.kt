@@ -57,7 +57,7 @@ internal fun HotspotPage(state: HotspotState, scroll: LazyListState, save: (Stri
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ConfigField("自定义 IPv4 网段", "hotspot-subnet", value, KeyboardType.Ascii, !state.saving, error,
                     supporting = error ?: if (gateway == null) "私有网段 /16–/30，例如 192.168.1.0/24"
-                        else "网关预览：$gateway") {
+                        else "网关预览：${gateway.substringBefore('/')}") {
                     if (it.length <= 32) value = it
                 }
                 if (state.failed) Text(state.message, Modifier.padding(horizontal = 16.dp)
