@@ -75,9 +75,7 @@ class ConfigurationTest {
     @Test fun onlyGrantedLocalMihomoCanSaveAndNoGrantIsNeededToViewProviders() {
         assertFalse(Dashboard().canAddSubscription)
         assertTrue(SettingsDetail.SUBSCRIPTIONS.available(Dashboard(version = "v1")))
-        assertFalse(Dashboard(hasSu = true).canAddSubscription)
-        assertFalse(Dashboard(hasSubscriptionController = true).canAddSubscription)
-        val offline = Dashboard(hasSu = true, hasSubscriptionController = true)
+        val offline = Dashboard(hasSu = true)
         assertTrue(offline.canAddSubscription)
         assertTrue(SettingsDetail.SUBSCRIPTIONS.available(offline))
         assertFalse(offline.copy(backend = Backend(type = BackendType.SING_BOX)).canAddSubscription)

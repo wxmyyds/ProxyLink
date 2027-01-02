@@ -1869,13 +1869,13 @@ class DashboardUiTest {
     }
 
     @Test fun offlineModuleEditorAndIncomingLinksRequireConfirmationAndPreauthorization() {
-        val data = mutableStateOf(Dashboard(hasSu = true, hasSubscriptionController = true))
+        val data = mutableStateOf(Dashboard(hasSu = true))
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
         openSubscriptions()
         compose.onNodeWithContentDescription("添加订阅").assertIsEnabled().performClick()
         assertEquals(SubscriptionDraft(), actions.opened)
         val incoming = SubscriptionDraft("示例", "https://example.invalid/test", external = true)
-        compose.runOnIdle { data.value = Dashboard(editor = incoming, hasSubscriptionController = true) }
+        compose.runOnIdle { data.value = Dashboard(editor = incoming) }
         compose.onNodeWithText("导入订阅").assertIsDisplayed()
         compose.onNodeWithTag("subscriptions").assertDoesNotExist()
         compose.onNodeWithTag("subscription-name").assert(hasText("示例")).assertIsNotEnabled()

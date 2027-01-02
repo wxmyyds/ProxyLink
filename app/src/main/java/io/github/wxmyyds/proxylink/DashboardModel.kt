@@ -39,7 +39,6 @@ internal data class Dashboard(
     val restarting: Boolean = false,
     val hotspot: HotspotState = HotspotState(),
     val hasSu: Boolean = false,
-    val hasSubscriptionController: Boolean = false,
     val editor: SubscriptionDraft? = null,
     val subscriptionNotice: String? = null,
     val updatingProvider: String? = null,
@@ -63,7 +62,6 @@ internal data class Dashboard(
 ) {
     val subscriptionBlocker get() = when {
         !hasSu -> "需要在 KernelSU 中预先授予 SU 权限，然后重新启动应用"
-        !hasSubscriptionController -> "添加订阅需要安装包含 ARM64 订阅控制器的应用"
         backendReadError || !backend.mihomo || backend.protocol != BackendProtocol.HTTP ||
             backend.host != "127.0.0.1" -> "仅支持本机 ProxyLink 模块的 Mihomo 后端"
         else -> null
@@ -128,8 +126,8 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     init {
         viewModelScope.launch { checks.state.collect { value -> mutable.update { it.copy(network = value) } } }
         viewModelScope.launch {
-            val (granted, installed) = withContext(Dispatchers.IO) { ModuleController.preauthorized to module.installed }
-            mutable.update { it.copy(hasSu = granted, hasSubscriptionController = installed) }
+            val granted = withContext(Dispatchers.IO) { ModuleController.preauthorized }
+            mutable.update { it.copy(hasSu = granted) }
         }
         viewModelScope.launch {
             HotspotService.connection.collect {
@@ -200,7 +198,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         controller = Controller(backend, secret)
         mutable.update { Dashboard(session = it.session + 1, backend = backend, hasSecret = secret.isNotEmpty(),
             appearance = it.appearance, network = checks.state.value, hotspot = it.hotspot,
-            hasSu = it.hasSu, hasSubscriptionController = it.hasSubscriptionController, editor = it.editor) }
+            hasSu = it.hasSu, editor = it.editor) }
         refresh()
     }
 

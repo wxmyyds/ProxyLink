@@ -1,0 +1,168 @@
+package io.github.wxmyyds.proxylink
+
+import java.nio.file.Paths
+import org.snakeyaml.engine.v2.api.LoadSettings
+import org.snakeyaml.engine.v2.api.lowlevel.Parse
+import org.snakeyaml.engine.v2.events.*
+import org.snakeyaml.engine.v2.nodes.Tag
+import org.snakeyaml.engine.v2.resolver.CoreScalarResolver
+
+internal const val PLACEHOLDER = "https://example.com/your-subscription-link"
+internal const val CONFIG_LIMIT = 2 * 1024 * 1024
+
+private fun compatible(ok: Boolean) {
+    if (!ok) throw WriteRejected(21)
+}
+
+// Read events, never construct arbitrary YAML objects or expand aliases. Keep positions of
+// explicit mappings so the rest of the document (including comments and merges) stays intact.
+private class YamlIndex(source: String) {
+    private val events = Parse(LoadSettings.builder().setUseMarks(true).setCodePointLimit(CONFIG_LIMIT).build())
+        .parseString(source).iterator()
+    private val anchors = mutableSetOf<String>()
+    private val strings = CoreScalarResolver(true)
+    private var remaining = 100_000
+
+    class Value(val event: Event, val text: String? = null) {
+        val entries = linkedMapOf<String, Value>()
+        var firstKey: ScalarEvent? = null
+        var explicit = true
+
+        fun fields(): Map<String, Value> {
+            compatible(event is MappingStartEvent && !event.anchor.isPresent && explicit)
+            return entries
+        }
+    }
+
+    fun document(): Map<String, Value> {
+        compatible(events.next() is StreamStartEvent && events.next() is DocumentStartEvent)
+        val root = read(events.next(), 0)
+        compatible(root.event is MappingStartEvent && !root.event.isFlow && root.event.startMark.get().column == 0)
+        compatible(events.next() is DocumentEndEvent && events.next() is StreamEndEvent && !events.hasNext())
+        return root.fields()
+    }
+
+    private fun read(event: Event, depth: Int): Value {
+        compatible(depth <= 100 && --remaining >= 0)
+        if (event is AliasEvent) {
+            compatible(event.alias.value in anchors)
+            return Value(event)
+        }
+        if (event is CollectionStartEvent) compatible(!event.tag.isPresent)
+        val result = when (event) {
+            is ScalarEvent -> {
+                compatible(!event.tag.isPresent)
+                Value(event, event.value.takeIf { strings.resolve(it, event.isPlain) == Tag.STR })
+            }
+            is MappingStartEvent -> {
+                val map = Value(event)
+                while (true) {
+                    val key = events.next()
+                    if (key is MappingEndEvent) break
+                    if (key !is ScalarEvent) throw WriteRejected(21)
+                    if (map.firstKey == null) map.firstKey = key
+                    if (read(key, depth + 1).text.isNullOrEmpty()) map.explicit = false
+                    compatible(key.value !in map.entries)
+                    map.entries[key.value] = read(events.next(), depth + 1)
+                }
+                map
+            }
+            is SequenceStartEvent -> {
+                while (true) {
+                    val item = events.next()
+                    if (item is SequenceEndEvent) break
+                    read(item, depth + 1)
+                }
+                Value(event)
+            }
+            else -> throw WriteRejected(21)
+        }
+        // Only completed nodes can be referenced; reject cycles and reused anchors.
+        (event as NodeEvent).anchor.ifPresent { compatible(anchors.add(it.value)) }
+        return result
+    }
+}
+
+private fun parse(source: String): Map<String, YamlIndex.Value> {
+    compatible(source.encodeToByteArray().size <= CONFIG_LIMIT &&
+        source.none { it in "\uFEFF\u0085\u2028\u2029" } && '\r' !in source.replace("\r\n", ""))
+    return try { YamlIndex(source).document() } catch (_: RuntimeException) { throw WriteRejected(21) }
+}
+
+private fun quote(text: String) = "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+private fun provider(key: String, url: String, path: String, indent: Int, nl: String): String {
+    val pad = " ".repeat(indent)
+    return listOf(
+        "$key:", "  type: http", "  url: ${quote(url)}", "  interval: 3600", "  health-check:",
+        "    enable: true", "    url: https://www.gstatic.com/generate_204", "    timeout: 1500",
+        "    interval: 600", "    lazy: true", "  path: $path", "  client-fingerprint: chrome",
+    ).joinToString(nl, postfix = nl) { pad + it }
+}
+
+internal fun addProvider(source: String, request: SubscriptionRequest, cache: String): String {
+    val root = parse(source)
+    val endpoint = root["external-controller"]?.text
+    if (endpoint != "127.0.0.1:${request.port}" && endpoint != "localhost:${request.port}") throw WriteRejected(25)
+    val section = root["proxy-providers"]
+    val existing = section?.fields().orEmpty()
+    val replace = PLACEHOLDER in source
+    for ((name, value) in existing) {
+        val p = value.fields()
+        val path = p["path"]?.text
+        val url = p["url"]?.text
+        compatible(name != "default" && ("path" !in p || !path.isNullOrEmpty()))
+        compatible(when (p["type"]?.text) {
+            "http" -> !url.isNullOrEmpty()
+            "file" -> !path.isNullOrEmpty()
+            "inline" -> p["payload"]?.event is SequenceStartEvent
+            else -> false
+        })
+        if (replace) {
+            compatible(existing.size == 1 && name == "订阅" && url == PLACEHOLDER && p.size == 6)
+        } else if (name == request.name || url == request.url) throw WriteRejected(20)
+        if (path != null) compatible('\u0000' !in path && Paths.get(path).normalize() != Paths.get(cache).normalize())
+    }
+
+    // SnakeYAML columns count Unicode code points, not UTF-16 offsets. Slice only at line starts.
+    fun lineStart(event: Event): Int {
+        var offset = 0
+        repeat(event.startMark.get().line) { offset = source.indexOf('\n', offset) + 1 }
+        return offset
+    }
+    val nl = if ("\r\n" in source) "\r\n" else "\n"
+    var indent = 2
+    val start: Int
+    var remove = 0
+    var prefix = ""
+    if (section == null) {
+        start = lineStart(root.getValue("external-controller").event)
+        prefix = "proxy-providers:$nl"
+    } else if (existing.isEmpty()) {
+        start = lineStart(section.event)
+        val line = source.substring(start).substringBefore('\n').removeSuffix("\r")
+        compatible(line.trimEnd() == "proxy-providers: {}")
+        remove = line.length
+        prefix = "proxy-providers:$nl"
+    } else {
+        compatible(!(section.event as MappingStartEvent).isFlow)
+        val first = section.firstKey ?: throw WriteRejected(21)
+        indent = first.startMark.get().column
+        start = lineStart(first)
+        compatible(indent in 1..64 && source.startsWith(" ".repeat(indent), start))
+        if (replace) {
+            val old = provider("订阅", PLACEHOLDER, "./proxy_providers/jichang.yaml", 2, nl)
+            compatible(source.startsWith(old, start))
+            remove = old.length
+        }
+    }
+    val block = provider(quote(request.name), request.url, cache, indent, nl)
+    val result = source.replaceRange(start, start + remove, prefix + block)
+    val check = parse(result)
+    val after = check["proxy-providers"]?.fields().orEmpty()
+    val added = after[request.name]?.fields().orEmpty()
+    compatible(PLACEHOLDER !in result && check["external-controller"]?.text == endpoint &&
+        after.keys == (if (replace) emptySet() else existing.keys) + request.name &&
+        added["type"]?.text == "http" && added["url"]?.text == request.url && added["path"]?.text == cache)
+    return result
+}

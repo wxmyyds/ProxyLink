@@ -32,7 +32,7 @@ sing-box 需开启 Clash API，支持面板更新与标准模式切换，不提�
 
 ### 添加和导入订阅
 
-订阅写入工具随 APK 分发，不常驻。已有 ProxyLink 模块且配置结构兼容时，只需更新应用，无需重刷模块。
+确认添加时，应用通过已预授权的 KernelSU 运行一次 Kotlin 写入操作，不常驻。已有兼容配置时只需更新应用，无需重刷模块。请避开模块启动或手动编辑配置期间保存；发现原文件已变化时会停止写入。
 
 1. 确保已安装并启用 ProxyLink KernelSU 模块，且已生成首次配置。在 KernelSU 管理器中预先为 ProxyLink 授权，重新启动应用进程。应用不弹窗申请，不能确认预授权时添加和保存不可用；通过控制器查看、更新已有订阅不需要 SU。
 2. 选择本机 HTTP Mihomo（回环地址，端口须与模块匹配）。打开「设置 → 订阅 → 添加订阅」，即使核心尚未启动也可添加。填写名称、HTTP(S) 地址，建议使用 HTTPS。
@@ -64,7 +64,7 @@ sing-box 需开启 Clash API，支持面板更新与标准模式切换，不提�
 
 | Artifact | 内容 |
 |---|---|
-| `ProxyLink-Android-R8` | `app-release.apk`，已开启 R8 代码优化和资源裁剪，内含 ARM64 订阅写入工具 |
+| `ProxyLink-Android-R8` | `app-release.apk`，已开启 R8 代码优化和资源裁剪 |
 | `ProxyLink-KernelSU-arm64` | `ProxyLink-KernelSU-arm64.zip`，不含代理核心或订阅写入工具，直接交给 KernelSU 管理器 |
 | `ProxyLink-UI-previews` | 界面预览 PNG |
 
