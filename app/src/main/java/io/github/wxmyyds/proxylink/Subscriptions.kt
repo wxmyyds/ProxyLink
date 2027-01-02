@@ -16,11 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,10 +41,10 @@ internal fun relativeUpdateTime(updatedAt: Long, now: Long): String? {
 
 @Composable
 internal fun SubscriptionsPage(
-    state: Dashboard, scroll: LazyListState, active: Boolean, onUpdate: (ProxyProvider) -> Unit,
+    state: Dashboard, scroll: LazyListState, active: Boolean, onUpdate: (ProxyProvider) -> Unit, onAdd: () -> Unit,
 ) {
     val subscriptions = state.subscriptions
-    var confirmation by remember(active, state.session, subscriptions) { mutableStateOf<ProxyProvider?>(null) }
+    var confirmation by remember(active, state.session, state.version, subscriptions) { mutableStateOf<ProxyProvider?>(null) }
     // One foreground clock for the whole list. Never refresh the controller to age a label.
     var now by remember { mutableLongStateOf(System.currentTimeMillis() / 1_000) }
     if (active && subscriptions?.any { it.updatedAt != null } == true) {
@@ -71,6 +67,13 @@ internal fun SubscriptionsPage(
             verticalArrangement = Arrangement.spacedBy(RowGap),
         ) {
             when {
+                state.version == null -> item {
+                    Hint(when {
+                        state.busy -> "正在检查后端连接…"
+                        state.message.isNotBlank() -> state.message + "。请确认模块已启动并核对后端设置。"
+                        else -> "后端未连接。可先添加订阅，再从 KernelSU 启动模块。"
+                    })
+                }
                 state.subscriptionError != null -> item { Hint(state.subscriptionError) }
                 subscriptions == null -> item { Hint("正在读取订阅…") }
                 subscriptions.isEmpty() -> item {
@@ -90,16 +93,8 @@ internal fun SubscriptionsPage(
                 }
             }
         }
-        // Visual placeholder only. Do not advertise a working write action to accessibility services.
-        SmallExtendedFloatingActionButton(
-            expanded = !scroll.canScrollBackward,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).clearAndSetSemantics {
-                role = Role.Button
-                contentDescription = "添加订阅"
-                disabled()
-            },
-            icon = { Glyph(R.drawable.ic_add) }, text = { Text("添加订阅") }, onClick = {},
-        )
+        FormAction("添加订阅", R.drawable.ic_add, Modifier.align(Alignment.BottomEnd),
+            expanded = !scroll.canScrollBackward, enabled = active && state.canAddSubscription, onClick = onAdd)
     }
     val target = confirmation ?: return
     AlertDialog(

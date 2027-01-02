@@ -11,7 +11,10 @@ import io.github.wxmyyds.proxylink.ConnectionField.*
 // zashboard connection controls, adapted for the single Android session. No traffic data in prefs.
 internal enum class ConnectionTab(val label: String) { LIVE("活动"), ALL("全部"), CLOSED("已关闭") }
 internal val cardFields = listOf(HOST, START, TYPE, CHAIN, DOWNLOAD, UPLOAD, DOWN_RATE, UP_RATE)
-internal val ConnectionField.numeric get() = this in listOf(START, DOWNLOAD, UPLOAD, DOWN_RATE, UP_RATE, SOURCE_PORT)
+internal val ConnectionField.numeric get() = when (this) {
+    START, DOWNLOAD, UPLOAD, DOWN_RATE, UP_RATE, SOURCE_PORT -> true
+    else -> false
+}
 
 internal data class ConnectionOptions(
     val sort: ConnectionField = HOST,
@@ -28,8 +31,7 @@ internal data class ConnectionOptions(
     fun cardValue(row: ConnectionRow, field: ConnectionField, now: Long): String =
         row.value(field, now, reverse, fullChain)
 
-    fun sortBy(field: ConnectionField) = copy(sort = field,
-        descending = if (field == sort) !descending else field.numeric)
+    fun sortBy(field: ConnectionField) = copy(sort = field, descending = field.numeric)
 }
 
 internal class ConnectionBrowser(context: Context, backend: Backend) {
@@ -95,10 +97,16 @@ internal class ConnectionFilter(query: String, val source: String?, private val 
         val filtered = input.filter { row ->
             if (source != null && source != row.item.source) return@filter false
             if (terms.isEmpty() && exclude == null) return@filter true
-            val all = if (options.searchAll || exclude != null) ConnectionField.entries.map { row.value(it, now, options.reverse) } else emptyList()
-            if (exclude != null && all.any { exclude.matcher(it).find() }) return@filter false
-            val values = if (options.searchAll) all else options.cards.map { options.cardValue(row, it, now) }
-            terms.all { term -> values.any { term.matcher(it).find() } }
+            val values = arrayOfNulls<String>(ConnectionField.entries.size)
+            fun value(field: ConnectionField): String = values[field.ordinal] ?: row.value(field, now, options.reverse)
+                .also { values[field.ordinal] = it }
+            if (exclude != null && ConnectionField.entries.any { exclude.matcher(value(it)).find() }) return@filter false
+            val fields = if (options.searchAll) ConnectionField.entries else options.cards
+            terms.all { term -> fields.any { field ->
+                val text = if (field == CHAIN && !options.searchAll && !options.fullChain) options.cardValue(row, field, now)
+                    else value(field)
+                term.matcher(text).find()
+            } }
         }
         val field = options.sort
         fun number(row: ConnectionRow) = when (field) {
@@ -114,7 +122,8 @@ internal class ConnectionFilter(query: String, val source: String?, private val 
             val numeric = if (options.descending) reverseOrder<Long>() else naturalOrder<Long>()
             compareBy<ConnectionRow, Long?>(nullsLast(numeric)) { number(it) }
         } else {
-            val strings = compareBy<ConnectionRow, String>(String.CASE_INSENSITIVE_ORDER) { it.value(field, now, options.reverse) }
+            val labels = filtered.associate { it.target to it.value(field, now, options.reverse) }
+            val strings = compareBy<ConnectionRow, String>(String.CASE_INSENSITIVE_ORDER) { labels.getValue(it.target) }
             if (options.descending) strings.reversed() else strings
         }
         return filtered.sortedWith(order.thenBy { it.id })

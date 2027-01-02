@@ -56,6 +56,10 @@ class ProxyTestsTest {
         assertFalse(retried.nodes.getValue("C").delayFailed)
         assertEquals(31, retried.nodes.getValue("C").delayMs)
         assertEquals(60, retried.nodes.getValue("A").delayMs)
+        tests.stop()
+        assertEquals(retried.proxyTesting, state.value.proxyTesting)
+        tests.stop(clearReport = true)
+        assertEquals(ProxyTestState(), state.value.proxyTesting)
     }
 
     @Test fun groupTestsDirectMembersOnlyAndRejectsStaleRequests() = synthetic {
@@ -68,6 +72,18 @@ class ProxyTestsTest {
         assertEquals(setOf("A", "auto"), names.toSet())
         assertEquals(ProxyTestState(total = 3, groupName = "manual", skipped = 1), result.proxyTesting)
         assertEquals(20, result.nodes.getValue("C").delayMs)
+    }
+
+    @Test fun aBurstOfResultsIsPublishedTogetherWithoutMutatingThePreviousSnapshot() = synthetic {
+        val names = List(100) { "node-$it" }
+        val before = initial.copy(groups = listOf(Group("all", names.first(), names)),
+            nodes = names.associateWith { Node("Example", null, false, "") })
+        state.value = before
+        tests.start(this, ProxyTarget.All, null) { _, _ -> 18 }
+        val result = state.first { !it.proxyTesting.running }
+        assertEquals(100, result.proxyTesting.completed)
+        assertTrue(result.nodes.values.all { it.delayMs == 18 })
+        assertTrue(before.nodes.values.all { it.delayMs == null })
     }
 
     @Test fun stoppingBoundsConcurrencyAndDiscardsLateResultsAfterRestart() = synthetic {

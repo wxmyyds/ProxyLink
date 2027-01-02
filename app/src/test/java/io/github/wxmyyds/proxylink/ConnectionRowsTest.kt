@@ -152,6 +152,26 @@ class ConnectionRowsTest {
         assertEquals(listOf("done"), before.closed.map { it.id })
     }
 
+    @Test fun unverifiedStartCannotAuthorizeDisconnectOrCreateRepeatedClosedRows() {
+        for (start in listOf("", "invalid")) {
+            val tracker = ConnectionTracker()
+            val sample = frame("""{"id":"a","start":"$start"}""")
+            repeat(3) {
+                val snapshot = tracker.update(sample)
+                assertTrue(snapshot.liveTargets.isEmpty())
+                assertTrue(snapshot.closed.isEmpty())
+            }
+        }
+        assertThrows(org.json.JSONException::class.java) { frame("""{"id":"a"},{"id":"a"}""") }
+    }
+
+    @Test fun chainLabelsAreNotGroupIdentities() {
+        val rows = ConnectionTracker().update(frame("""{"id":"a","chains":["A ← B","C"]},
+            {"id":"b","chains":["A","B ← C"]}""")).active
+        assertEquals(1, rows.map { it.value(ConnectionField.CHAIN, 0) }.distinct().size)
+        assertEquals(2, rows.groupBy { it.groupKey(ConnectionField.CHAIN, 0) }.size)
+    }
+
     @Test fun onlyContinuousObservationsShareTheSameCloseTarget() {
         val tracker = ConnectionTracker()
         fun step(start: Int) = tracker.update(frame("""{"id":"a","start":"1970-01-01T00:00:0${start}Z"}"""))
@@ -186,7 +206,7 @@ class ConnectionRowsTest {
         assertTrue(filter("", defaults.copy(hide = true, exclude = "[")).invalid)
         val order = defaults.sortBy(ConnectionField.DOWNLOAD)
         assertEquals(listOf("b", "a", "c"), filter("", order).ids())
-        assertEquals(listOf("a", "b", "c"), filter("", order.sortBy(ConnectionField.DOWNLOAD)).ids())
+        assertEquals(listOf("a", "b", "c"), filter("", order.copy(descending = false)).ids())
     }
 
     @Test fun onlyLatestFiveHundredClosuresSurvive() {

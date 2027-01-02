@@ -9,7 +9,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.testTag
@@ -21,8 +20,7 @@ import io.github.wxmyyds.proxylink.ConnectionField.*
 internal fun ConnectionSettings(browser: ConnectionBrowser, data: List<ConnectionRow>, dismiss: () -> Unit) {
     val options = browser.options
     val update = browser::update
-    // Don't change the entries under an open menu as the next snapshot arrives.
-    val sources = remember { listOf(null) + (data.map { it.item.source } + listOfNotNull(browser.source))
+    val sources = remember(data, browser.source) { listOf(null) + (data.map { it.item.source } + listOfNotNull(browser.source))
         .distinct().sortedWith(compareBy({ it.contains(':') }, { it.split('.').joinToString(".") { n -> n.padStart(3, '0') } })) }
     val groupFields = listOf(null) + ConnectionField.entries.filterNot { it.numeric && it != SOURCE_PORT }
     val fields = options.cards

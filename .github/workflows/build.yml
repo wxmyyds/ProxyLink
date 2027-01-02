@@ -24,7 +24,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           gradle-version: '8.13'
       - name: Test and optimize client
@@ -39,18 +39,25 @@ jobs:
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging.txt"
           grep -F "package: name='io.github.wxmyyds.proxylink' versionCode='1' versionName='test-${BUILD_SHA:0:7}'" "$RUNNER_TEMP/badging.txt"
           if grep -q '^application-debuggable' "$RUNNER_TEMP/badging.txt"; then exit 1; fi
+          # app_process looks up this entry by name outside the Android component lifecycle.
+          "$tools/dexdump" "$apk" > "$RUNNER_TEMP/dex.txt"
+          grep -F "Class descriptor  : 'Lio/github/wxmyyds/proxylink/SubscriptionWriter;'" "$RUNNER_TEMP/dex.txt"
+          if unzip -Z1 "$apk" | grep -E 'libproxylink_subscription[.]so|assets/licenses/(Go-|yaml-)'; then exit 1; fi
           unzip -p "$apk" assets/licenses/ProxyLink.txt | cmp - LICENSE
-          for name in zashboard MaterialKolor colormath MaterialSymbols RE2J; do
+          for name in zashboard MaterialKolor colormath MaterialSymbols RE2J libxposed SnakeYAML; do
             unzip -p "$apk" "assets/licenses/$name.txt" | cmp - "app/src/main/assets/licenses/$name.txt"
+          done
+          for name in java_init.list module.prop scope.list; do
+            unzip -p "$apk" "META-INF/xposed/$name" | cmp - "app/src/main/resources/META-INF/xposed/$name"
           done
           unzip -Z1 "$apk" | grep -Fx okhttp3/internal/publicsuffix/publicsuffixes.gz
           sha256sum "$apk"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ProxyLink-Android-R8
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ProxyLink-UI-previews
           path: app/build/ui-previews/*.png
@@ -67,7 +74,7 @@ jobs:
         run: bash ci/check-module.sh
       - name: Package and verify script-only module
         run: bash ci/package-module.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ProxyLink-KernelSU-arm64
           path: dist/ProxyLink-KernelSU-arm64.zip

@@ -18,12 +18,16 @@ internal data class ConnectionSnapshot(
     val closed: List<ConnectionRow> = emptyList(),
     val time: Long = 0,
 ) {
-    val liveTargets by lazy { active.mapTo(hashSetOf()) { it.target } }
+    // Missing or malformed timestamps can still contribute counters, not DELETE authority.
+    val liveTargets by lazy { active.mapNotNullTo(hashSetOf()) { row -> row.target.takeIf { row.started != null } } }
 }
 
 // Reuse the same token only for uninterrupted observations of this connection.
 // Even if a backend recycles an ID, an old confirmation cannot follow it.
-internal class ConnectionTarget(val id: String)
+internal class ConnectionTarget(val id: String) {
+    val rowKey = next.incrementAndGet()
+    private companion object { val next = java.util.concurrent.atomic.AtomicLong() }
+}
 
 private const val CLOSED_LIMIT = 500
 
@@ -80,6 +84,10 @@ internal data class ConnectionRow(
         if (outbound.equals("DIRECT", ignoreCase = true)) remoteDestination.ifEmpty { destinationIP }
         else destinationIP
     }
+
+    // Display separators can also be part of a node name. NUL is excluded by safeText.
+    fun groupKey(field: ConnectionField, now: Long): String =
+        if (field == ConnectionField.CHAIN) chains.joinToString("\u0000") else value(field, now)
 
     // Display order only. Preserve the controller's order in item.chains and the JSON snapshot.
     fun orderedChain(reverse: Boolean): List<String> = if (reverse) chains.asReversed() else chains

@@ -49,6 +49,7 @@ class ControllerTest {
         server.enqueue(MockResponse().setBody("""{"mode":"Rule","mode-list":["Rule","Global","Custom"]}"""))
         assertEquals(RoutingInfo(RoutingMode.RULE, listOf(RoutingMode.RULE, RoutingMode.GLOBAL)), box.mode())
         assertThrows(IllegalArgumentException::class.java) { runBlocking { box.upgrade(Update.CORE) } }
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { box.restart() } }
         assertThrows(IOException::class.java) { runBlocking { box.updateProvider("test") } }
         assertEquals(2, server.requestCount)
         server.enqueue(MockResponse().setBody("""{"version":"v1.19.34"}"""))
@@ -229,9 +230,9 @@ class ControllerTest {
         assertThrows(JSONException::class.java) { runBlocking { api.delay("A") } }
     }
 
-    @Test fun delayModeAndProviderUpdateDoNotRetryTimeoutsServiceFailuresOrRedirects() {
+    @Test fun delayModeProviderUpdateAndRestartDoNotRetryTimeoutsServiceFailuresOrRedirects() {
         val calls = listOf<suspend () -> Unit>({ api.mode() }, { api.setMode(RoutingMode.DIRECT) },
-            { api.delay("A") }, { api.updateProvider("source") })
+            { api.delay("A") }, { api.updateProvider("source") }, { api.restart() })
         for (call in calls) {
             for (code in listOf(302, 404, 408, 503, 504)) {
                 server.enqueue(MockResponse().setResponseCode(code)
@@ -239,7 +240,7 @@ class ControllerTest {
                 assertEquals(code, assertThrows(ApiError::class.java) { runBlocking { call() } }.code)
             }
         }
-        assertEquals(20, server.requestCount)
+        assertEquals(25, server.requestCount)
     }
 
     @Test fun selectEncodesOneSegmentAndJson() = runBlocking {
@@ -333,6 +334,8 @@ class ControllerTest {
         assertEquals(listOf("c", "A", "B", "f", "E", "D", "G"), group.orderedChoices(ProxySort.DELAY_ASC, nodes))
         assertEquals(listOf("B", "c", "A", "f", "E", "D", "G"), group.orderedChoices(ProxySort.DELAY_DESC, nodes))
         assertEquals(original, group.orderedChoices(ProxySort.CONFIG, nodes))
+        val extreme = nodes + ("B" to node.copy(delayMs = Int.MAX_VALUE))
+        assertEquals(listOf("c", "A", "B", "f", "E", "D", "G"), group.orderedChoices(ProxySort.DELAY_ASC, extreme))
     }
 
     @Test fun quotasAreIndependentOfProxyListsAndNeverInventMissingLimits() = runBlocking {
@@ -396,6 +399,19 @@ class ControllerTest {
             mode("""["Global","Rule","CUSTOM"]"""))
         assertEquals(RoutingInfo(null, emptyList()), mode("""["Custom"]"""))
         assertThrows(JSONException::class.java) { mode("""["Rule","Global"]""") }
+    }
+
+    @Test fun restartUsesCurrentControllerCredentialsAndRequiresExplicitAcceptance() {
+        server.enqueue(MockResponse().setBody("""{"status":"ok"}"""))
+        runBlocking { api.restart() }
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/restart", request.path)
+        assertEquals("Bearer test-only", request.getHeader("Authorization"))
+        assertEquals(0L, request.bodySize)
+        server.enqueue(MockResponse().setBody("""{"status":"error"}"""))
+        assertThrows(JSONException::class.java) { runBlocking { api.restart() } }
+        assertEquals(2, server.requestCount)
     }
 
     @Test fun updatesUseSeparateRoutesAndCheckStatus() {

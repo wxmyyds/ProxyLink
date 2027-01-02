@@ -22,7 +22,7 @@ internal fun writeLogDocument(resolver: ContentResolver, uri: Uri, snapshot: Str
 }
 
 @Composable
-internal fun rememberLogExport(text: String): (() -> Unit)? {
+internal fun rememberLogExport(hasResults: Boolean, text: () -> String): (() -> Unit)? {
     val resolver = LocalContext.current.contentResolver
     val messages = LocalMessages.current
     val scope = rememberCoroutineScope()
@@ -49,9 +49,9 @@ internal fun rememberLogExport(text: String): (() -> Unit)? {
             messages?.showSnackbar(message)
         }
     }
-    if (text.isEmpty() || pending != null) return null
+    if (!hasResults || pending != null) return null
     return {
-        pending = text
+        pending = text()
         val time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
         try {
             create.launch("ProxyLink-$time.txt")

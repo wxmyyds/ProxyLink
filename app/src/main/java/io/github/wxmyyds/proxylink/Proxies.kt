@@ -69,10 +69,10 @@ internal fun Group.orderedChoices(sort: ProxySort, nodes: Map<String, Node>): Li
     ProxySort.DELAY_ASC, ProxySort.DELAY_DESC -> choices.sortedBy { name ->
         val node = nodes[name]
         when {
-            node?.unavailable == true || node?.delayFailed == true -> Int.MAX_VALUE
-            node?.delayMs == null -> Int.MAX_VALUE - 1
-            sort == ProxySort.DELAY_DESC -> -node.delayMs
-            else -> node.delayMs
+            node?.unavailable == true || node?.delayFailed == true -> Long.MAX_VALUE
+            node?.delayMs == null -> Long.MAX_VALUE - 1
+            sort == ProxySort.DELAY_DESC -> -node.delayMs.toLong()
+            else -> node.delayMs.toLong()
         }
     }
 }
@@ -130,7 +130,7 @@ internal fun ProxyPage(state: Dashboard, browser: ProxyBrowser, actions: Dashboa
             ) { Text("切换为" + modes.single().label + "模式") }
             modes.size == 1 -> SectionTitle("代理模式 · " + modes.single().label)
         }
-        if (routing == null) Text("无法读取代理模式，请到「设置 → 后端」刷新", Modifier.padding(8.dp),
+        if (routing == null) Text("无法读取代理模式，请到「设置 → 后端」重新连接", Modifier.padding(8.dp),
             color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         else if (routing.current == null) Hint("当前为自定义模式")
         if (groups.isEmpty()) {

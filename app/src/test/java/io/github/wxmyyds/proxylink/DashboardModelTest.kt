@@ -78,6 +78,73 @@ class DashboardModelTest {
         assertNull(server.takeRequest(50, TimeUnit.MILLISECONDS))
     }
 
+    @Test fun openingRulesOnlyUsesTheControllerAndLeavingDropsTheSnapshot() {
+        connect()
+        json("""{"rules":[{"index":0,"type":"Match","payload":"","proxy":"DIRECT","extra":{"disabled":true}}]}""")
+        model.rules(RuleAction.Open)
+        await { state.rules?.loading == false }
+        assertTrue(state.rules!!.running!!.single().disabled == true)
+        assertNull(state.rules!!.draft)
+        model.rules(RuleAction.Save)
+        model.rules(RuleAction.Leave)
+        assertNull(state.rules)
+        requests("GET /rules")
+    }
+
+    @Test fun brokenSettingsDoNotTriggerAnAnonymousConnectionOrImplicitOverwrite() {
+        val app = RuntimeEnvironment.getApplication()
+        val file = java.io.File(app.noBackupFilesDir, "backend-v1.json")
+        file.writeText("{")
+        model = DashboardModel(app)
+        await()
+        assertTrue(state.backendReadError)
+        model.connect(Backend(), "")
+        assertFalse(state.busy)
+        assertEquals("{", file.readText())
+        requests()
+    }
+
+    @Test fun returningFromManagerChecksLocalServiceAndRestoresAfterOfflineOrUnauthorized() {
+        connect()
+        val generation = state.streamGeneration
+        status(401)
+        model.recheckLocalBackend()
+        await()
+        assertNull(state.version)
+        assertTrue(state.message.contains("鉴权失败"))
+        requests("GET /version")
+        json(version)
+        json(rule)
+        json(proxies)
+        json(providers)
+        model.recheckLocalBackend()
+        await { !state.busy && state.subscriptions != null }
+        assertEquals("v1", state.version)
+        assertTrue(state.streamGeneration > generation)
+        requests("GET /version", "GET /configs", "GET /proxies", "GET /providers/proxies")
+        model.openSubscription(SubscriptionDraft(external = true))
+        model.recheckLocalBackend()
+        requests()
+    }
+
+    @Test fun offscreenConnectionsKeepCountingUntilOverviewRequestsTheView() {
+        connect()
+        server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                webSocket.send("""{"connections":[{"id":"sample","download":100,"upload":20}]}""")
+                webSocket.send("""{"connections":[]}""")
+            }
+        }))
+        model.trackConnections(true)
+        await { state.connections.closed.size == 1 }
+        assertTrue(state.history.rows.isEmpty())
+        repeat(2) { json("""{"inuse":5,"up":0,"down":0}""" + "\n") }
+        model.observe(Feed.OVERVIEW)
+        assertEquals(Totals(1, 20, 100), state.history.summary)
+        model.observe(null)
+        model.trackConnections(false)
+    }
+
     @Test fun rejectedWritesKeepTheSessionAndTheSameLiveConnection() {
         connect()
         server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
@@ -141,6 +208,7 @@ class DashboardModelTest {
     @Test fun confirmedVersionSurvivesProxyReadFailure() {
         connect()
         json(accepted)
+        status(503)
         json("""{"version":"v2"}""")
         json(rule)
         status(504)
@@ -152,7 +220,56 @@ class DashboardModelTest {
         assertNotNull(state.groupsError)
         assertTrue(state.message.contains("核心已更新：v1 → v2"))
         assertTrue(state.message.contains("代理组读取失败"))
-        requests("POST /upgrade", "GET /version", "GET /configs", "GET /proxies", "GET /providers/proxies")
+        requests("POST /upgrade", "GET /version", "GET /version", "GET /configs", "GET /proxies", "GET /providers/proxies")
+    }
+
+    @Test fun restartIsSubmittedOnceAndSameVersionCanRecoverAfterDowntime() {
+        connect()
+        json(accepted)
+        status(503)
+        json(version)
+        json(rule)
+        json(proxies)
+        json(providers)
+        model.restartBackend()
+        model.restartBackend()
+        await(advance = true) { !state.busy && state.subscriptions != null }
+        assertEquals("v1", state.version)
+        assertFalse(state.restarting)
+        assertTrue(state.message.contains("后端已响应"))
+        requests("POST /restart", "GET /version", "GET /version", "GET /configs", "GET /proxies", "GET /providers/proxies")
+    }
+
+    @Test fun rejectedRestartPreservesSessionAndNoRecoveryDoesNotClaimSuccess() {
+        connect()
+        status(404)
+        model.restartBackend()
+        await()
+        assertEquals("v1", state.version)
+        assertTrue(state.message.contains("不支持重启"))
+        requests("POST /restart")
+        json(accepted)
+        repeat(8) { status(502) }
+        model.restartBackend()
+        await(advance = true)
+        assertFalse(state.restarting)
+        assertNull(state.version)
+        assertTrue(state.message.contains("尚未确认"))
+        requests("POST /restart", *Array(8) { "GET /version" })
+    }
+
+    @Test fun singBoxHasNoRestartOrModuleImport() {
+        connect(box = true)
+        model.restartBackend()
+        model.openSubscription()
+        assertNull(state.editor)
+        val incoming = SubscriptionDraft("示例", "https://example.invalid/test", external = true)
+        model.openSubscription(incoming)
+        model.saveSubscription()
+        assertSame(incoming, state.editor)
+        model.dismissSubscription()
+        assertNull(state.editor)
+        requests()
     }
 
     @Test fun unchangedVersionIsNotSuccessAndOnlyVersionIsPolled() {

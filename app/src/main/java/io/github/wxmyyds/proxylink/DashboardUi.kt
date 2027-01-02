@@ -52,9 +52,16 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
         mutableStateOf<SettingsDetail?>(null)
     }
     val detail = selectedDetail?.takeIf { page == Page.SETTINGS && it.available(state) }
+    // An incoming subscription temporarily replaces the composition, not unsaved user input.
+    // Keep drafts in memory only and discard them on navigation or a new backend session.
+    val form = remember(page, detail, state.session, state.backend, state.hasSecret) {
+        mutableStateOf(BackendDraft(state.backend, state.hasSecret))
+    }
+    val logView = remember(detail, state.session) { LogView() }
     val focus = LocalFocusManager.current
     LaunchedEffect(page, detail, state.session) {
         focus.clearFocus()
+        actions.rules(if (detail == SettingsDetail.RULES) RuleAction.Open else RuleAction.Leave)
         // A disconnected log or update page must not reopen by itself after a retry.
         if (selectedDetail?.available(state) == false) selectedDetail = null
     }
@@ -70,7 +77,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     val messages = remember { SnackbarHostState() }
     val colors = MaterialTheme.colorScheme
     val feed = when {
-        state.version == null -> null
+        state.editor != null || state.version == null -> null
         page == Page.HOME -> Feed.OVERVIEW
         detail == SettingsDetail.LOGS && !paused -> Feed.LOGS
         else -> null
@@ -82,24 +89,36 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
         onStopOrDispose { actions.stopNetwork() }
     }
     // Network checks do not depend on controller login or the lazy card being visible.
-    if (page == Page.HOME) LifecycleStartEffect(actions) {
+    if (page == Page.HOME && state.editor == null) LifecycleStartEffect(actions) {
         actions.trackNetwork(true)
         onStopOrDispose { actions.trackNetwork(false) }
     }
-    LifecycleStartEffect(actions, state.version != null, state.session) {
+    LifecycleStartEffect(actions, state.version != null, state.session, state.streamGeneration) {
         if (state.version != null) actions.trackConnections(true)
         onStopOrDispose { actions.trackConnections(false) }
     }
     // Own subscriptions here, not in the outgoing page while it is still animating.
-    LifecycleStartEffect(actions, feed, state.session) {
-        actions.observe(feed)
+    val logInterrupted by rememberUpdatedState(state.logError != null)
+    LifecycleStartEffect(actions, feed, state.session, state.streamGeneration) {
+        if (feed != Feed.LOGS || !logInterrupted) actions.observe(feed)
         onStopOrDispose { actions.observe(null) }
     }
-    LaunchedEffect(state.message) {
+    LaunchedEffect(state.message, state.editor != null) {
         // Offline forms render their own status. A finished upgrade can instead land on Settings.
-        if (state.message.isNotEmpty() && (state.version != null ||
+        if (state.editor == null && state.message.isNotEmpty() && (state.version != null ||
                 (!state.busy && page == Page.SETTINGS && detail != SettingsDetail.BACKEND))) {
             messages.showSnackbar(state.message)
+        }
+    }
+    var noticeShown by rememberSaveable(state.subscriptionNotice) { mutableStateOf(false) }
+    if (state.editor != null) {
+        SubscriptionEditor(state, state.editor, actions)
+        return
+    }
+    LaunchedEffect(state.subscriptionNotice) {
+        if (!noticeShown && state.subscriptionNotice != null) {
+            noticeShown = true
+            messages.showSnackbar(state.subscriptionNotice)
         }
     }
     BackHandler(page != Page.HOME && detail == null) { navigate(Page.HOME) }
@@ -152,16 +171,19 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                         }
                         when (shown) {
                             SettingsDetail.BACKEND -> Detail {
-                                BackendPage(state, scroll, shown == detail, actions::refresh, actions::connect, showHeading = false)
+                                BackendPage(state, scroll, shown == detail, actions::refresh, actions::connect, form, showHeading = false)
                             }
                             SettingsDetail.SUBSCRIPTIONS -> Detail {
-                                SubscriptionsPage(state, scroll, active = shown == detail, onUpdate = actions::updateSubscription)
+                                SubscriptionsPage(state, scroll, active = shown == detail, onUpdate = actions::updateSubscription,
+                                    onAdd = { actions.openSubscription() })
                             }
-                            SettingsDetail.UPDATES -> Detail { UpdatesPage(state, scroll, actions::upgrade) }
+                            SettingsDetail.RULES -> RulesPage(state, bar, scroll, body, shown == detail, actions::rules)
+                            SettingsDetail.UPDATES -> Detail { UpdatesPage(state, scroll, actions::upgrade, actions::restartBackend) }
+                            SettingsDetail.HOTSPOT -> Detail { HotspotPage(state.hotspot, scroll, actions::saveHotspot) }
                             SettingsDetail.THEME -> Detail { ThemeSettingsPage(state.appearance, scroll, actions::setAppearance) }
                             SettingsDetail.LOGS -> CompositionLocalProvider(LocalMessages provides messages) {
                                 key(state.session) {
-                                    LogsPage(state, actions, scroll, bar, body, shown == detail, paused) { paused = !paused }
+                                    LogsPage(state, actions, scroll, bar, body, shown == detail, paused, logView) { paused = !paused }
                                 }
                             }
                             SettingsDetail.ABOUT -> Detail { AboutPage(scroll) }
@@ -188,7 +210,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                                         if (page == Page.SETTINGS && detail == null) selectedDetail = it
                                     }
                                     state.version == null -> BackendPage(state, rememberLazyListState(),
-                                        current == page && detail == null, actions::refresh, actions::connect)
+                                        current == page && detail == null, actions::refresh, actions::connect, form)
                                     current == Page.HOME -> Overview(state, overviewScroll, actions)
                                     else -> ProxyPage(state, proxies, actions)
                                 }

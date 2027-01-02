@@ -52,7 +52,7 @@ internal fun rowShapes(index: Int, count: Int): ListItemShapes {
 }
 
 @Composable
-private fun rowColors(): ListItemColors {
+internal fun rowColors(): ListItemColors {
     val colors = MaterialTheme.colorScheme
     val container = colors.surfaceBright
     return ListItemDefaults.segmentedColors(
@@ -192,10 +192,11 @@ internal fun <T> ChoiceRow(
     valueStyle: TextStyle = MaterialTheme.typography.bodySmall, enabled: Boolean = true, onSelect: (T) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var choices by remember { mutableStateOf(options) }
     var anchor by remember { mutableStateOf<IntOffset?>(null) }
     Box {
         SegmentedRow(
-            title, index, count, enabled = enabled, onClick = { expanded = true },
+            title, index, count, enabled = enabled, onClick = { choices = options; expanded = true },
             // Observe the press without consuming it. Only the native row click opens the menu.
             modifier = Modifier.pointerInput(Unit) {
                 awaitEachGesture {
@@ -212,7 +213,8 @@ internal fun <T> ChoiceRow(
         val origin = if (position == null) Modifier.align(Alignment.BottomStart)
             else Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset { position }
         Box(origin.size(0.dp)) {
-            ChoiceMenu(expanded && enabled, { expanded = false }, options, selected, label, onSelect)
+            // A refreshed connection snapshot must not move an option under a finger.
+            ChoiceMenu(expanded && enabled, { expanded = false }, choices, selected, label, onSelect)
         }
     }
 }

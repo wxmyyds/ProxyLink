@@ -3,6 +3,7 @@ package io.github.wxmyyds.proxylink
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -31,10 +32,10 @@ internal data class ProxyTestState(
 internal class ProxyTests(private val state: MutableStateFlow<Dashboard>) {
     private var job: Job? = null
 
-    fun stop() {
+    fun stop(clearReport: Boolean = false) {
         job?.cancel()
         job = null
-        state.update { if (it.proxyTesting.running) it.copy(proxyTesting = ProxyTestState()) else it }
+        state.update { if (it.proxyTesting.running || clearReport) it.copy(proxyTesting = ProxyTestState()) else it }
     }
 
     fun start(
@@ -56,13 +57,32 @@ internal class ProxyTests(private val state: MutableStateFlow<Dashboard>) {
             // Some members exist only in the provider snapshot, which can still be loading.
             if (names.any { it !in snapshot.nodes }) metadata?.join()
             val queue = names.iterator()
+            // The batch and its three workers share the main dispatcher. Publish bursts once
+            // per frame rather than copying both complete collections for every response.
+            val finished = mutableSetOf<String>()
+            val results = mutableMapOf<String, Node>()
+            var failed = 0
+            var skipped = 0
+            var publication: Job? = null
+            val batchScope = this
+            fun publish() {
+                state.update { current ->
+                    val progress = current.proxyTesting.copy(pending = current.proxyTesting.pending - finished,
+                        failed = failed, skipped = skipped)
+                    current.copy(nodes = if (results.isEmpty()) current.nodes else current.nodes + results,
+                        proxyTesting = progress)
+                }
+                finished.clear()
+                results.clear()
+                publication = null
+            }
             repeat(minOf(3, names.size)) {
                 launch {
                     while (queue.hasNext()) {
                         ensureActive()
                         val name = queue.next()
                         val node = state.value.nodes[name]
-                        val delay = if (node == null) null else try {
+                        val latency = if (node == null) null else try {
                             measure(name, node.provider)
                         } catch (_: IOException) {
                             null
@@ -71,21 +91,20 @@ internal class ProxyTests(private val state: MutableStateFlow<Dashboard>) {
                         }
                         // A stale transport may still return a result after cancellation.
                         ensureActive()
-                        state.update { dashboard -> dashboard.recordProbe(name, node, delay) }
+                        finished += name
+                        if (node == null) skipped++ else {
+                            if (latency == null) failed++
+                            results[name] = node.copy(delayMs = latency, unavailable = false, delayFailed = latency == null)
+                        }
+                        if (finished.size == state.value.proxyTesting.pending.size) {
+                            publication?.cancel()
+                            publish()
+                        } else if (publication == null) {
+                            publication = batchScope.launch { delay(16); publish() }
+                        }
                     }
                 }
             }
         }
-    }
-
-    private fun Dashboard.recordProbe(name: String, node: Node?, delay: Int?): Dashboard {
-        val progress = proxyTesting.copy(
-            pending = proxyTesting.pending - name,
-            failed = proxyTesting.failed + if (node != null && delay == null) 1 else 0,
-            skipped = proxyTesting.skipped + if (node == null) 1 else 0,
-        )
-        if (node == null) return copy(proxyTesting = progress)
-        val result = node.copy(delayMs = delay, unavailable = false, delayFailed = delay == null)
-        return copy(nodes = nodes + (name to result), proxyTesting = progress)
     }
 }
