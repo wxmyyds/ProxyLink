@@ -17,7 +17,10 @@ private fun compatible(ok: Boolean) {
 // Read events, never construct arbitrary YAML objects or expand aliases. Keep positions of
 // explicit mappings so the rest of the document (including comments and merges) stays intact.
 private class YamlIndex(source: String) {
-    private val events = Parse(LoadSettings.builder().setUseMarks(true).setCodePointLimit(CONFIG_LIMIT).build())
+    // Engine 2.10 fills its spare UTF-16 slot before trying to read a split surrogate.
+    // The input is already bounded; read it in one window even when a flag crosses 1025 chars.
+    private val events = Parse(LoadSettings.builder().setUseMarks(true)
+        .setCodePointLimit(CONFIG_LIMIT).setBufferSize(source.length.coerceAtLeast(1)).build())
         .parseString(source).iterator()
     private val anchors = mutableSetOf<String>()
     private val strings = CoreScalarResolver(true)

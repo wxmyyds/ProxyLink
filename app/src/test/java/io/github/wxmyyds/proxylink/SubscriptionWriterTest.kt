@@ -55,6 +55,13 @@ class SubscriptionWriterTest {
         }
     }
 
+    @Test fun supplementaryCharactersAtReaderBoundarySurviveInsertion() {
+        // The first UTF-16 unit of the flag lands at the end of the default 1025-char window.
+        val source = "#" + "x".repeat(1023) + "🇯🇵\n" + endpoint
+        val result = addProvider(source, request(), cache)
+        assertTrue(result.startsWith(source.substringBefore(endpoint)))
+    }
+
     @Test fun rejectsAmbiguousOrUnsafeConfiguration() {
         for (bad in listOf("bad: [x", endpoint, "---\n$endpoint", "key: !custom x", "<<: {a: x}", "a: &a [*a]",
             "proxy-providers: []", "proxy-providers: {x: {type: file, path: f}}", "# $PLACEHOLDER",
