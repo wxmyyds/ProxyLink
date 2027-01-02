@@ -97,7 +97,7 @@ internal fun SubscriptionEditor(state: Dashboard, draft: SubscriptionDraft, acti
             }
         }
     }
-    if (confirm && canSave && address != null) AlertDialog(
+    if (confirm && canSave) AlertDialog(
         onDismissRequest = { confirm = false }, title = { Text("添加到本机模块？") },
         text = { Text("仅在信任来源时保存。Mihomo 将从 ${address.scheme}://${address.host}:${address.port} 下载订阅。" +
             if (address.isHttps) "" else "HTTP 会明文传输订阅内容和凭据。") },
