@@ -78,6 +78,27 @@ class DashboardModelTest {
         assertNull(server.takeRequest(50, TimeUnit.MILLISECONDS))
     }
 
+    @Test fun returningFromManagerChecksLocalServiceAndRestoresAfterOfflineOrUnauthorized() {
+        connect()
+        status(401)
+        model.recheckLocalBackend()
+        await()
+        assertNull(state.version)
+        assertTrue(state.message.contains("鉴权失败"))
+        requests("GET /version")
+        json(version)
+        json(rule)
+        json(proxies)
+        json(providers)
+        model.recheckLocalBackend()
+        await { !state.busy && state.subscriptions != null }
+        assertEquals("v1", state.version)
+        requests("GET /version", "GET /configs", "GET /proxies", "GET /providers/proxies")
+        model.openSubscription(SubscriptionDraft(external = true))
+        model.recheckLocalBackend()
+        requests()
+    }
+
     @Test fun rejectedWritesKeepTheSessionAndTheSameLiveConnection() {
         connect()
         server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {

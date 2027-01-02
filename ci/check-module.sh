@@ -7,6 +7,9 @@ node ci/check-webui.mjs
 grep -Fx 'id=proxylink' module/module.prop
 grep -Fx 'external-controller: 127.0.0.1:9090' module/config.yaml
 if grep -q '^secret:' module/config.yaml; then exit 1; fi
+grep -Fx '  auto-redirect: false' module/config.yaml
+grep -Fx '    - any:53' module/config.yaml
+grep -Fx '    - tcp://any:53' module/config.yaml
 
 # Redirect all Android paths into a disposable tree. No requests to upstream or real proxy process.
 root=$(mktemp -d)
@@ -16,7 +19,21 @@ data=$root/adb/proxylink
 other=$root/adb/modules/other-service
 mkdir -p "$mod" "$other" "$root/adb/ksu/bin"
 touch "$other/start-mihomo.sh"
-cp module/config.yaml "$mod/"
+sed "s|/data/adb|$root/adb|g" module/config.yaml > "$mod/config.yaml"
+sed "s|/data/adb|$root/adb|g" module/customize.sh > "$mod/customize.sh"
+cat > "$root/install" <<'SH'
+KSU=true ARCH=arm64 API=34 MODPATH=$FIXTURE_DIR/module
+ui_print() { printf '%s\n' "$1"; }
+abort() { ui_print "$1"; exit 1; }
+set_perm() { :; }
+. "$MODPATH/customize.sh"
+SH
+install_module() { dash "$root/install"; }
+install_fail() {
+    if install_module > "$root/result" 2>&1; then echo 'Unexpected install success'; exit 1; fi
+    grep -Fq "$1" "$root/result" || { echo "Expected install failure: $1"; exit 1; }
+    [[ -z $(find "$data/bin" -name '.bootstrap.*' -print -quit 2>/dev/null || :) ]]
+}
 sed "s|/data/adb|$root/adb|g;s|/dev/net/tun|$root/tun|g;s|/proc/|$root/proc/|g" module/control.sh > "$mod/control.sh"
 control() { dash "$mod/control.sh" "$@"; }
 expect_fail() {
@@ -47,7 +64,6 @@ case "${MODE:-}" in
     offline) exit 28 ;;
     corrupt) printf 'bad archive' > "$2"; exit 0 ;;
     race) printf 'preserve' > "$FIXTURE_DIR/adb/proxylink/bin/mihomo" ;;
-    disable) touch "$FIXTURE_DIR/module/disable" ;;
 esac
 cp "$FIXTURE_DIR/fixture.gz" "$2"
 SH
@@ -61,6 +77,28 @@ SH
 chmod +x "$root/curl" "$root/adb/ksu/bin/busybox"
 control stop
 [[ ! -e $data ]]
+# Only customization downloads the core. Failed installs must leave no executable or temp files.
+MODE=offline install_fail 'download failed'
+MODE=corrupt install_fail 'archive checksum mismatch'
+installer "$(sha "$root/fixture.gz")" incorrect
+install_fail 'executable checksum mismatch'
+[[ ! -e $data/bin/mihomo ]]
+installer "$(sha "$root/fixture.gz")" "$(sha "$root/stub")"
+MODE=race install_fail 'Cannot install verified core'
+grep -Fx 'preserve' "$data/bin/mihomo"
+install_fail 'Invalid existing core'
+rm "$data/bin/mihomo"
+ln -s "$root/stub" "$data/bin/mihomo"
+install_fail 'symbolic link'
+expect_fail 'symbolic link' start
+rm "$data/bin/mihomo"
+install_module
+cmp "$root/stub" "$data/bin/mihomo"
+[[ $(stat -c %a "$data/bin/mihomo") == 700 && ! -e $data/config.yaml && ! -e $data/ui ]]
+rm "$root/curl" "$data/bin/mihomo"
+install_module
+cmp "$root/stub" "$data/bin/mihomo"
+[[ $(tail -1 "$root/requests") == wget && $(wc -l < "$root/requests") == 6 ]]
 touch "$mod/disable"
 expect_fail 'disabled' start
 rm "$mod/disable"
@@ -70,46 +108,33 @@ expect_fail 'Cannot deploy configuration' start
 mv "$mod/template" "$mod/config.yaml"
 expect_fail 'conflicting service' start
 [[ $(stat -c %a "$data") == 700 && $(stat -c %a "$data/config.yaml") == 600 ]]
-grep -Eq '^secret: "[a-f0-9]{32}"$' "$data/config.yaml"
+cmp "$mod/config.yaml" "$data/config.yaml"
 touch "$other/disable"
 expect_fail 'subscription' start
-printf 'custom config\n' > "$data/config.yaml"
+printf 'secret: "test-only"\nexternal-ui: %s/ui\n' "$data" > "$data/config.yaml"
 expect_fail 'TUN device' start
-[[ ! -e $data/bin/mihomo && ! -e $root/requests ]]
 touch "$root/tun"
-control status | grep -F '尚未下载核心'
+rm "$data/bin/mihomo"
+control status | grep -F '核心缺失'
 control version
-ln -s "$root/stub" "$data/bin/mihomo"
-expect_fail 'symbolic link' start
-rm "$data/bin/mihomo"
-[[ ! -e $root/requests ]]
-MODE=offline expect_fail 'download failed' start
-MODE=corrupt expect_fail 'archive checksum mismatch' start
-installer "$(sha "$root/fixture.gz")" incorrect
-expect_fail 'executable checksum mismatch' start
-[[ ! -e $data/bin/mihomo ]]
-installer "$(sha "$root/fixture.gz")" "$(sha "$root/stub")"
-MODE=race expect_fail 'Cannot install verified core' start
-grep -Fx 'preserve' "$data/bin/mihomo"
-expect_fail 'Invalid existing core' start
-rm "$data/bin/mihomo"
-# A completed download must not bypass a disable request made while the transfer was running.
-MODE=disable expect_fail 'disabled' start
-rm "$mod/disable"
-cmp "$root/stub" "$data/bin/mihomo"
-expect_fail 'Config validation failed' start
-[[ $(stat -c %a "$data/bin/mihomo") == 700 ]]
-rm "$root/curl" "$data/bin/mihomo"
-expect_fail 'Config validation failed' toggle
-cmp "$root/stub" "$data/bin/mihomo"
-[[ $(tail -1 "$root/requests") == wget ]]
-[[ $(wc -l < "$root/requests") == 6 ]]
-# Simulate an upgraded executable. Starting again must not download or downgrade it.
+expect_fail 'Core missing' toggle
+[[ ! -e $data/bin/mihomo && ! -e $data/ui ]]
+# Existing core and settings must survive module upgrade. No download on any lifecycle action.
 printf '#!/bin/sh\nexit 44\n' > "$data/bin/mihomo"
-expect_fail 'Config validation failed' start
-[[ $(wc -l < "$root/requests") == 6 ]]
-grep -Fx 'custom config' "$data/config.yaml"
+chmod 700 "$data/bin/mihomo"
+install_module
+grep -Fx 'secret: "test-only"' "$data/config.yaml"
 grep -Fx 'exit 44' "$data/bin/mihomo"
+ln -s "$other" "$data/ui"
+expect_fail 'Cannot prepare panel' start
+rm "$data/ui"
+expect_fail 'Config validation failed' start
+[[ -f $data/ui/.manual-install && ! -e $data/ui/index.html ]]
+rm "$data/ui/.manual-install"
+echo existing > "$data/ui/index.html"
+expect_fail 'Config validation failed' start
+grep -Fx existing "$data/ui/index.html"
+[[ ! -e $data/ui/.manual-install && $(wc -l < "$root/requests") == 6 ]]
 # Validation can block: recheck disabled, removal and conflict markers before launch.
 cat > "$data/bin/mihomo" <<'SH'
 #!/bin/sh
@@ -149,6 +174,14 @@ mkdir "$data/mihomo.pid"
 MODE=valid expect_fail 'startup rolled back' start
 cmp "$root/child" "$root/stopped"
 rmdir "$data/mihomo.pid"
+# The same action must start and then stop the verified process. No actual signals are sent.
+rm "$root/stopped"
+MODE=valid control toggle
+control status | grep -F "PID $(cat "$root/child")"
+control toggle | grep -F '已停止'
+cmp "$root/child" "$root/stopped"
+[[ ! -e $data/mihomo.pid ]]
+control status | grep -F '已停止'
 # Check both executable and exact arguments in a synthetic proc tree.
 echo $$ > "$data/mihomo.pid"
 mkdir -p "$root/proc/$$"
@@ -160,7 +193,7 @@ printf '%s\0' "$data/bin/mihomo" -d "$root/other" > "$root/proc/$$/cmdline"
 control status | grep -F '已停止'
 control stop
 kill -0 $$
-[[ -e $data/config.yaml ]]
+[[ ! -e $data/mihomo.pid && -e $data/config.yaml && $(wc -l < "$root/requests") == 6 ]]
 (
     flock -n 8
     expect_fail 'in progress' toggle

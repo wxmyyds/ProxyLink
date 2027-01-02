@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# Sourced by control.sh under its lifecycle lock. These pins are only for first deployment.
+# Sourced only during installation. Never replace an existing (possibly updated) core.
 CORE_VERSION=v1.19.34
 CORE_REVISION=0455d0d28c4526937380505153e65a843d8612e8
 CORE_URL=https://github.com/MetaCubeX/mihomo/releases/download/$CORE_VERSION/mihomo-android-arm64-v8-$CORE_VERSION.gz
@@ -27,14 +27,13 @@ deploy_core() (
     stage=$(mktemp -d "$DATA/bin/.bootstrap.XXXXXX") || fail 'Cannot stage core'
     trap 'rm -f "$stage/core.gz" "$stage/core"; rmdir "$stage"' EXIT
     trap 'exit 1' HUP INT TERM
-    describe "正在下载核心 · $CORE_VERSION"
-    note "Downloading initial core $CORE_VERSION"
+    ui_print "- Downloading initial Mihomo core $CORE_VERSION"
     # Limit even a chunked or overlong response before writing to the device.
-    (ulimit -f 65536 && fetch_archive "$stage/core.gz") || fail 'Core download failed; check access to GitHub and retry start'
+    (ulimit -f 65536 && fetch_archive "$stage/core.gz") || fail 'Core download failed; check access to GitHub and retry installation'
     verify_file "$stage/core.gz" "$ARCHIVE_SHA256" || fail 'Core archive checksum mismatch'
     gzip -dc "$stage/core.gz" > "$stage/core" || fail 'Cannot unpack core'
     verify_file "$stage/core" "$CORE_SHA256" || fail 'Core executable checksum mismatch'
     # Same filesystem, atomic publication, and unlike a plain rename cannot replace an existing file.
     chmod 700 "$stage/core" && ln -T "$stage/core" "$CORE" || fail 'Cannot install verified core'
-    note "Installed verified core $CORE_VERSION"
+    ui_print "- Verified and installed Mihomo $CORE_VERSION"
 )

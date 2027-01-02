@@ -44,6 +44,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onRestart() {
+        super.onRestart()
+        model.recheckLocalBackend()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         importLink(intent)

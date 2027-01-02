@@ -626,7 +626,7 @@ class DashboardUiTest {
         settings.performScrollToIndex(0)
         compose.onNodeWithText("在线更新").performScrollTo().performClick()
         compose.onNodeWithText("订阅").assertDoesNotExist()
-        compose.onNodeWithText("更新面板").assertIsEnabled()
+        compose.onNodeWithText("安装或更新面板").assertIsEnabled()
         preview("settings-updates", detail = true)
         compose.onNodeWithText("更新核心").assertIsEnabled().performClick()
         compose.onNodeWithText("确认更新").assertIsDisplayed()
@@ -634,8 +634,10 @@ class DashboardUiTest {
         compose.onNodeWithText("取消").performClick()
         compose.waitForIdle()
         assertNull(actions.update)
-        compose.onNodeWithText("更新面板").performClick()
-        compose.onNodeWithText("确认更新").performClick()
+        compose.onNodeWithText("安装或更新面板").performClick()
+        compose.onNodeWithText("安装或更新 Web 面板？").assertIsDisplayed()
+        assertNull(actions.update)
+        compose.onNodeWithText("确认下载").performClick()
         assertEquals(Update.PANEL, actions.update)
     }
 
@@ -935,7 +937,7 @@ class DashboardUiTest {
         compose.onNodeWithText("设置").performClick()
         compose.onNodeWithText("在线更新").performScrollTo().performClick()
         compose.runOnIdle { data.value = sample.copy(busy = true, updating = Update.PANEL) }
-        compose.onNodeWithText("更新面板").assertIsNotEnabled()
+        compose.onNodeWithText("安装或更新面板").assertIsNotEnabled()
         compose.onNodeWithText("更新核心").assertIsNotEnabled()
         compose.runOnIdle { data.value = sample }
         compose.onNodeWithText("更新核心").performClick()

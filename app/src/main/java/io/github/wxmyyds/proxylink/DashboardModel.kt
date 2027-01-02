@@ -257,6 +257,15 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         return error
     }
 
+    // KernelSU actions happen outside this activity. Check the local session again on return,
+    // even if the last cached version claimed the service was still running.
+    fun recheckLocalBackend() {
+        val current = state.value
+        if (current.busy || current.editor != null || current.backendReadError || !current.backend.mihomo ||
+            current.backend.protocol != BackendProtocol.HTTP || current.backend.host != "127.0.0.1") return
+        refresh()
+    }
+
     override fun refresh() {
         if (state.value.busy) return
         if (state.value.backendReadError) return restoreBackend()
@@ -321,10 +330,12 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         mutable.update { it.copy(editor = draft.copy(saving = true, error = null)) }
         viewModelScope.launch {
             val error = module.addSubscription(draft, current.backend.port)
-            mutable.update {
-                if (error != null) it.copy(editor = draft.copy(error = error))
-                else it.copy(editor = null, subscriptionNotice = "已写入模块配置。请启动或重启后端后查看订阅。")
+            if (error != null) {
+                mutable.update { it.copy(editor = draft.copy(error = error)) }
+                return@launch
             }
+            mutable.update { it.copy(editor = null, subscriptionNotice = "订阅已保存，启动或重启后端后生效。") }
+            if (state.value.session == current.session) recheckLocalBackend()
         }
     }
 
@@ -387,7 +398,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         val previous = state.value.version ?: return
         perform(writing = true, update = target) {
             controller.upgrade(target)
-            if (target == Update.PANEL) return@perform "控制器已确认面板更新"
+            if (target == Update.PANEL) return@perform "控制器已确认面板安装或更新"
             disconnect("核心正在重启，等待新版本…")
             // Only re-read the version. Never retry the upgrade after a disconnect.
             repeat(8) {

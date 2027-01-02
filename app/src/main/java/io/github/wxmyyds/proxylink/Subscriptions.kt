@@ -67,7 +67,13 @@ internal fun SubscriptionsPage(
             verticalArrangement = Arrangement.spacedBy(RowGap),
         ) {
             when {
-                state.version == null -> item { Hint("后端未连接，仍可将订阅添加到本机模块") }
+                state.version == null -> item {
+                    Hint(when {
+                        state.busy -> "正在检查后端连接…"
+                        state.message.isNotBlank() -> state.message + "。请确认模块已启动并核对后端设置。"
+                        else -> "后端未连接。可先添加订阅，再从 KernelSU 启动模块。"
+                    })
+                }
                 state.subscriptionError != null -> item { Hint(state.subscriptionError) }
                 subscriptions == null -> item { Hint("正在读取订阅…") }
                 subscriptions.isEmpty() -> item {

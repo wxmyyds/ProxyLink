@@ -3,4 +3,4 @@ name=ProxyLink
 version=test-@COMMIT@
 versionCode=1
 author=ProxyLink
-description=ProxyLink · ARM64 本机代理服务，首次启动时按需下载并校验核心。
+description=ProxyLink · ARM64 本机代理服务，安装时准备核心，运行按钮切换启停。

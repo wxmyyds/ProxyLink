@@ -95,7 +95,7 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 - `MainActivity` 的冷启动和 `onNewIntent` 接收 [Clash install-config](https://github.com/MetaCubeX/ClashMetaForAndroid/blob/main/app/src/main/java/com/github/kr328/clash/ExternalControlActivity.kt)、HTTP(S) YAML 链接和纯文本分享。手动添加和导入共用内存草稿，不读文件 URI、不下载、不在 Intent 中接受模块路径，不自动保存或覆盖正在编辑的草稿。确认框只展示目标来源，不展示令牌。
 - 进程首次加载只读检查 [KernelSU sucompat](https://github.com/tiann/KernelSU/blob/0225fe2780312e9a8187eb289356c78da5551d86/kernel/feature/sucompat.c) 的白名单虚拟路径；不执行授权探测命令，无法确认时禁用。确认保存后通过 [ksud 的参数转发](https://github.com/tiann/KernelSU/blob/0225fe2780312e9a8187eb289356c78da5551d86/userspace/ksud/src/su.rs) 启动系统 [app_process](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android14-release/cmds/app_process/app_main.cpp)，只从已安装 APK 加载固定 Kotlin 入口，不运行 Shell。仅通过 stdin 接收有长度上限的端口、名称和 URL，重新校验，不接收路径。只有退出码和固定回执一致才采信结果，异常不重试。需要支持直接转交可执行文件及参数的 KernelSU。
 - [SubscriptionWriter](../app/src/main/java/io/github/wxmyyds/proxylink/SubscriptionWriter.kt) 不常驻、不联网。只在本模块启用、`module.prop` 唯一 ID 为 `proxylink`、路径和身份安全、已有配置与当前 HTTP 回环端口一致时写入。用 SnakeYAML Engine 读取单份不超过 2 MiB 的 YAML 事件，不构造业务对象或展开别名。按位置插入带独立缓存路径的 HTTP provider，或仅替换精确匹配的初始模板占位块。保留其他字节、锚点与注释；拒绝冲突和不支持的映射。
-- [SubscriptionStore](../app/src/main/java/io/github/wxmyyds/proxylink/SubscriptionStore.kt) 不参与模块生命周期锁。先重新解析结果，同目录 0600 暂存、同步并回读；发布前复核模块状态、原文件身份、时间和完整内容，发现变化即放弃。仅用原子重命名替换，不回退为截断写；同步目录并回读，发布后无法确认时不自动覆盖回滚。复核和替换之间仍有竞争窗口，无法排除外部同时写入或核心启动前后读到不同版本。保存不等于核心已重载，节点和订阅列表仍由 Mihomo API 提供。
+- [SubscriptionStore](../app/src/main/java/io/github/wxmyyds/proxylink/SubscriptionStore.kt) 不参与模块生命周期锁。先重新解析结果，同目录 0600 暂存、同步并回读；发布前复核模块状态、原文件身份、时间和完整内容，发现变化即放弃。仅用原子重命名替换，不回退为截断写；同步目录并回读，发布后无法确认时不自动覆盖回滚。复核和替换之间仍有竞争窗口，无法排除外部同时写入或核心启动前后读到不同版本。保存后和从管理器返回时，空闲的本机 HTTP Mihomo 会话使用已保存的凭据重新读取控制器；不自动启动或重启服务。保存不等于核心已重载，节点和订阅列表仍由 Mihomo API 提供。
 
 ## Wi-Fi 热点 Hook
 
@@ -105,10 +105,9 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 
 按 [KernelSU 模块指南](https://kernelsu.org/zh_CN/guide/module.html)和 [WebUI 指南](https://kernelsu.org/zh_CN/guide/module-webui.html)使用普通 ZIP、默认解压、`customize.sh`、`late_start` 服务、action 和卸载入口。只面向 KernelSU ARM64，不挂载 system、不热安装、不改 SELinux 策略；管理器负责 WebUI 权限和上下文。
 
-- 安装只准备模块目录，不捆绑或下载核心。运行数据位于 `/data/adb/proxylink`，首次准备使用独立随机密钥并保留已有配置；首次配置只在目标不存在时发布，失败清理临时文件。
-- 开机、操作按钮和 WebUI 共用 `control.sh` 与同一把文件锁。启动时先检查模块状态、服务冲突、配置占位符和 TUN；仅在核心缺失且检查通过时，由 [core.sh](../module/core.sh) 从 GitHub 下载指定 ARM64 发布件。优先使用系统 curl，缺失时使用 KernelSU BusyBox wget。
-- 下载有时间与大小限制：先核对压缩包 SHA-256，再解压并核对可执行文件 SHA-256；通过后在同一文件系统用硬链接原子创建目标，拒绝覆盖。失败时清理临时文件且不启动服务；下载完成后重新检查启动条件，配置校验通过后、启动进程前再次核对禁用、移除、冲突、TUN 等条件。
-- 已有核心直接复用，不按初始摘要回退在线升级；已有文件无效时拒绝替换。后续核心升级、Geo 和面板下载仍由核心处理。
+- 安装时由 `customize.sh` 在 `/data/adb/proxylink/bin` 复用已有核心。缺失时调用 [core.sh](../module/core.sh) 从 GitHub 下载指定 ARM64 发布件，优先系统 curl，缺失时使用 KernelSU BusyBox wget。限制时间和大小，分别核对压缩包和可执行文件的 SHA-256，同文件系统硬链接发布，不覆盖现有文件。失败清理暂存文件并中止安装，不启动服务。
+- 开机、操作按钮和 WebUI 共用 `control.sh` 与同一把生命周期锁。首次只在目标不存在时发布 0600 的配置模板；回环控制器默认无密钥，其他本机应用也可能访问。升级不改已有配置。默认 TUN 保留 auto-route 和 strict-route，关闭额外的 TCP auto-redirect，显式劫持 UDP/TCP 53。启动时检查模块状态、服务冲突、占位订阅、TUN 和本地核心；配置校验后复核启动条件。核心缺失时报错，不回退到启动时下载。
+- [Mihomo v1.19.34 UIUpdater](https://github.com/MetaCubeX/mihomo/blob/v1.19.34/component/updater/update_ui.go) 对空目录自动下载。保留默认 `external-ui` 以启用 `/ui` 路由，在默认空目录放置 `.manual-install`，避免自动下载。用户确认后由 `POST /upgrade/ui` 显式安装或更新。已有资源不清理，自定义目录按核心配置处理。Geo 数据、订阅和在线更新仍由 Mihomo 处理。
 - PID 文件仅是线索，必须核对 `/proc` 的可执行文件和参数，不按名称批量杀进程；进程存在不等于控制器就绪。PID 写入失败时仅尝试停止本次已核实的子进程，无法确认回滚时明确报错。WebUI 按已展示的操作提交 `start` 或 `stop`，失败也回读状态；只有管理器的操作按钮使用 `toggle`。
 - 卸载仅停止本实例并保留运行目录，方便回退；不要通过卸载其他服务来切换。
 

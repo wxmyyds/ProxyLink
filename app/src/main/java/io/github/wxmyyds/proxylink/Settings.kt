@@ -209,10 +209,11 @@ internal fun UpdatesPage(state: Dashboard, scroll: LazyListState, upgrade: (Upda
             val core = target == Update.CORE
             item(target.name) {
                 SegmentedRow(
-                    title = if (core) "更新核心" else "更新面板", index = index, count = state.backend.updates.size,
+                    title = if (core) "更新核心" else if (state.backend.mihomo) "安装或更新面板" else "更新面板", index = index, count = state.backend.updates.size,
                     onClick = { confirmation = target }, enabled = canUpdate,
                     leading = { Glyph(if (core) R.drawable.ic_chip else R.drawable.ic_globe) },
                     supporting = { Text(when {
+                        !core && state.backend.mihomo -> "手动下载浏览器面板，不影响模块 WebUI"
                         !core -> "更新浏览器中的控制面板"
                         state.restarting -> "重启期间暂不可用"
                         state.version == null -> state.message
@@ -244,12 +245,16 @@ internal fun UpdatesPage(state: Dashboard, scroll: LazyListState, upgrade: (Upda
     val target = confirmation ?: return
     AlertDialog(
         onDismissRequest = { confirmation = null },
-        title = { Text(if (target == Update.CORE) "更新并重启核心？" else "更新 Web 面板？") },
+        title = { Text(when {
+            target == Update.CORE -> "更新并重启核心？"
+            state.backend.mihomo -> "安装或更新 Web 面板？"
+            else -> "更新 Web 面板？"
+        }) },
         text = { Text(if (target == Update.CORE) "更新后核心将重启，网络可能短暂中断。"
-            else "更新控制器的网页资源，不影响模块 WebUI。") },
+            else "由后端下载并替换浏览器面板文件，不影响模块 WebUI。") },
         confirmButton = {
             TextButton(onClick = { confirmation = null; upgrade(target) },
-                enabled = canUpdate) { Text("确认更新") }
+                enabled = canUpdate) { Text(if (target == Update.PANEL && state.backend.mihomo) "确认下载" else "确认更新") }
         },
         dismissButton = { TextButton(onClick = { confirmation = null }) { Text("取消") } },
     )

@@ -50,10 +50,7 @@ stage_config() (
     temp=$(mktemp "$DATA/.config.XXXXXX") || fail 'Cannot stage config'
     trap 'rm -f "$temp"' EXIT
     trap 'exit 1' HUP INT TERM
-    key=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-    [ "${#key}" -eq 32 ] || fail 'Cannot generate controller key'
-    printf 'secret: "%s"\n' "$key" > "$temp" &&
-        cat "$MODDIR/config.yaml" >> "$temp" && ln -T "$temp" "$CONFIG" || fail 'Cannot deploy configuration'
+    cat "$MODDIR/config.yaml" > "$temp" && ln -T "$temp" "$CONFIG" || fail 'Cannot deploy configuration'
 )
 
 prepare() {
@@ -97,19 +94,14 @@ start() {
         size=$(wc -c < "$LOG") || fail 'Cannot read log size'
         if [ "$size" -gt 5242880 ]; then mv -f "$LOG" "$LOG.1" || fail 'Cannot rotate log'; fi
     fi
-    if [ ! -e "$CORE" ]; then
-        . "$MODDIR/core.sh" || fail 'Missing core installer'
-        if ! deploy_core; then
-            note 'Core installation failed; check network, storage and integrity before retrying'
-            trap - EXIT
-            describe '核心安装失败 · 检查网络和存储后重新启动'
-            return 1
+    [ -f "$CORE" ] && [ -s "$CORE" ] && [ -x "$CORE" ] && [ ! -L "$CORE" ] || fail 'Core missing or invalid; reinstall the module'
+    # v1.19.34 skips AutoDownloadUI for nonempty directories. POST /upgrade/ui replaces the marker.
+    if grep -Fxq "external-ui: $DATA/ui" "$CONFIG"; then
+        [ ! -L "$DATA/ui" ] && mkdir -p "$DATA/ui" || fail 'Cannot prepare panel directory'
+        if [ -z "$(ls -A "$DATA/ui")" ]; then
+            (set -C; : > "$DATA/ui/.manual-install") || fail 'Cannot reserve manual panel installation'
         fi
-        # Boot state or another service may have changed while waiting for the network.
-        check_enabled
-        check_start
     fi
-    [ -f "$CORE" ] && [ -s "$CORE" ] && [ -x "$CORE" ] && [ ! -L "$CORE" ] || fail 'Invalid existing core; refusing to replace it'
     describe '正在校验配置'
     note 'Validating configuration'
     "$CORE" -t -d "$DATA" >> "$LOG" 2>&1 || fail 'Config validation failed; check module log'
@@ -161,11 +153,16 @@ stop_pid() {
 
 stop() {
     local p
-    if ! p=$(find_pid); then printf 'Not running\n'; return 0; fi
-    stop_pid "$p" || fail 'Cannot confirm process stopped'
-    rm -f "$PIDFILE"
+    if p=$(find_pid); then
+        printf 'Stopping ProxyLink Mihomo (PID %s)…\n' "$p"
+        stop_pid "$p" || fail 'Cannot confirm process stopped'
+        if find_pid >/dev/null; then fail 'Another ProxyLink instance is still running; check status'; fi
+    else
+        printf 'No matching ProxyLink process\n'
+    fi
+    rm -f "$PIDFILE" || fail 'Cannot remove stale PID file'
     describe '已停止'
-    note 'Mihomo stopped'
+    note 'ProxyLink 已停止'
 }
 
 [ ! -L "$DATA" ] || fail 'Refusing linked data directory'
@@ -176,10 +173,17 @@ flock -n 9 || fail 'Service operation in progress'
 case "$1" in
     start) start ;;
     stop) stop ;;
-    toggle) if find_pid >/dev/null; then stop; else start; fi ;;
+    toggle)
+        if find_pid >/dev/null; then
+            stop
+        elif [ -n "$(pidof mihomo 2>/dev/null)" ]; then
+            fail 'Mihomo identity mismatch; refusing to start or stop an unverified process'
+        else
+            start
+        fi ;;
     status)
         if p=$(find_pid); then printf '运行中 · PID %s\n' "$p"; else printf '已停止\n'; fi
-        if [ ! -e "$CORE" ]; then printf '尚未下载核心 · 首次启动时联网获取\n'; fi
+        if [ ! -e "$CORE" ]; then printf '核心缺失，请重新安装模块\n'; fi
         if [ -f "$CONFIG" ]; then awk '/^log-level:/ {print "日志级别：" $2; exit}' "$CONFIG"; fi
         ;;
     version)

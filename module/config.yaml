@@ -57,7 +57,10 @@ tun:
   auto-route: true
   strict-route: true
   endpoint-independent-nat: true
-  auto-redirect: true
+  auto-redirect: false
+  dns-hijack:
+    - any:53
+    - tcp://any:53
   auto-detect-interface: true
 
 hosts:
