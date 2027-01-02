@@ -1916,7 +1916,8 @@ class DashboardUiTest {
         save.assertIsEnabled().assertHeightIsAtLeast(48.dp)
         captureWindow("settings-hotspot-large-dark")
         compose.onNodeWithText("恢复系统默认").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("更改网段后").performScrollTo().assertIsDisplayed()
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("更改网段后"))
+        compose.onNodeWithText("更改网段后").assertIsDisplayed()
         assertNull(actions.savedSubnet)
     }
 
