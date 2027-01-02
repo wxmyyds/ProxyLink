@@ -31,10 +31,10 @@ internal data class ProxyTestState(
 internal class ProxyTests(private val state: MutableStateFlow<Dashboard>) {
     private var job: Job? = null
 
-    fun stop() {
+    fun stop(clearReport: Boolean = false) {
         job?.cancel()
         job = null
-        state.update { if (it.proxyTesting.running) it.copy(proxyTesting = ProxyTestState()) else it }
+        state.update { if (it.proxyTesting.running || clearReport) it.copy(proxyTesting = ProxyTestState()) else it }
     }
 
     fun start(

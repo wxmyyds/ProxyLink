@@ -198,7 +198,6 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     private fun startSession(backend: Backend, secret: String) {
         disconnect()
         history = null
-        proxyTests.stop()
         tracker = ConnectionTracker()
         historyStore = HistoryStore(historyDirectory, backend)
         controller = Controller(backend, secret)
@@ -213,9 +212,9 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         restarting: Boolean = false, block: suspend () -> String,
     ) {
         if (state.value.busy) return
-        proxyTests.stop()
+        proxyTests.stop(clearReport = true)
         mutable.update { it.copy(busy = true, updating = update, updatingProvider = provider, restarting = restarting,
-            message = "", proxyTesting = ProxyTestState()) }
+            message = "") }
         viewModelScope.launch {
             val result = try {
                 block()
@@ -246,11 +245,8 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         val error = if (proxies == null) "代理组读取失败，请到「设置 → 后端」重新连接" else null
         mutable.update { it.copy(version = version, routing = mode, groupsError = error,
             groups = proxies?.groups.orEmpty(), nodes = proxies?.nodes.orEmpty(),
-            subscriptions = null, subscriptionError = null) }
-        if (!state.value.backend.mihomo) {
-            mutable.update { it.copy(subscriptions = emptyList()) }
-            return error
-        }
+            subscriptions = if (it.backend.mihomo) null else emptyList(), subscriptionError = null) }
+        if (!state.value.backend.mihomo) return error
         // Providers can report a quota even when /proxies already includes every node.
         metadata = viewModelScope.launch {
             val snapshot = optional { controller.providers() }
@@ -306,7 +302,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     }
 
     override fun testProxies(target: ProxyTarget) {
-        if (state.value.version != null) proxyTests.start(viewModelScope, target, metadata, controller::delay)
+        proxyTests.start(viewModelScope, target, metadata) { name, provider -> controller.delay(name, provider) }
     }
 
     override fun stopProxyTests() = proxyTests.stop()

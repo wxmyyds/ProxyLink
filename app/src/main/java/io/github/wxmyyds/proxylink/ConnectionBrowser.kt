@@ -31,8 +31,7 @@ internal data class ConnectionOptions(
     fun cardValue(row: ConnectionRow, field: ConnectionField, now: Long): String =
         row.value(field, now, reverse, fullChain)
 
-    fun sortBy(field: ConnectionField) = copy(sort = field,
-        descending = if (field == sort) !descending else field.numeric)
+    fun sortBy(field: ConnectionField) = copy(sort = field, descending = field.numeric)
 }
 
 internal class ConnectionBrowser(context: Context, backend: Backend) {

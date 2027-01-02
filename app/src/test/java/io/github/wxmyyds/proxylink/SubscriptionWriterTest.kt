@@ -71,7 +71,8 @@ class SubscriptionWriterTest {
             rejected(21) { addProvider(endpoint + bad, request(), cache) }
         }
         for (bad in listOf("", "[]", " ".repeat(CONFIG_LIMIT + 1), template.replace("jichang.yaml", "custom.yaml"),
-            template.replace("client-fingerprint: chrome", "client-fingerprint: chrome\n    proxy: DIRECT"))) {
+            template.replace("jichang.yaml", "jichang.yaml\n    proxy: DIRECT"),
+            template.replace("jichang.yaml", "jichang.yaml\n    client-fingerprint: other"))) {
             rejected(21) { addProvider(bad, request(), cache) }
         }
         for (address in listOf("localhost:9091", "[::1]:9090", "0.0.0.0:9090", "host:9090", ":9090")) {
@@ -107,12 +108,20 @@ class SubscriptionWriterTest {
         assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(s.config)))
         assertFalse(PLACEHOLDER in first)
         assertTrue(first.startsWith(original.substringBefore("  订阅:\n")))
-        assertTrue(first.endsWith(original.substringAfter("    client-fingerprint: chrome\n")))
+        assertTrue(first.endsWith(original.substringAfter("    path: ./proxy_providers/jichang.yaml\n")))
+        assertFalse("client-fingerprint:" in first)
         rejected(20) { s.store.add(request(address = "https://example.invalid/b")) }
         rejected(20) { s.store.add(request("Beta")) }
         assertEquals(first, s.read())
         s.store.add(request("Beta", "https://example.invalid/b"))
         assertEquals(2, s.read().lines().filter { "path: ./proxy_providers/proxylink-" in it }.distinct().size)
+    }
+
+    @Test fun exactLegacyPlaceholderStillWorksWithoutCopyingIgnoredFields() {
+        val original = template
+        assertFalse("client-fingerprint:" in original)
+        val legacy = original.replace("jichang.yaml", "jichang.yaml\n    client-fingerprint: chrome")
+        assertEquals(addProvider(original, request(), cache), addProvider(legacy, request(), cache))
     }
 
     @Test fun groupNamesAndEquivalentProviderUrlsAreRejectedBeforePublishing() {

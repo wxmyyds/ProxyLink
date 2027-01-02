@@ -105,7 +105,7 @@ internal class SubscriptionStore(private val adb: Path, private val uid: Int) {
             published = true
             FileChannel.open(data, READ, NOFOLLOW_LINKS).use { it.force(true) }
             val committed = snapshot(config, CONFIG_LIMIT)
-            if (committed.info != staged.info || committed.text != text) throw WriteRejected(26)
+            check(committed.info == staged.info && committed.text == text)
         } catch (e: Exception) {
             if (published) throw WriteRejected(26) // Outcome uncertain, never re-submit automatically.
             throw e

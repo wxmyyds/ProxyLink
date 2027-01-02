@@ -206,7 +206,7 @@ class ConnectionRowsTest {
         assertTrue(filter("", defaults.copy(hide = true, exclude = "[")).invalid)
         val order = defaults.sortBy(ConnectionField.DOWNLOAD)
         assertEquals(listOf("b", "a", "c"), filter("", order).ids())
-        assertEquals(listOf("a", "b", "c"), filter("", order.sortBy(ConnectionField.DOWNLOAD)).ids())
+        assertEquals(listOf("a", "b", "c"), filter("", order.copy(descending = false)).ids())
     }
 
     @Test fun onlyLatestFiveHundredClosuresSurvive() {

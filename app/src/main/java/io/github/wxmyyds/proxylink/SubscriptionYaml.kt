@@ -104,7 +104,7 @@ private fun provider(key: String, url: String, path: String, indent: Int, nl: St
     return listOf(
         "$key:", "  type: http", "  url: ${quote(url)}", "  interval: 3600", "  health-check:",
         "    enable: true", "    url: https://www.gstatic.com/generate_204", "    timeout: 1500",
-        "    interval: 600", "    lazy: true", "  path: $path", "  client-fingerprint: chrome",
+        "    interval: 600", "    lazy: true", "  path: $path",
     ).joinToString(nl, postfix = nl) { pad + it }
 }
 
@@ -131,7 +131,7 @@ internal fun addProvider(source: String, request: SubscriptionRequest, cache: St
             else -> false
         })
         if (replace) {
-            compatible(existing.size == 1 && name == "订阅" && url == PLACEHOLDER && p.size == 6)
+            compatible(existing.size == 1 && name == "订阅" && url == PLACEHOLDER)
         } else if (name == request.name || url?.toHttpUrlOrNull()?.toString() == request.url) throw WriteRejected(20)
         if (path != null) compatible('\u0000' !in path && Paths.get(path).normalize() != Paths.get(cache).normalize())
     }
@@ -164,8 +164,16 @@ internal fun addProvider(source: String, request: SubscriptionRequest, cache: St
         compatible(indent in 1..64 && source.startsWith(" ".repeat(indent), start))
         if (replace) {
             val old = provider("订阅", PLACEHOLDER, "./proxy_providers/jichang.yaml", 2, nl)
+            // Older installations included an ignored provider field. Only accept the exact
+            // original spelling and position; never attach custom options to the next entry.
+            val legacy = "    client-fingerprint: chrome$nl"
+            val size = existing.values.single().entries.size
             compatible(source.startsWith(old, start))
-            remove = old.length
+            remove = old.length + when {
+                size == 5 -> 0
+                size == 6 && source.startsWith(legacy, start + old.length) -> legacy.length
+                else -> throw WriteRejected(21)
+            }
         }
     }
     val block = provider(quote(request.name), request.url, cache, indent, nl)

@@ -56,6 +56,10 @@ class ProxyTestsTest {
         assertFalse(retried.nodes.getValue("C").delayFailed)
         assertEquals(31, retried.nodes.getValue("C").delayMs)
         assertEquals(60, retried.nodes.getValue("A").delayMs)
+        tests.stop()
+        assertEquals(retried.proxyTesting, state.value.proxyTesting)
+        tests.stop(clearReport = true)
+        assertEquals(ProxyTestState(), state.value.proxyTesting)
     }
 
     @Test fun groupTestsDirectMembersOnlyAndRejectsStaleRequests() = synthetic {
