@@ -106,7 +106,7 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 按 [KernelSU 模块指南](https://kernelsu.org/zh_CN/guide/module.html)和 [WebUI 指南](https://kernelsu.org/zh_CN/guide/module-webui.html)使用普通 ZIP、默认解压、`customize.sh`、`late_start` 服务、action 和卸载入口。只面向 KernelSU ARM64，不挂载 system、不热安装、不改 SELinux 策略；管理器负责 WebUI 权限和上下文。
 
 - 安装时由 `customize.sh` 在 `/data/adb/proxylink/bin` 复用已有核心。缺失时调用 [core.sh](../module/core.sh) 从 GitHub 下载指定 ARM64 发布件，优先系统 curl，缺失时使用 KernelSU BusyBox wget。限制时间和大小，分别核对压缩包和可执行文件的 SHA-256，同文件系统硬链接发布，不覆盖现有文件。失败清理暂存文件并中止安装，不启动服务。
-- 开机、操作按钮和 WebUI 共用 `control.sh` 与同一把生命周期锁。首次只在目标不存在时发布 0600 的配置模板；回环控制器默认无密钥，其他本机应用也可能访问。升级不改已有配置。默认 TUN 保留 auto-route 和 strict-route，关闭额外的 TCP auto-redirect，显式劫持 UDP/TCP 53。启动时检查模块状态、服务冲突、占位订阅、TUN 和本地核心；配置校验后复核启动条件。核心缺失时报错，不回退到启动时下载。
+- 开机、操作按钮和 WebUI 共用 `control.sh` 与同一把生命周期锁。首次只在目标不存在时发布 0600 的配置模板；回环控制器默认无密钥，其他本机应用也可能访问。升级不改已有配置。默认 TUN 保留 auto-route 和 strict-route，关闭额外的 TCP auto-redirect，显式劫持 UDP/TCP 53。DNS 只监听本机 1053；普通域名、国内分类及节点域名使用腾讯与阿里 DoH，私有分类使用 223.5.5.5，境外与 GFW 分类经「代理设置」访问 Google / Cloudflare DoH。节点解析不经过代理组以避免循环依赖。启动时检查模块状态、服务冲突、占位订阅、TUN 和本地核心；配置校验后复核启动条件。核心缺失时报错，不回退到启动时下载。
 - [Mihomo v1.19.34 UIUpdater](https://github.com/MetaCubeX/mihomo/blob/v1.19.34/component/updater/update_ui.go) 对空目录自动下载。保留默认 `external-ui` 以启用 `/ui` 路由，在默认空目录放置 `.manual-install`，避免自动下载。用户确认后由 `POST /upgrade/ui` 显式安装或更新。已有资源不清理，自定义目录按核心配置处理。Geo 数据、订阅和在线更新仍由 Mihomo 处理。
 - PID 文件仅是线索，必须核对 `/proc` 的可执行文件和参数，不按名称批量杀进程；进程存在不等于控制器就绪。PID 写入失败时仅尝试停止本次已核实的子进程，无法确认回滚时明确报错。WebUI 按已展示的操作提交 `start` 或 `stop`，失败也回读状态；只有管理器的操作按钮使用 `toggle`。
 - 卸载仅停止本实例并保留运行目录，方便回退；不要通过卸载其他服务来切换。

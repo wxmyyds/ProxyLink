@@ -10,6 +10,16 @@ if grep -q '^secret:' module/config.yaml; then exit 1; fi
 grep -Fx '  auto-redirect: false' module/config.yaml
 grep -Fx '    - any:53' module/config.yaml
 grep -Fx '    - tcp://any:53' module/config.yaml
+grep -Fx '  listen: 127.0.0.1:1053' module/config.yaml
+for resolver in doh.pub dns.alidns.com; do
+    [[ $(grep -Fc -- "- https://$resolver/dns-query" module/config.yaml) == 3 ]]
+done
+for policy in cn private geolocation-!cn gfw; do
+    grep -Fx "    \"geosite:$policy\":" module/config.yaml
+done
+for resolver in dns.google cloudflare-dns.com; do
+    [[ $(grep -Fc "https://$resolver/dns-query#代理设置" module/config.yaml) == 2 ]]
+done
 
 # Redirect all Android paths into a disposable tree. No requests to upstream or real proxy process.
 root=$(mktemp -d)
