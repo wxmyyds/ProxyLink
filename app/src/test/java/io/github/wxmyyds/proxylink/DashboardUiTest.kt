@@ -1940,7 +1940,8 @@ class DashboardUiTest {
         val live = lines.map { RunningRule("Rule", it, "DIRECT", false) }
         val original = RuleDraft(RuleFile("rev", lines), lines.mapIndexed { i, line -> DraftRule(i, line, false) })
         val draft = mutableStateOf(original)
-        actions.onRule = { action -> draft.value = draft.value.update(action) }
+        val events = mutableListOf<RuleAction>()
+        actions.onRule = { action -> events += action; draft.value = draft.value.update(action) }
         compose.setContent { ProxyLinkTheme(dark) {
             DashboardScreen(sample.copy(hasSu = true, rules = RulePageState(live, draft.value)), actions)
         } }
@@ -1951,7 +1952,7 @@ class DashboardUiTest {
         val distance = second.getUnclippedBoundsInRoot().top - first.getUnclippedBoundsInRoot().top
         first.performTouchInput { swipe(center, center.copy(y = center.y + distance.toPx() + 12.dp.toPx()), 360) }
         compose.runOnIdle {
-            assertEquals(listOf(1, 0, 2), draft.value.rows.map { it.id })
+            assertEquals(events.toString(), listOf(1, 0, 2), draft.value.rows.map { it.id })
             assertTrue(draft.value.rows.none { it.disabled })
         }
     }

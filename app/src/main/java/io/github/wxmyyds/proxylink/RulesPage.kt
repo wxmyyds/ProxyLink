@@ -4,7 +4,8 @@
 package io.github.wxmyyds.proxylink
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -137,10 +139,11 @@ private fun RuleEditor(rows: List<DraftRule>, scroll: LazyListState, modifier: M
     fun move(held: RuleDrag) {
         val visible = scroll.layoutInfo.visibleItemsInfo
         val item = visible.firstOrNull { it.key == held.id } ?: return
-        val target = visible.firstOrNull { held.y >= it.offset && held.y < it.offset + it.size } ?: return
-        if (target.index == item.index) return
-        val down = target.index > item.index
-        if (down != (held.y >= target.offset + target.size / 2f)) return
+        val target = if (held.y > item.offset + item.size / 2f) {
+            visible.lastOrNull { it.index > item.index && held.y >= it.offset + it.size / 2f }
+        } else {
+            visible.firstOrNull { it.index < item.index && held.y <= it.offset + it.size / 2f }
+        } ?: return
         if (target.index == scroll.firstVisibleItemIndex || item.index == scroll.firstVisibleItemIndex) {
             scroll.requestScrollToItem(scroll.firstVisibleItemIndex, scroll.firstVisibleItemScrollOffset)
         }
@@ -176,12 +179,28 @@ private fun RuleEditor(rows: List<DraftRule>, scroll: LazyListState, modifier: M
                 supportingContent = { Text(row.line) },
                 trailingContent = {
                     val handle = if (!enabled) Modifier else Modifier.pointerInput(row.id) {
-                        detectVerticalDragGestures(onDragStart = {
+                        // Claim vertical movement before the scrolling parent, without stealing taps
+                        // from the menu. Count the initial slop too, so the row follows the finger.
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                             val item = scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.key == row.id }
-                            if (item != null) drag = RuleDrag(row.id, item.offset + item.size / 2f)
-                        }, onDragEnd = { drag = null }, onDragCancel = { drag = null }) { change, dy ->
-                            change.consume()
-                            drag?.let { held -> held.y += dy; move(held) }
+                                ?: return@awaitEachGesture
+                            val moving = RuleDrag(row.id, item.offset + item.size / 2f)
+                            try {
+                                while (true) {
+                                    val change = awaitPointerEvent(PointerEventPass.Initial).changes
+                                        .firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed || change.isConsumed) break
+                                    if (drag !== moving) {
+                                        val dy = change.position.y - down.position.y
+                                        if (kotlin.math.abs(dy) < viewConfiguration.touchSlop) continue
+                                        moving.y += dy
+                                        drag = moving
+                                    } else moving.y += change.position.y - change.previousPosition.y
+                                    change.consume()
+                                    move(moving)
+                                }
+                            } finally { if (drag === moving) drag = null }
                         }
                     }
                     ActionMenu("规则 ${i + 1} 排序和删除", enabled, listOf(
