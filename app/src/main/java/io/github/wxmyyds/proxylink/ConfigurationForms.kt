@@ -1,4 +1,5 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 
 package io.github.wxmyyds.proxylink
 
@@ -12,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -22,32 +25,66 @@ import androidx.compose.ui.unit.dp
 internal fun HotspotPage(state: HotspotState, scroll: LazyListState, save: (String) -> Unit) {
     var value by rememberSaveable(state.subnet) { mutableStateOf(state.subnet) }
     val gateway = hotspotGateway(value)
-    val error = if (value.isNotEmpty() && gateway == null) "请输入私有 IPv4 网络地址（/16–/30），例如 192.168.1.0/24" else null
-    Column(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = scroll, contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { Text("请先在 LSP 框架中启用 ProxyLink，勾选推荐的网络共享作用域并重启设备。修改网段后需重新开启 Wi-Fi 热点。") }
-            item {
-                ConfigField("目标网段", "hotspot-subnet", value, KeyboardType.Ascii, !state.saving, error) {
-                    if (it.length <= 32) value = it
+    val error = if (value.isNotEmpty() && gateway == null) "请输入私有网络地址（/16–/30），主机位须为 0" else null
+    val colors = MaterialTheme.colorScheme
+    val focus = LocalFocusManager.current
+    LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item("saved") {
+            Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
+                color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Glyph(R.drawable.ic_connections)
+                        Text("Wi-Fi 热点 · 本机设置", style = MaterialTheme.typography.titleSmall)
+                    }
+                    Text(state.subnet.ifEmpty { "系统分配" }, style = MaterialTheme.typography.headlineSmall)
+                    if (!state.failed && state.message.isNotEmpty()) {
+                        Text(state.message, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
-            item {
-                Text(error ?: if (gateway == null) "默认由系统分配。例如，填写 192.168.1.0/24 后，网关为 192.168.1.1。"
-                    else "热点网关：$gateway。请避免与上游网络的网段重叠。",
-                    color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        }
+        item("subnet") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ConfigField("自定义 IPv4 网段", "hotspot-subnet", value, KeyboardType.Ascii, !state.saving, error,
+                    supporting = error ?: if (gateway == null) "私有网段 /16–/30，例如 192.168.1.0/24"
+                        else "网关预览：$gateway") {
+                    if (it.length <= 32) value = it
+                }
+                if (state.failed) Text(state.message, Modifier.padding(horizontal = 16.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite }, color = colors.error,
                     style = MaterialTheme.typography.bodyMedium)
-            }
-            item {
-                TextButton(enabled = !state.saving && (value.isNotEmpty() || state.subnet.isNotEmpty()),
-                    onClick = { value = ""; save("") }) { Text("恢复系统默认") }
-            }
-            if (state.message.isNotEmpty() && (state.subnet == value || state.failed)) item {
-                Text(state.message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(enabled = !state.saving && (value.isNotEmpty() || state.subnet.isNotEmpty()),
+                        onClick = {
+                            focus.clearFocus()
+                            if (state.subnet.isEmpty()) value = "" else save("")
+                        }) { Text("恢复系统默认") }
+                    Button(onClick = { focus.clearFocus(); save(value) }, enabled = gateway != null && !state.saving,
+                        shapes = ButtonDefaults.shapes(), modifier = Modifier.heightIn(min = 48.dp)) {
+                        if (state.saving) LoadingIndicator(Modifier.size(ButtonDefaults.IconSize))
+                        else Glyph(R.drawable.ic_save, size = ButtonDefaults.IconSize)
+                        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+                        Text(if (state.saving) "保存中" else "保存网段")
+                    }
+                }
             }
         }
-        FormAction("保存", R.drawable.ic_save, Modifier.align(Alignment.End), expanded = !scroll.canScrollBackward,
-            enabled = gateway != null && !state.saving, busy = state.saving) { save(value) }
+        item("instructions") {
+            Column(verticalArrangement = Arrangement.spacedBy(RowGap)) {
+                SectionTitle("使用说明")
+                val rows = ListItemDefaults.colors(containerColor = colors.surfaceBright)
+                ListItem(modifier = Modifier.clip(rowShapes(0, 2).shape), colors = rows,
+                    leadingContent = { Glyph(R.drawable.ic_chip) }, headlineContent = { Text("首次启用") },
+                    supportingContent = { Text("在 LSP 中启用 ProxyLink，勾选推荐的网络共享作用域，然后重启设备。") })
+                ListItem(modifier = Modifier.clip(rowShapes(1, 2).shape), colors = rows,
+                    leadingContent = { Glyph(R.drawable.ic_sync) }, headlineContent = { Text("更改网段后") },
+                    supportingContent = { Text("同步后关闭再开启热点。网段与上游网络冲突时，由系统重新分配。") })
+            }
+        }
     }
 }
 

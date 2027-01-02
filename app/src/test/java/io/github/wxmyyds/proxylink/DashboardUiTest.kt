@@ -3,6 +3,7 @@ package io.github.wxmyyds.proxylink
 import android.content.ComponentName
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
@@ -1231,11 +1232,14 @@ class DashboardUiTest {
             }
             val close = compose.onNodeWithContentDescription("断开 $address")
             close.assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
-            assertTrue(compose.onNodeWithText(address).getUnclippedBoundsInRoot().right <=
-                close.getUnclippedBoundsInRoot().left)
+            val card = compose.onNodeWithText(address).getUnclippedBoundsInRoot()
+            val title = compose.onNodeWithText(address, useUnmergedTree = true).getUnclippedBoundsInRoot()
+            val icon = close.getUnclippedBoundsInRoot()
+            assertTrue(title.right <= icon.left)
+            assertTrue(card.right >= icon.right && card.bottom > icon.bottom)
             captureWindow(if (large) "connections-large-text" else "connections-long")
         }
-        compose.onNodeWithContentDescription("断开 $address").performClick()
+        compose.onNodeWithContentDescription("断开 $address").performTouchInput { click() }
         compose.onNodeWithText("确认断开").assertIsDisplayed()
         compose.onNodeWithText("连接 ID").assertDoesNotExist()
         assertNull(actions.closing)
@@ -1333,7 +1337,11 @@ class DashboardUiTest {
         compose.onNodeWithText("主机 ↑").assertDoesNotExist()
         compose.onNodeWithContentDescription("断开 api.example.org:443").assertIsDisplayed()
         preview("connections-wide-dark")
-        compose.onNodeWithText("api.example.org:443").performClick()
+        // In the trailing column, below the button, a touch belongs to the full detail row.
+        compose.onNodeWithText("api.example.org:443").performTouchInput {
+            click(center.copy(x = width - 12.dp.toPx(), y = height - 12.dp.toPx()))
+        }
+        compose.onNodeWithText("确认断开").assertDoesNotExist()
         compose.onNodeWithText("连接 ID").assertIsDisplayed()
         compose.onNodeWithText("数据").performClick()
         compose.onNodeWithText("metadata", substring = true).assertExists()
@@ -1870,19 +1878,46 @@ class DashboardUiTest {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(state.value, actions) } }
         compose.onNodeWithText("设置").performClick()
         compose.onNodeWithText("LSP Hook").performScrollTo().performClick()
-        compose.onNodeWithText("请先在 LSP", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("首次启用").assertIsDisplayed()
+        preview("settings-hotspot", detail = true)
         val field = compose.onNodeWithTag("hotspot-subnet")
         field.assert(hasText("10.191.92.0/24")).performTextReplacement("192.168.1.1/24")
-        val save = compose.onNodeWithContentDescription("保存")
+        val save = compose.onNodeWithText("保存网段")
         save.assertIsNotEnabled()
+        compose.onNodeWithText("主机位须为 0", substring = true).assertIsDisplayed()
         field.performTextReplacement("192.168.1.0/24")
-        compose.onNodeWithText("热点网关：192.168.1.1/24", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("网关预览：192.168.1.1/24").assertIsDisplayed()
+        compose.onNodeWithText("10.191.92.0/24").assertIsDisplayed()
         save.assertIsEnabled().performClick()
         assertEquals("192.168.1.0/24", actions.savedSubnet)
-        compose.runOnIdle { state.value = state.value.copy(hotspot = state.value.hotspot.copy(failed = true)) }
+        compose.runOnIdle { state.value = state.value.copy(hotspot = state.value.hotspot.copy(
+            failed = true, message = "网段保存失败，请重试")) }
+        compose.onNodeWithText("网段保存失败，请重试").assertIsDisplayed()
         field.assert(hasText("192.168.1.0/24"))
         compose.onNodeWithText("恢复系统默认").performClick()
         assertEquals("", actions.savedSubnet)
+        field.assert(hasText("192.168.1.0/24"))
+        compose.runOnIdle { state.value = state.value.copy(hotspot = HotspotState()) }
+        compose.onNodeWithText("系统分配").assertIsDisplayed()
+        save.assertIsNotEnabled()
+        compose.onNodeWithText("恢复系统默认").assertIsNotEnabled()
+    }
+
+    @Test @Config(qualifiers = "zh-rCN-w320dp-h640dp-port-xhdpi")
+    fun hotspotActionsRemainReachableWithLargeTextAndPendingSync() {
+        val state = HotspotState("192.168.50.0/24", message = "已保存到本机，尚未同步到 LSP。")
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                ProxyLinkTheme(dark) { HotspotPage(state, rememberLazyListState(), actions::saveHotspot) }
+            }
+        }
+        compose.onNodeWithText(state.message).assertIsDisplayed()
+        val save = compose.onNodeWithText("保存网段").performScrollTo().assertIsDisplayed()
+        save.assertIsEnabled().assertHeightIsAtLeast(48.dp)
+        captureWindow("settings-hotspot-large-dark")
+        compose.onNodeWithText("恢复系统默认").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("更改网段后").performScrollTo().assertIsDisplayed()
+        assertNull(actions.savedSubnet)
     }
 
     @Test fun offlineModuleEditorAndIncomingLinksRequireConfirmationAndPreauthorization() {

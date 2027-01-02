@@ -77,7 +77,7 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 两页共用 `StreamPage`，搜索、暂停与更多菜单放在折叠顶栏。标题下固定一行筛选芯片和计数；`StreamFilter` 始终显示当前值，「全部」也是有效选项。连接状态与日志级别共用填充式全圆角外观和 `ChoiceMenu`，菜单开合与选项切换分别驱动动画，计数更新不重启动画。搜索框按需展开，返回先收起搜索并清空关键词。
 
 - 参考 zashboard 的 `ConnectionsPage`、`store/connections` 和搜索实现。连接页与统计共用一个前台 WebSocket，按相邻帧计数差与采样间隔推算速率，首帧及重连后首帧标记未知。只保留活动连接和最近 500 条已关闭明细，断流不视为全部关闭；暂停显示不停止统计。过滤支持多词、RE2/J 正则、来源和快速排除。
-- 手机和宽屏使用同一套连接卡片。卡片首项作标题，后续字段保持用户顺序；仅相邻的时长与类型、上下行流量或速率可按宽度并排，长文本不截断。默认显示完整代理链；卡片、代理链分组标题、底部面板的「详情」「代理链」共用链路方向，策略组按显示顺序排列。仅卡片可省略中间节点，原始链、分组标识和 JSON 数组顺序不随显示方向改变。详情与断开是独立点击目标。
+- 手机和宽屏使用同一套连接卡片。卡片首项作标题，后续字段保持用户顺序；仅相邻的时长与类型、上下行流量或速率可按宽度并排，长文本不截断。默认显示完整代理链；卡片、代理链分组标题、底部面板的「详情」「代理链」共用链路方向，策略组按显示顺序排列。仅卡片可省略中间节点，原始链、分组标识和 JSON 数组顺序不随显示方向改变。详情的按压反馈覆盖整张卡片，包括右侧图标所在列；断开按钮独立消费点击，仅打开断开确认。
 - 卡片字段及次序、排序和分组按后端保存，忽略旧紧凑显示、布局和列偏好，保存时移除旧键。连接和代理共用 `ExpandableGroupHeader` 及相邻折叠头分段规则，切换时箭头连续旋转。详情仅显示允许字段，不保留原响应，不对目标做第三方查询。代理链只定位并展开对应策略组，节点切换仍在代理页完成。每条连接仅在 ID 和开始时间相同且快照连续时复用内存标识；确认和逐条提交前均按此标识核对，断流或队列丢帧即失效。无可解析开始时间的记录仅用于展示和统计，不可断开。
 - 日志页面只消费当前会话的内存队列，内存最多保留 200 条。原始视图是可选中文本快照，格式为接收时间、级别和正文，不是原始控制器响应。复制标记为敏感内容；显式导出使用系统 CreateDocument，固定当次筛选快照，取消不写入，不请求存储权限。
 
@@ -98,6 +98,8 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 - [SubscriptionStore](../app/src/main/java/io/github/wxmyyds/proxylink/SubscriptionStore.kt) 不参与模块生命周期锁。先重新解析结果，同目录 0600 暂存、同步并回读；发布前复核模块状态、原文件身份、时间和完整内容，发现变化即放弃。仅用原子重命名替换，不回退为截断写；同步目录并回读，发布后无法确认时不自动覆盖回滚。复核和替换之间仍有竞争窗口，无法排除外部同时写入或核心启动前后读到不同版本。保存后和从管理器返回时，空闲的本机 HTTP Mihomo 会话使用已保存的凭据重新读取控制器；不自动启动或重启服务。保存不等于核心已重载，节点和订阅列表仍由 Mihomo API 提供。
 
 ## Wi-Fi 热点 Hook
+
+「LSP Hook」页顶部展示本机保存的网段与同步回执，不代表设备当前租约。输入框下方只预览草稿的网关或显示校验错误。保存失败保留草稿；恢复系统默认成功后才清除已保存的网段。
 
 参考公开 [Your-AP 地址分配机制](https://github.com/quanuanc/Your-AP/blob/d97c19c2cda7aab528e6af4836d26160c147c1bf/app/src/main/java/dev/cheng/yourap/ModuleEntry.java)，按 [AOSP IpServer](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/heads/android14-release/Tethering/src/android/net/ip/IpServer.java) 适配。现代 [libxposed API 101](https://github.com/libxposed/api/tree/101.0.1) 在指定 Tethering 包就绪时挂接 `android.net.ip.IpServer.requestIpv4Address(int, boolean)`。仅动态 Wi-Fi 热点（`mInterfaceType == 0`）使用私有网络首个主机地址作为 LinkAddress，交给系统配置接口、直连路由和 DHCP。遵循 [DhcpServingParams](https://android.googlesource.com/platform/packages/modules/NetworkStack/+/refs/heads/android14-release/src/android/net/dhcp/DhcpServingParams.java) 的 /16–/30 限制。保留 [Android 14 地址协调器](https://android.googlesource.com/platform/packages/modules/Connectivity/+/refs/heads/android14-release/Tethering/src/com/android/networkstack/tethering/PrivateAddressCoordinator.java) 的原始调用：启动时先检查上游、已用及保留网段，临时提供同作用域的候选地址，由系统登记下游并监听冲突，返回后恢复历史候选。静态请求、旧 DHCP、冲突重分配、接口不匹配及读取失败沿用原行为。只同步单独的网段偏好，空值表示恢复系统分配，不共享密钥或订阅。不修改 DNS、转发或其他接口。
 

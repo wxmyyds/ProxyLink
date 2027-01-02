@@ -342,12 +342,14 @@ internal fun AboutPage(scroll: LazyListState) {
 @Composable
 internal fun ConfigField(label: String, tag: String, value: String, keyboard: KeyboardType,
                          enabled: Boolean, problem: String?,
-                         trailing: (@Composable () -> Unit)? = null, change: (String) -> Unit) {
+                         trailing: (@Composable () -> Unit)? = null, supporting: String? = null,
+                         change: (String) -> Unit) {
     Surface(shape = rowShapes(0, 1).shape, color = MaterialTheme.colorScheme.surfaceBright) {
         OutlinedTextField(value, change, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag(tag)
             .semantics { if (problem != null) error(problem) },
             enabled = enabled, singleLine = true, isError = problem != null, label = { Text(label) },
             shape = MaterialTheme.shapes.extraSmall, trailingIcon = trailing,
+            supportingText = if (supporting != null) ({ Text(supporting) }) else null,
             visualTransformation = if (keyboard == KeyboardType.Password) PasswordVisualTransformation()
                 else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(keyboardType = keyboard),

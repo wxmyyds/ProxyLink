@@ -199,9 +199,9 @@ private fun ConnectionCard(row: ConnectionRow, index: Int, count: Int, time: Lon
     }
     Card(Modifier.fillMaxWidth(), shape = rowShapes(index, count).shape,
         colors = CardDefaults.cardColors(containerColor = colors.surfaceBright)) {
-        // Sibling targets: a tap on the disconnect action must never open the detail sheet.
-        Row(Modifier.fillMaxWidth()) {
-            Column(Modifier.weight(1f).clickable(onClickLabel = "查看连接详情", onClick = open)
+        // The row owns the bounded ripple. The nested icon consumes its own taps.
+        Row(Modifier.fillMaxWidth().clickable(onClickLabel = "查看连接详情", onClick = open)) {
+            Column(Modifier.weight(1f)
                 .heightIn(min = 48.dp).padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 cell(fields.first())

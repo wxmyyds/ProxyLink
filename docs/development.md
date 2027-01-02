@@ -43,6 +43,11 @@ Material 3 Expressive 已将旧的 [Segmented buttons](https://m3.material.io/co
 
 后端表单直接嵌入离线页或「设置 → 后端」。将 `OutlinedTextField` 放进 `AlertDialog` 会在 Robolectric 中重现 [AndroidX #503993979](https://issuetracker.google.com/issues/503993979)所述的空闲等待超时；保留真实输入、校验和取消测试，不通过延长超时绕过。
 
+### 热点表单与连接卡片
+
+- [文本框](https://m3.material.io/components/text-fields/guidelines) · [按钮](https://m3.material.io/components/buttons/guidelines) · [卡片](https://m3.material.io/components/cards/guidelines) · [图标按钮无障碍](https://m3.material.io/components/icon-buttons/accessibility) · [Compose 手势消费](https://developer.android.com/develop/ui/compose/touch-input/pointer-input/understand-gestures)。项目取舍：用主题色卡片显示本机设置，输入框辅助文字预览网关；填充按钮保存，低强调文字按钮恢复，窄屏可换行。检查首次配置、待同步、失败、恢复和 200% 字体。
+- 连接详情点击层覆盖整行。按住左侧文字，检查波纹延伸至右侧列并受卡片圆角裁剪；点击图标下方空白打开详情，点击图标只打开确认。CI 验证点击范围和实际触摸分发，动态波纹需实机核对。
+
 ### 重启和图标核查
 
 - [按钮指南](https://m3.material.io/components/buttons/guidelines) · [无障碍](https://m3.material.io/components/buttons/accessibility) · [Compose 点击目标](https://developer.android.com/develop/ui/compose/accessibility/api-defaults) · [进度](https://m3.material.io/components/progress-indicators/guidelines)。项目取舍：在独立「在线更新」页用次级 FilledTonalButton，不再加一个 FAB。重启会中断流量，先用对话框显示实际目标，取消不提交；确认后锁定操作，用不确定进度条和可播报文字说明等待，结果用消息条或离线状态反馈。检查 48dp 触控区、200% 字体及 TalkBack。MockWebServer 验证拒绝、同版本恢复、八次未恢复、连按不重发和 sing-box 不请求。
