@@ -40,6 +40,7 @@ internal data class Dashboard(
     val restarting: Boolean = false,
     val hotspot: HotspotState = HotspotState(),
     val hasSu: Boolean = false,
+    val rules: RulePageState? = null,
     val editor: SubscriptionDraft? = null,
     val subscriptionNotice: String? = null,
     val updatingProvider: String? = null,
@@ -61,7 +62,7 @@ internal data class Dashboard(
     val logs: List<LogEntry> = emptyList(),
     val logError: String? = null,
 ) {
-    val subscriptionBlocker get() = when {
+    val moduleBlocker get() = when {
         !hasSu -> "需要在 KernelSU 中预先授予 SU 权限，然后重新启动应用"
         backendReadError || !backend.localMihomo -> "仅支持本机 ProxyLink 模块的 Mihomo 后端"
         else -> null
@@ -70,7 +71,7 @@ internal data class Dashboard(
     fun needsExplicitReset(endpoint: Backend?, secret: String?) =
         backendReadError && !hasSecret && endpoint == backend && secret.isNullOrEmpty()
 
-    val canAddSubscription get() = subscriptionBlocker == null && !busy && editor?.saving != true
+    val canAddSubscription get() = moduleBlocker == null && !busy && editor?.saving != true
 
     // A failed read is not an empty archive. Explicit clearing lets the user recover persistence.
     val canClearHistory get() = history.rows.isNotEmpty() || historyUnreadable
@@ -90,6 +91,7 @@ internal interface DashboardActions {
     fun openSubscription(draft: SubscriptionDraft = SubscriptionDraft())
     fun editSubscription(name: String, url: String)
     fun dismissSubscription()
+    fun rules(action: RuleAction)
     fun saveSubscription()
     fun updateSubscription(provider: ProxyProvider)
     fun upgrade(target: Update)
@@ -111,6 +113,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     private val settings = ClientSettings(application)
     private val hotspot = HotspotSettings(application)
     private val module = ModuleController(application)
+    private var ruleRead: Job? = null
     private val mutable = MutableStateFlow(Dashboard(busy = true, appearance = settings.appearance,
         hotspot = HotspotState(hotspot.subnet)))
     val state = mutable.asStateFlow()
@@ -231,6 +234,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     }
 
     private fun disconnect(message: String = "") {
+        rules(RuleAction.Leave)
         observe(null)
         trackConnections(false)
         metadata?.cancel()
@@ -322,6 +326,74 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
 
     override fun dismissSubscription() {
         if (state.value.editor?.saving != true) mutable.update { it.copy(editor = null) }
+    }
+
+    override fun rules(action: RuleAction) {
+        val state = state.value
+        val page = state.rules
+        if (action == RuleAction.Leave) {
+            ruleRead?.cancel()
+            ruleRead = null
+            if (page != null && !page.saving) mutable.update { it.copy(rules = null) }
+            return
+        }
+        if (!state.backend.mihomo || state.version == null || page?.saving == true) return
+        fun show(next: RulePageState) = mutable.update { it.copy(rules = next) }
+        if (action == RuleAction.Open || action == RuleAction.Refresh || action == RuleAction.Edit) {
+            if (action == RuleAction.Open && page != null || page?.loading == true || page?.draft != null) return
+            val edit = action == RuleAction.Edit
+            if (edit && (state.moduleBlocker != null || page?.canEdit != true || state.busy)) return
+            val loading = RulePageState(running = page?.running, loading = true)
+            show(loading)
+            val api = controller
+            ruleRead = viewModelScope.launch {
+                val result = try {
+                    val file = if (edit) module.readRules(state.backend.port) else null
+                    val live = api.rules()
+                    when {
+                        file == null -> RulePageState(live)
+                        !live.matchesLines(file.lines) -> RulePageState(live,
+                            error = "文件与运行规则不一致，或存在无法核对的规则，未进入编辑")
+                        else -> RulePageState(live, RuleDraft(file, file.lines.mapIndexed { i, line ->
+                            DraftRule(i, line, live[i].disabled == true)
+                        }))
+                    }
+                } catch (e: WriteRejected) {
+                    RulePageState(page?.running, error = ruleStorageError(e.status))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    RulePageState(error = describe(e))
+                }
+                currentCoroutineContext().ensureActive()
+                if (mutable.value.rules === loading) show(result)
+            }
+            return
+        }
+        val draft = page?.draft ?: return
+        if (action == RuleAction.Cancel) {
+            show(RulePageState(page.running))
+            return
+        }
+        if (state.moduleBlocker != null || state.busy || state.editor != null) return
+        if (action != RuleAction.Save) {
+            show(page.copy(draft = draft.update(action), error = null))
+            return
+        }
+        if (!page.dirty) return
+        show(page.copy(saving = true, error = null))
+        perform(writing = true) {
+            val result = applyRules(page, controller) { revision, lines ->
+                module.writeRules(state.backend.port, revision, lines)
+            }
+            show(result)
+            if (result.error != null) return@perform ""
+            if (draft.structural) {
+                val warning = loadGroups(checkNotNull(state.version))
+                if (warning != null) return@perform "规则已应用。$warning"
+                "规则已保存并应用"
+            } else "已应用临时状态，重载配置或重启后重置"
+        }
     }
 
     override fun saveSubscription() {

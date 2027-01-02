@@ -158,6 +158,35 @@ internal class Controller(private val backend: Backend, private val secret: Stri
         exchange<Unit>(singleAttempt, patch, 204) { _, send -> send(Unit) }.single()
     }
 
+    suspend fun rules(): List<RunningRule> {
+        require(backend.mihomo)
+        return json(request("rules").build(), singleAttempt) { root ->
+            val rules = root.getJSONArray("rules")
+            List(rules.length()) { i ->
+                val item = rules.getJSONObject(i)
+                fun field(key: String) = item.opt(key) as? String ?: throw JSONException("Invalid rule")
+                val index = item.opt("index")
+                val disabled = item.optJSONObject("extra")?.opt("disabled") as? Boolean
+                if (index != null && index != i) throw JSONException("Invalid rule index")
+                RunningRule(field("type"), field("payload"), field("proxy"), disabled.takeIf { index == i })
+            }
+        }
+    }
+
+    suspend fun disableRules(changes: Map<Int, Boolean>) {
+        require(backend.localMihomo && changes.isNotEmpty() && changes.keys.all { it >= 0 })
+        val body = JSONObject().apply { changes.forEach { (index, disabled) -> put(index.toString(), disabled) } }
+        val patch = request("rules/disable").patch(body.toString().toRequestBody(jsonType)).build()
+        exchange<Unit>(singleAttempt, patch, 204) { _, send -> send(Unit) }.single()
+    }
+
+    suspend fun reloadRules() {
+        require(backend.localMihomo)
+        // An empty request selects the running core's default config. No path or YAML crosses HTTP.
+        val put = request("configs").put("{}".toRequestBody(jsonType)).build()
+        exchange<Unit>(updates, put, 204) { _, send -> send(Unit) }.single()
+    }
+
     suspend fun updateProvider(key: String) {
         if (!backend.mihomo || !validProxyName(key) || !safeProviderName(key)) throw IOException("Invalid provider name")
         val put = request("providers/proxies") { addPathSegment(key) }

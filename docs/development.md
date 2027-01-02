@@ -6,7 +6,7 @@
 
 | 任务 | 执行范围 | Artifact |
 |---|---|---|
-| android | Temurin 17、Gradle 8.13、AGP 8.13.2、Kotlin 2.2.21、SDK 36；Kotlin 订阅写入测试、模拟控制器与 Compose 测试、R8 优化的 release APK 和界面预览 | `ProxyLink-Android-R8`、`ProxyLink-UI-previews` |
+| android | Temurin 17、Gradle 8.13、AGP 8.13.2、Kotlin 2.2.21、SDK 36；Kotlin 订阅与规则写入测试、模拟控制器与 Compose 测试、R8 优化的 release APK 和界面预览 | `ProxyLink-Android-R8`、`ProxyLink-UI-previews` |
 | module | Shell 和 WebUI 语法、隔离目录中的服务保护与模拟下载、ZIP 内容和版本检查 | `ProxyLink-KernelSU-arm64` |
 
 两项任务通过 [ci/version.sh](../ci/version.sh) 读取同一份检出提交；PR 使用分支头提交而非临时合并提交。版本名为 `test-` 加 SHA 前 7 位，APK 和模块的 `versionCode` 均固定为 1。
@@ -42,6 +42,11 @@ APK 启用 R8 代码压缩、优化、混淆与资源裁剪。CI 核对 mapping 
 Material 3 Expressive 已将旧的 [Segmented buttons](https://m3.material.io/components/segmented-buttons/overview) 标为 deprecated；这里用连接式按钮组表达单选，不用旧分段按钮或按压时拉伸邻项的标准按钮组。速率曲线、延迟柱图和节点网格属于业务视图，不是 Material 标准组件，需单独检查数值、状态、滚动、深浅色对比和大字体可读性。
 
 后端表单直接嵌入离线页或「设置 → 后端」。将 `OutlinedTextField` 放进 `AlertDialog` 会在 Robolectric 中重现 [AndroidX #503993979](https://issuetracker.google.com/issues/503993979)所述的空闲等待超时；保留真实输入、校验和取消测试，不通过延长超时绕过。
+
+### 规则页
+
+- [列表](https://m3.material.io/components/lists/guidelines) · [复选框](https://m3.material.io/components/checkbox/guidelines) · [开关](https://m3.material.io/components/switch/guidelines) · [菜单](https://m3.material.io/components/menus/guidelines) · [扩展 FAB](https://m3.material.io/components/extended-fab/guidelines)。项目取舍：查看态用静态列表，编辑时用可勾选分段行表达待提交的状态，不用表示即时生效的开关。拖动手柄提供点击菜单，支持不用拖动的排序和删除；大字体下检查长规则、手柄与底部操作。
+- 用合成数据验证进入只读、无预授权禁用编辑、拖动、增删、放弃草稿和保存。MockWebServer 检查新旧索引、配置冲突、204 后回读、拒绝后按摘要恢复、超时及 503 不重发。实机获授权后再验证优化包的 SU 通道与运行规则一致性、临时停用和重载恢复，勿对真实网络执行自动化写请求。
 
 ### 热点表单与连接卡片
 

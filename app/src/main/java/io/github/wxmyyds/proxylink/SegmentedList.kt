@@ -52,7 +52,7 @@ internal fun rowShapes(index: Int, count: Int): ListItemShapes {
 }
 
 @Composable
-private fun rowColors(): ListItemColors {
+internal fun rowColors(): ListItemColors {
     val colors = MaterialTheme.colorScheme
     val container = colors.surfaceBright
     return ListItemDefaults.segmentedColors(

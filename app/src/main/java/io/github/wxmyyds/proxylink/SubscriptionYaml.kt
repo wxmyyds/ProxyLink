@@ -11,13 +11,13 @@ import org.snakeyaml.engine.v2.resolver.CoreScalarResolver
 internal const val PLACEHOLDER = "https://example.com/your-subscription-link"
 internal const val CONFIG_LIMIT = 2 * 1024 * 1024
 
-private fun compatible(ok: Boolean) {
+internal fun compatible(ok: Boolean) {
     if (!ok) throw WriteRejected(21)
 }
 
 // Read events, never construct arbitrary YAML objects or expand aliases. Keep positions of
 // explicit mappings so the rest of the document (including comments and merges) stays intact.
-private class YamlIndex(source: String) {
+internal class YamlIndex(source: String, private val captureRules: Boolean) {
     // Engine 2.10 fills its spare UTF-16 slot before trying to read a split surrogate.
     // The input is already bounded; read it in one window even when a flag crosses 1025 chars.
     private val events = Parse(LoadSettings.builder().setUseMarks(true)
@@ -31,6 +31,8 @@ private class YamlIndex(source: String) {
         val entries = linkedMapOf<String, Value>()
         lateinit var firstKey: ScalarEvent
         var groupNames: Set<String>? = null
+        var ruleKey: ScalarEvent? = null
+        var ruleItems: List<ScalarEvent>? = null
         var explicit = true
 
         fun fields(): Map<String, Value> {
@@ -47,7 +49,7 @@ private class YamlIndex(source: String) {
         return root.fields()
     }
 
-    private fun read(event: Event, depth: Int, groups: Boolean = false): Value {
+    private fun read(event: Event, depth: Int, field: String? = null): Value {
         compatible(depth <= 100 && --remaining >= 0)
         if (event is AliasEvent) {
             compatible(event.alias.value in anchors)
@@ -68,20 +70,28 @@ private class YamlIndex(source: String) {
                     if (map.entries.isEmpty()) map.firstKey = key
                     if (read(key, depth + 1).text.isNullOrEmpty()) map.explicit = false
                     compatible(key.value !in map.entries)
-                    map.entries[key.value] = read(events.next(), depth + 1, depth == 0 && key.value == "proxy-groups")
+                    val name = key.value.takeIf { depth == 0 }
+                    val child = read(events.next(), depth + 1, name)
+                    if (captureRules && name == "rules") child.ruleKey = key
+                    map.entries[key.value] = child
                 }
                 map
             }
             is SequenceStartEvent -> {
-                val names = if (groups) mutableSetOf<String>() else null
+                val names = if (field == "proxy-groups" && !captureRules) mutableSetOf<String>() else null
+                val rules = if (captureRules && field == "rules") mutableListOf<ScalarEvent>() else null
                 while (true) {
                     val item = events.next()
                     if (item is SequenceEndEvent) break
                     val element = read(item, depth + 1)
+                    if (rules != null) {
+                        if (item !is ScalarEvent || item.anchor.isPresent || element.text == null) throw WriteRejected(21)
+                        rules.add(item)
+                    }
                     // Groups can use << for options, but their names must be explicit.
                     names?.add(element.entries["name"]?.text ?: throw WriteRejected(21))
                 }
-                Value(event).also { it.groupNames = names }
+                Value(event).also { it.groupNames = names; it.ruleItems = rules }
             }
             else -> throw WriteRejected(21)
         }
@@ -91,13 +101,16 @@ private class YamlIndex(source: String) {
     }
 }
 
-private fun parse(source: String): Map<String, YamlIndex.Value> {
+internal fun parseConfig(source: String, port: Int, captureRules: Boolean = false): Map<String, YamlIndex.Value> {
     compatible(source.encodeToByteArray().size <= CONFIG_LIMIT &&
         source.none { it in "\uFEFF\u0085\u2028\u2029" } && '\r' !in source.replace("\r\n", ""))
-    return try { YamlIndex(source).document() } catch (_: RuntimeException) { throw WriteRejected(21) }
+    val root = try { YamlIndex(source, captureRules).document() } catch (_: RuntimeException) { throw WriteRejected(21) }
+    val endpoint = root["external-controller"]?.text
+    if (endpoint != "127.0.0.1:$port" && endpoint != "localhost:$port") throw WriteRejected(25)
+    return root
 }
 
-private fun quote(text: String) = "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+internal fun quote(text: String) = "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 private fun provider(key: String, url: String, path: String, indent: Int, nl: String, timeout: Int): String {
     val pad = " ".repeat(indent)
@@ -109,9 +122,8 @@ private fun provider(key: String, url: String, path: String, indent: Int, nl: St
 }
 
 internal fun addProvider(source: String, request: SubscriptionRequest, cache: String): String {
-    val root = parse(source)
+    val root = parseConfig(source, request.port)
     val endpoint = root["external-controller"]?.text
-    if (endpoint != "127.0.0.1:${request.port}" && endpoint != "localhost:${request.port}") throw WriteRejected(25)
     // Mihomo can synthesize a Compatible provider under a group's own name.
     root["proxy-groups"]?.let { groups ->
         if (request.name in (groups.groupNames ?: throw WriteRejected(21))) throw WriteRejected(20)
@@ -178,7 +190,7 @@ internal fun addProvider(source: String, request: SubscriptionRequest, cache: St
     }
     val block = provider(quote(request.name), request.url, cache, indent, nl, timeout = 3000)
     val result = source.replaceRange(start, start + remove, prefix + block)
-    val check = parse(result)
+    val check = parseConfig(result, request.port)
     val after = check["proxy-providers"]?.fields().orEmpty()
     val added = after[request.name]?.fields().orEmpty()
     compatible(PLACEHOLDER !in result && check["external-controller"]?.text == endpoint &&

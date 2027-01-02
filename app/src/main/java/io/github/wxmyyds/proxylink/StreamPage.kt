@@ -37,10 +37,14 @@ internal class StreamAction(val label: String, val icon: Int, val enabled: Boole
                             val checked: Boolean? = null, val run: () -> Unit)
 
 @Composable
-private fun StreamMenu(title: String, active: Boolean, items: List<StreamAction>) {
+internal fun ActionMenu(label: String, active: Boolean, items: List<StreamAction>,
+                        icon: Int = R.drawable.ic_more_vert, modifier: Modifier = Modifier) {
     var open by remember(active) { mutableStateOf(false) }
     Box {
-        ActionIcon(R.drawable.ic_more_vert, "更多${title}操作", enabled = active) { open = true }
+        IconHint(label) {
+            IconButton(onClick = { open = true }, enabled = active, modifier = modifier,
+                shapes = IconButtonDefaults.shapes()) { Glyph(icon, label) }
+        }
         DropdownMenuPopup(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1),
                 modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -122,7 +126,7 @@ internal fun <T> StreamPage(
             if (searching) closeSearch() else searching = true
         }
         ActionIcon(playback.icon, playback.label, enabled = active && playback.enabled, onClick = playback.run)
-        StreamMenu(title, active, menu)
+        ActionMenu("更多${title}操作", active, menu)
     }) {
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             if (searching) {

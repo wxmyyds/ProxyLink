@@ -77,7 +77,23 @@ internal class SubscriptionStore(private val adb: Path, private val uid: Int) {
 
     internal fun save(original: Original, request: SubscriptionRequest) {
         val cache = "./proxy_providers/proxylink-${UUID.randomUUID()}.yaml"
-        val text = addProvider(original.snapshot.text, request, cache)
+        publish(original, addProvider(original.snapshot.text, request, cache), cache)
+    }
+
+    fun readRules(port: Int): RuleFile = RuleStorage(load().snapshot.text, port).file
+
+    fun writeRules(port: Int, draft: RuleFile): RuleFile {
+        val original = load()
+        val source = original.snapshot.text
+        if (ruleRevision(source) != draft.revision) throw WriteRejected(22)
+        val result = RuleStorage(source, port).replace(draft.lines)
+        val checked = RuleStorage(result, port).file
+        compatible(checked.lines == draft.lines)
+        publish(original, result)
+        return checked
+    }
+
+    private fun publish(original: Original, text: String, cache: String? = null) {
         val privateMode = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
         if (enabled() != original.directory) throw WriteRejected(22)
         val stage = Files.createTempFile(data, ".subscription-", ".tmp", privateMode)
@@ -93,7 +109,7 @@ internal class SubscriptionStore(private val adb: Path, private val uid: Int) {
                 throw WriteRejected(23) // 0600
             }
             if (enabled() != original.directory) throw WriteRejected(22)
-            if (!absent(providers)) {
+            if (cache != null && !absent(providers)) {
                 trusted(providers, true)
                 if (!absent(data.resolve(cache))) throw WriteRejected(23)
             }

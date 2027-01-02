@@ -78,6 +78,19 @@ class DashboardModelTest {
         assertNull(server.takeRequest(50, TimeUnit.MILLISECONDS))
     }
 
+    @Test fun openingRulesOnlyUsesTheControllerAndLeavingDropsTheSnapshot() {
+        connect()
+        json("""{"rules":[{"index":0,"type":"Match","payload":"","proxy":"DIRECT","extra":{"disabled":true}}]}""")
+        model.rules(RuleAction.Open)
+        await { state.rules?.loading == false }
+        assertTrue(state.rules!!.running!!.single().disabled == true)
+        assertNull(state.rules!!.draft)
+        model.rules(RuleAction.Save)
+        model.rules(RuleAction.Leave)
+        assertNull(state.rules)
+        requests("GET /rules")
+    }
+
     @Test fun brokenSettingsDoNotTriggerAnAnonymousConnectionOrImplicitOverwrite() {
         val app = RuntimeEnvironment.getApplication()
         val file = java.io.File(app.noBackupFilesDir, "backend-v1.json")

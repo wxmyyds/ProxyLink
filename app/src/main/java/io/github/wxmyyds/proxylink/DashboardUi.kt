@@ -61,6 +61,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
     val focus = LocalFocusManager.current
     LaunchedEffect(page, detail, state.session) {
         focus.clearFocus()
+        actions.rules(if (detail == SettingsDetail.RULES) RuleAction.Open else RuleAction.Leave)
         // A disconnected log or update page must not reopen by itself after a retry.
         if (selectedDetail?.available(state) == false) selectedDetail = null
     }
@@ -176,6 +177,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                                 SubscriptionsPage(state, scroll, active = shown == detail, onUpdate = actions::updateSubscription,
                                     onAdd = { actions.openSubscription() })
                             }
+                            SettingsDetail.RULES -> RulesPage(state, bar, scroll, body, shown == detail, actions::rules)
                             SettingsDetail.UPDATES -> Detail { UpdatesPage(state, scroll, actions::upgrade, actions::restartBackend) }
                             SettingsDetail.HOTSPOT -> Detail { HotspotPage(state.hotspot, scroll, actions::saveHotspot) }
                             SettingsDetail.THEME -> Detail { ThemeSettingsPage(state.appearance, scroll, actions::setAppearance) }

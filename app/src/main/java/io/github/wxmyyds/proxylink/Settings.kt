@@ -57,6 +57,7 @@ internal enum class SettingsDetail(
 ) {
     BACKEND("后端", "后端类型、连接地址和密钥", R.drawable.ic_link, needsConnection = false),
     SUBSCRIPTIONS("订阅", "查看用量、添加和更新订阅", R.drawable.ic_cloud_download),
+    RULES("规则", "查看运行规则，编辑匹配顺序和启用状态", R.drawable.ic_filter),
     UPDATES("在线更新", "更新核心、Web 面板或重启后端", R.drawable.ic_sync),
     THEME("主题设置", "配色、明暗模式和返回动画", R.drawable.ic_theme, needsConnection = false),
     HOTSPOT("LSP Hook", "替换 Wi-Fi 热点的 IPv4 网段", R.drawable.ic_connections, needsConnection = false),
@@ -65,14 +66,14 @@ internal enum class SettingsDetail(
 
     fun available(state: Dashboard) = !needsConnection ||
         (this == UPDATES && (state.updating == Update.CORE || state.restarting)) ||
-        (this == SUBSCRIPTIONS && state.subscriptionBlocker == null) ||
-        (state.version != null && (this != SUBSCRIPTIONS || state.backend.mihomo))
+        (this == SUBSCRIPTIONS && state.moduleBlocker == null) ||
+        (state.version != null && (state.backend.mihomo || (this != SUBSCRIPTIONS && this != RULES)))
 }
 
 private val settingsPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 40.dp)
 
 private val settingsGroups = listOf(
-    "核心" to listOf(SettingsDetail.BACKEND, SettingsDetail.SUBSCRIPTIONS, SettingsDetail.UPDATES),
+    "核心" to listOf(SettingsDetail.BACKEND, SettingsDetail.SUBSCRIPTIONS, SettingsDetail.RULES, SettingsDetail.UPDATES),
     "通用" to listOf(SettingsDetail.THEME, SettingsDetail.HOTSPOT, SettingsDetail.LOGS),
     "其他" to listOf(SettingsDetail.ABOUT),
 )
@@ -89,6 +90,7 @@ internal fun SettingsPage(state: Dashboard, scroll: LazyListState, openDetail: (
                             enabled = detail.available(state), leading = { Glyph(detail.icon) },
                             supporting = { Text(when {
                                 state.backend.mihomo -> detail.summary
+                                detail == SettingsDetail.RULES -> "仅支持 Mihomo 规则"
                                 detail == SettingsDetail.UPDATES -> "更新 Web 面板"
                                 detail == SettingsDetail.SUBSCRIPTIONS -> "sing-box 不提供代理订阅列表"
                                 else -> detail.summary

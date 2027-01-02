@@ -6,7 +6,7 @@ Android（普通应用）→ 本机 HTTP 或 HTTPS / Bearer → Mihomo External 
 
 KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日志和启动环境
 
-确认添加订阅 → 预授权 KernelSU → 系统 app_process 运行 APK 中的 Kotlin 订阅入口 → 本模块已有配置
+确认添加订阅或显式编辑规则 → 预授权 KernelSU → 系统 app_process 运行 APK 中的 Kotlin 固定操作入口 → 本模块已有配置
 
 热点设置 → libxposed 远程偏好 → 网络共享进程中的 Wi-Fi 地址分配
 
@@ -18,7 +18,7 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 
 一级页面依次为概览、代理、连接和设置。手机底栏与宽屏侧栏共用目的地和图标选择逻辑；Material Symbols Rounded 默认实心，导航未选中时为空心。每个分页内的 `LargeFlexibleTopAppBar` 与正文共用横向位移和独立的纵向折叠状态；概览在线时在 actions 放统计设置，连接和日志页放搜索、暂停及更多操作。设置二级页隐藏一级导航，在 `navigationIcon` 使用 28dp 返回箭头，支持 RTL 镜像，各自保留列表与顶栏位置。页面只经 `DashboardActions` 提交操作；MIUIX 留待后续阶段复用同一模型和事件处理。
 
-- 设置首页按「核心」「通用」「其他」排列：核心含后端、订阅、在线更新；通用含主题设置、LSP Hook、日志；其他含关于。一级页每行显示标题和简短用途说明，按组内实际行数计算分段圆角。「后端」只提供类型、通信协议、主机、端口、密钥，不显示输入框下方说明、版本、更新列表或进程操作。校验通过错误语义和输入框状态反馈，「保存并连接」使用随滚动收展的扩展 FAB。
+- 设置首页按「核心」「通用」「其他」排列：核心含后端、订阅、规则、在线更新；通用含主题设置、LSP Hook、日志；其他含关于。一级页每行显示标题和简短用途说明，按组内实际行数计算分段圆角。「后端」只提供类型、通信协议、主机、端口、密钥，不显示输入框下方说明、版本、更新列表或进程操作。校验通过错误语义和输入框状态反馈，「保存并连接」使用随滚动收展的扩展 FAB。
 - 未连接时可进入「后端」「主题设置」「LSP Hook」「关于」。预授权本机模块允许离线进入「订阅」以添加首条订阅；列表和更新仍依赖控制器。日志和在线更新仅在线可用，重启等待期间保留在线更新页，重连不恢复旧确认框。
 - `DashboardModel` 从私有 `ClientSettings` 读取外观、后端端点和加密凭据。外观调整即时生效并跨重连保留，不因换色重建会话。默认跟随系统，可强制浅色或深色；默认种子 `#595A9E`，Android 12 起可改用系统 `accent1_500`。参考 ColdFront 的九种调色板：Tonal Spot（默认）、Neutral、Vibrant、Expressive 使用 SPEC_2025，Rainbow、Fruit Salad、Monochrome、Fidelity、Content 使用 SPEC_2021。页面用 `surfaceContainer`，列表和卡片用 `surfaceBright`；全局消息条使用当前主题的 `surfaceContainerHighest` 与 `onSurface`。选项较多的单选设置用列表行显示当前值，点击后打开可滚动下拉菜单。
 - 设置二级页通过 AndroidX Activity 的 [PredictiveBackHandler](https://developer.android.com/develop/ui/compose/system/predictive-back) 接收返回进度，Compose 绘制前景页和包含导航栏的设置首页。拖动只更新整页缩放、圆角、偏移和底层明暗，确认返回后才切换页面；Android 14 起默认开启，开关随外观保存在本机。预览不改变选中页、不响应底层操作，取消保留当前页和日志订阅。顶栏箭头也走系统返回分发。
@@ -33,7 +33,7 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 |---|---|
 | 网络与监听 | IPv6、局域网访问、HTTP / SOCKS / 混合代理端口 |
 | DNS | 解析模式、上游服务器、分流策略与例外 |
-| 代理与规则 | 代理组、规则集、规则顺序及匹配目标 |
+| 代理与规则 | 代理组、规则提供商及子规则管理（顶层规则已接入） |
 | 流量接管 | TUN、路由与排除项 |
 
 「后端」端口只决定客户端连接哪个管理接口，不等同于代理监听端口；外观和统计偏好仍是本地设置。配置项应区分只读、运行时可改和需要持久化或重载的变更，不把运行时修改当成已写入配置。涉及配置文件的能力需另行设计授权、校验、应用与回滚，未接入前不提供占位开关。两套界面共用配置状态和操作。
@@ -49,6 +49,8 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 | 连接 | WebSocket `/connections` | Bearer 请求头鉴权，密钥不放在 URL。按核心默认间隔每秒接收快照，8 秒无数据视为中断；同步更新连接数、统计及累计流量 |
 | 断开连接 | `DELETE /connections/{单段编码 ID}` | 只提交确认过且仍活动的目标，204 后等待快照；不提交可能断开新连接的全量 DELETE |
 | 订阅与节点信息 | `GET /providers/proxies` | 连接或刷新后读取一次，补齐节点信息和 `subscriptionInfo`；不保存订阅地址、不触发测速或订阅更新 |
+| 运行规则 | [GET /rules 和 PATCH /rules/disable](https://github.com/MetaCubeX/mihomo/blob/v1.19.34/hub/route/rules.go) | 以 index 和 extra.disabled 核对状态。提交一份从零开始的索引到停用布尔值的映射，204 后回读；仅改临时状态时不重载、不写文件 |
+| 规则配置重载 | [PUT /configs](https://github.com/MetaCubeX/mihomo/blob/v1.19.34/hub/route/configs.go) | 发送空 JSON 对象，使用默认路径，不上传配置；仅接受 204。重载后重新匹配运行规则，再恢复所需的临时状态 |
 | 更新单条订阅 | `PUT /providers/proxies/{提供商键}` | 确认后提交一次空请求体，仅 204 视为成功；回读 providers 和 proxies 后一起替换。回读失败保留原快照并提示手动刷新，不重复 PUT |
 | 选择 | `PUT /proxies/{单个编码路径段}`，JSON `name` | 204 后重读代理组；失败不乐观改选项 |
 | 模式 | `GET /configs`、`PATCH /configs` | 只读写 `mode`；204 后重新 GET 确认，不保存或覆盖其他配置。初次读取失败时不预选模式，禁用模式按钮，其余代理功能可用 |
@@ -90,6 +92,12 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 - **订阅**：参考 [ProxyProvider.vue](https://github.com/Zephyruso/zashboard/blob/bf4f00bb8d905f8a78f627af7cf84457c4db53c4/src/components/proxies/ProxyProvider.vue) 和[核心提供商响应](https://github.com/MetaCubeX/mihomo/blob/v1.19.34/adapter/provider/provider.go)，复用同一份 providers 快照，排除 `default` 与 `Compatible`。单个提供商即一张卡，类型仅接受 HTTP、File、Inline，隐藏疑似地址的名称。先将 `Expire` 按秒转换为本地日期，有用量且明确 `Expire` 为 0 时显示不限时；再将带时区的 `updatedAt` 显示为相对时间，无效时间或未来时间不展示。订阅页前台时每分钟更新相对时间，不向控制器发请求。已用百分比在日期信息右侧垂直居中，合计百分比在合计标题右侧，下方显示通栏进度条；无总额时省略，只有正额度参与合计。剩余量逐个截断至非负再合计，70% 和 90% 分别使用警告色和错误色，超额时封顶；无障碍描述保留二进制用量、总额、剩余量和真实百分比。卡片参照 ColdFront 的 `SavedDeviceCard`，用 `rowShapes` 和 `RowGap` 连成分段，合计不参与分段。单条更新仅用于 HTTP 和 File，按[核心更新路由](https://github.com/MetaCubeX/mihomo/blob/v1.19.34/hub/route/provider.go)使用原始映射键编码为单个路径段，绝不使用显示名；Inline 不提供更新。添加本机订阅使用下述独立控制器，不将原始地址加入 providers 快照。
 - **连接统计**：首页只读展示汇总、统计起始时间和分组明细，与流量卡共用纵向懒加载列表。概览顶栏右侧的底部面板统一提供分组、排序字段、排序方向、自动清理和手动清空；排序偏好随同一后端的统计存档保存，旧存档默认下载量降序，改变排序不触发过期清理。按 ID 和开始时间比较连续快照，消失或被同 ID 新连接替换的连接用最后观测值记入汇总及五份分组；断流或退后台丢弃活动基线，不推断关闭时间。活动项在概览可见时重新聚合与已结束项合并，不重复累加；其他页面继续记账，回到概览立即生成展示快照。来源取 `sourceIP`，出站节点和策略组分别取 `chains` 首项与末项，不提取规则；目标依次取 `host`、`sniffHost`、`destinationIP`，域名用 OkHttp 内置公共后缀表归到可注册域；进程缺失时取路径末段。仅持久化已结束连接的汇总、分组键、计数、清理时间与偏好，不写入密钥、连接 ID、规则内容或原始响应。每个维度的已结束分组超过 2000 条时保留下载量前 1500 条，不裁剪汇总；旧存档缺少汇总时只取保留连接数最多的一个维度估算，不跨维度相加。变动每 30 秒和退后台时写入 `noBackupFilesDir`，手动清空和设置变更立即写。清理间隔为 7/30/90 天或从不。前后台间隙的短连接、关闭前最后一段流量和未保存变化可能遗漏。
 
+## 规则编辑
+
+仅在线 Mihomo 提供查看。显式进入编辑时才通过预授权入口取回顶层规则字符串及全文件摘要，不传回其他配置。仅允许本机 HTTP 端点；后端或页面切换清理读取与草稿。支持模块模板的单行块序列及空列表，不展开引用；不把控制器的展示字段反序列化回 YAML。核对类型、策略、内容及顺序，无法可靠对应的复杂规则仅供查看。开关与排序绑定草稿行身份，不用内容或原下标作为永久身份。
+
+提交前重新读取并核对运行列表。改变规则文本或顺序时复核编辑基线，用与订阅相同的私有暂存及原子替换流程，仅替换顶层规则。核心明确拒绝重载时，只在写入后摘要仍一致的情况下恢复原规则列表；超时、冲突或回读失败不自动重试。重载重新生成规则对象，已停用行在新顺序核实后再临时停用。写文件、重载和临时状态不是一个原子事务；其他控制器仍可能在核对与提交之间修改状态。
+
 ## 订阅导入与模块写入
 
 - `MainActivity` 的冷启动和 `onNewIntent` 接收 [Clash install-config](https://github.com/MetaCubeX/ClashMetaForAndroid/blob/main/app/src/main/java/com/github/kr328/clash/ExternalControlActivity.kt)、HTTP(S) YAML 链接和纯文本分享。手动添加和导入共用内存草稿，不读文件 URI、不下载、不在 Intent 中接受模块路径，不自动保存或覆盖正在编辑的草稿。确认框只展示目标来源，不展示令牌。
@@ -117,4 +125,4 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 
 1. 核对控制器行为和上游 Android ARM64 发布件摘要。
 2. 实现可独立连接现有控制器的客户端、独立模块生命周期和 CI 制品；用模拟控制器和隔离目录验证写请求与异常路径。
-3. 用户确认后做测试机安装、真实切换、更新重启和回退验证；验证通过前不做自动迁移。订阅以外的文件编辑仍不开放。
+3. 用户确认后做测试机安装、真实切换、更新重启和回退验证；验证通过前不做自动迁移。除添加订阅和编辑顶层规则外，不开放其他文件编辑。

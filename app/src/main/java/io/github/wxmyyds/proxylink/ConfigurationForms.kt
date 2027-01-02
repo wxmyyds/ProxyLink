@@ -99,7 +99,7 @@ internal fun HotspotPage(state: HotspotState, scroll: LazyListState, save: (Stri
 internal fun SubscriptionEditor(state: Dashboard, draft: SubscriptionDraft, actions: DashboardActions) {
     val scroll = rememberLazyListState()
     val address = draft.address
-    val editable = state.subscriptionBlocker == null && !draft.saving
+    val editable = state.moduleBlocker == null && !draft.saving
     val canSave = state.canAddSubscription && draft.validName && address != null
     var confirm by remember(draft, state.session) { mutableStateOf(false) }
     BackHandler { actions.dismissSubscription() }
@@ -110,7 +110,7 @@ internal fun SubscriptionEditor(state: Dashboard, draft: SubscriptionDraft, acti
                 LazyColumn(Modifier.fillMaxWidth().weight(1f), state = scroll, contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     item {
-                        Text(state.subscriptionBlocker ?: "写入本机 ProxyLink 模块，启动或重启后端后生效。只添加节点来源，不替换规则和代理组。")
+                        Text(state.moduleBlocker ?: "写入本机 ProxyLink 模块，启动或重启后端后生效。只添加节点来源，不替换规则和代理组。")
                     }
                     item {
                         ConfigField("订阅名称", "subscription-name", draft.name, KeyboardType.Text, editable,

@@ -52,6 +52,8 @@ class DashboardUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private class Actions : DashboardActions {
+        var onRule: (RuleAction) -> Unit = {}
+        override fun rules(action: RuleAction) = onRule(action)
         var feed: Feed? = null
         var tracking = false
         var clearCount = 0
@@ -647,7 +649,7 @@ class DashboardUiTest {
     fun settingsGroupCoreGeneralAndOtherWithOfflineClientInfo() {
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(Dashboard(), actions) } }
         compose.onNodeWithText("设置").performClick()
-        val labels = listOf("核心", "后端", "订阅", "在线更新", "通用", "主题设置", "LSP Hook", "日志", "其他", "关于")
+        val labels = listOf("核心", "后端", "订阅", "规则", "在线更新", "通用", "主题设置", "LSP Hook", "日志", "其他", "关于")
         val rows = labels.map { label ->
             compose.onNode(hasText(label) and hasAnyAncestor(hasTestTag("settings")))
                 .assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -682,6 +684,7 @@ class DashboardUiTest {
         val settings = compose.onNodeWithTag("settings")
         compose.onNodeWithText("重试").assertDoesNotExist()
         compose.onNodeWithText("在线更新").assertIsNotEnabled()
+        compose.onNodeWithText("规则").assertIsNotEnabled()
         compose.onNodeWithText("主题设置").assertIsEnabled()
         preview("settings-compact")
         settings.performScrollToIndex(1)
@@ -1872,6 +1875,85 @@ class DashboardUiTest {
         compose.onNodeWithContentDescription("流量使用进度").assertIsDisplayed()
             .assertRangeInfoEquals(ProgressBarRangeInfo(1f, 0f..1f))
             .assert(hasStateDescription("已用 9 B / 8 B（112.5%），剩余 0 B"))
+    }
+
+    @Test fun rulePageStartsReadOnlyAndChangesOnlyTheDraftUntilSave() {
+        val live = listOf(RunningRule("DomainSuffix", "example.org", "DIRECT", false),
+            RunningRule("DstPort", "853", "REJECT", true), RunningRule("Match", "", "代理设置", false))
+        val lines = listOf("DOMAIN-SUFFIX,example.org,DIRECT", "DST-PORT,853,REJECT", "MATCH,代理设置")
+        val initial = RuleDraft(RuleFile("rev", lines), lines.mapIndexed { i, line -> DraftRule(i, line, i == 1) })
+        val data = mutableStateOf(sample.copy(rules = RulePageState(live)))
+        var saves = 0
+        var opens = 0
+        actions.onRule = { action ->
+            val page = checkNotNull(data.value.rules)
+            when (action) {
+                RuleAction.Open -> opens++
+                RuleAction.Leave -> Unit
+                RuleAction.Save -> saves++
+                RuleAction.Edit -> data.value = data.value.copy(rules = page.copy(draft = initial))
+                RuleAction.Cancel -> data.value = data.value.copy(rules = page.copy(draft = null))
+                else -> data.value = data.value.copy(rules = page.copy(draft = page.draft!!.update(action)))
+            }
+        }
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("规则").performClick()
+        compose.onNodeWithText("example.org").assertIsDisplayed()
+        assertEquals(1, opens)
+        compose.onNodeWithText("编辑").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("保存并应用").assertDoesNotExist()
+        compose.runOnIdle { data.value = data.value.copy(hasSu = true) }
+        captureWindow("settings-rules")
+        compose.onNodeWithText("编辑").performClick()
+        val save = compose.onNodeWithContentDescription("保存并应用")
+        save.assertIsNotEnabled()
+        compose.onNodeWithText(lines[1]).assertIsOff().performClick()
+        compose.onNodeWithText(lines[1]).assertIsOn()
+        compose.onNodeWithContentDescription("规则 1 排序和删除").assertTouchWidthIsEqualTo(48.dp).performClick()
+        compose.onNodeWithText("上移").assertIsNotEnabled()
+        compose.onNodeWithText("下移").performClick()
+        compose.onNode(hasText("规则 1") and hasText(lines[1])).assertExists()
+        compose.onNodeWithContentDescription("规则 1 排序和删除").performClick()
+        compose.onNodeWithText("删除").performClick()
+        compose.onNodeWithText(lines[1]).assertDoesNotExist()
+        compose.onNodeWithContentDescription("添加规则").performClick()
+        val input = compose.onNodeWithTag("rule-input")
+        input.performTextInput("DOMAIN")
+        compose.onNodeWithText("加入草稿").assertIsNotEnabled()
+        input.performTextReplacement("DOMAIN,example.net,REJECT")
+        compose.onNodeWithText("加入草稿").performClick()
+        compose.onNodeWithText("DOMAIN,example.net,REJECT").assertIsDisplayed()
+        captureWindow("settings-rule-editor")
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithText("继续编辑").performClick()
+        assertEquals(0, saves)
+        save.assertIsEnabled().performClick()
+        assertEquals(1, saves)
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithText("放弃修改").performClick()
+        compose.onNodeWithText("example.org").assertIsDisplayed()
+    }
+
+    @Test fun draggingRuleHandleMovesTheDraftWithoutTogglingIt() {
+        val lines = listOf("DST-PORT,80,DIRECT", "DST-PORT,81,DIRECT", "MATCH,DIRECT")
+        val live = lines.map { RunningRule("Rule", it, "DIRECT", false) }
+        val original = RuleDraft(RuleFile("rev", lines), lines.mapIndexed { i, line -> DraftRule(i, line, false) })
+        val draft = mutableStateOf(original)
+        actions.onRule = { action -> draft.value = draft.value.update(action) }
+        compose.setContent { ProxyLinkTheme(dark) {
+            DashboardScreen(sample.copy(hasSu = true, rules = RulePageState(live, draft.value)), actions)
+        } }
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("规则").performClick()
+        val first = compose.onNodeWithContentDescription("规则 1 排序和删除")
+        val second = compose.onNodeWithContentDescription("规则 2 排序和删除")
+        val distance = second.getUnclippedBoundsInRoot().top - first.getUnclippedBoundsInRoot().top
+        first.performTouchInput { swipe(center, center.copy(y = center.y + distance.toPx() + 12.dp.toPx()), 360) }
+        compose.runOnIdle {
+            assertEquals(listOf(1, 0, 2), draft.value.rows.map { it.id })
+            assertTrue(draft.value.rows.none { it.disabled })
+        }
     }
 
     @Test fun hotspotFormValidatesNetworkAndOffersExplicitReset() {
