@@ -85,6 +85,10 @@ internal data class ConnectionRow(
         else destinationIP
     }
 
+    // Display separators can also be part of a node name. NUL is excluded by safeText.
+    fun groupKey(field: ConnectionField, now: Long): String =
+        if (field == ConnectionField.CHAIN) chains.joinToString("\u0000") else value(field, now)
+
     // Display order only. Preserve the controller's order in item.chains and the JSON snapshot.
     fun orderedChain(reverse: Boolean): List<String> = if (reverse) chains.asReversed() else chains
 

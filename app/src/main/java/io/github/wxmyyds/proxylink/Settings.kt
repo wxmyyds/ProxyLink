@@ -110,7 +110,7 @@ private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
 
 @Composable
 internal fun BackendPage(state: Dashboard, scroll: LazyListState, active: Boolean, refresh: () -> Unit,
-                         connect: (Backend, String?) -> Unit, form: MutableState<BackendDraft>, showHeading: Boolean = true) {
+                         connect: (Backend, String?, Boolean) -> Unit, form: MutableState<BackendDraft>, showHeading: Boolean = true) {
     var draft by form
     val focus = LocalFocusManager.current
     val cancel = { focus.clearFocus(); draft = BackendDraft(state.backend, state.hasSecret) }
@@ -122,7 +122,9 @@ internal fun BackendPage(state: Dashboard, scroll: LazyListState, active: Boolea
     val keepSecret = draft.keepSecret(endpoint)
     val validSecret = validControllerSecret(draft.secret)
     val enabled = active && !state.busy
-    val canSave = enabled && endpoint != null && port != null && validSecret && !(state.backendReadError && keepSecret)
+    val resetRequired = state.needsExplicitReset(endpoint, draft.secret)
+    val canSave = enabled && endpoint != null && port != null && validSecret &&
+        !(state.backendReadError && keepSecret) && (!resetRequired || draft.cleared)
     // Keep the entire form viewport above the action, including while the IME is open.
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("connection"), state = scroll,
@@ -157,8 +159,9 @@ internal fun BackendPage(state: Dashboard, scroll: LazyListState, active: Boolea
             item("secret") {
                 ConfigField("密钥", "controller-secret", draft.secret, KeyboardType.Password, enabled,
                     if (validSecret) null else "不能包含空格、换行或非 ASCII 字符",
-                    trailing = if (keepSecret) ({
-                        ActionIcon(R.drawable.ic_close, "移除已保存密钥", enabled = enabled) { draft.cleared = true }
+                    trailing = if (keepSecret || (resetRequired && !draft.cleared)) ({
+                        val label = if (resetRequired) "重置无法读取的后端设置" else "移除已保存密钥"
+                        ActionIcon(R.drawable.ic_close, label, enabled = enabled) { draft.cleared = true }
                     }) else null,
                 ) { draft.submitted = false; draft.secret = it }
             }
@@ -185,7 +188,7 @@ internal fun BackendPage(state: Dashboard, scroll: LazyListState, active: Boolea
             if (endpoint != null) {
                 focus.clearFocus()
                 draft.submitted = true
-                connect(endpoint, if (keepSecret) null else draft.secret)
+                connect(endpoint, if (keepSecret) null else draft.secret, resetRequired && draft.cleared)
             }
         }
     }

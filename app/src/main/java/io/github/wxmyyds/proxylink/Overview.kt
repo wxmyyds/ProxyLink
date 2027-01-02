@@ -16,10 +16,13 @@ import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
 
+private val binaryUnits = listOf("B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB")
+private val decimalUnits = listOf("B", "kB", "MB", "GB", "TB", "PB", "EB")
+private val bytePrecision = MathContext(3, RoundingMode.HALF_UP)
+
 internal fun bytes(value: Long?, binary: Boolean = false): String {
     if (value == null || value < 0) return "—"
-    val units = if (binary) listOf("B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB")
-        else listOf("B", "kB", "MB", "GB", "TB", "PB", "EB")
+    val units = if (binary) binaryUnits else decimalUnits
     val scale = if (binary) 1024 else 1000
     var size = value.toDouble()
     var index = 0
@@ -27,7 +30,7 @@ internal fun bytes(value: Long?, binary: Boolean = false): String {
         size /= scale
         index++
     }
-    val number = BigDecimal.valueOf(size).round(MathContext(3, RoundingMode.HALF_UP)).stripTrailingZeros()
+    val number = BigDecimal.valueOf(size).round(bytePrecision).stripTrailingZeros()
     return "${number.toPlainString()} ${units[index]}"
 }
 

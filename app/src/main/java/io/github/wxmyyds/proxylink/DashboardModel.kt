@@ -66,6 +66,10 @@ internal data class Dashboard(
         backendReadError || !backend.localMihomo -> "仅支持本机 ProxyLink 模块的 Mihomo 后端"
         else -> null
     }
+    // The placeholder endpoint left by a failed settings read is not a saved selection.
+    fun needsExplicitReset(endpoint: Backend?, secret: String?) =
+        backendReadError && !hasSecret && endpoint == backend && secret.isNullOrEmpty()
+
     val canAddSubscription get() = subscriptionBlocker == null && !busy && editor?.saving != true
 
     // A failed read is not an empty archive. Explicit clearing lets the user recover persistence.
@@ -74,7 +78,7 @@ internal data class Dashboard(
 
 internal interface DashboardActions {
     // null keeps the saved credential for this exact endpoint; an empty string removes it.
-    fun connect(backend: Backend, secret: String?)
+    fun connect(backend: Backend, secret: String?, resetUnreadable: Boolean = false)
     fun setAppearance(value: Appearance)
     fun refresh()
     fun choose(group: Group, node: String)
@@ -165,14 +169,15 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
             } catch (_: IOException) {
                 mutable.update { it.copy(busy = false, backendReadError = true, backend = endpoint ?: it.backend,
                     hasSecret = endpoint != null,
-                    message = if (endpoint == null) "后端设置读取失败，请重试或重新配置"
+                    message = if (endpoint == null) "后端设置读取失败，请重试或明确重置后保存"
                         else "密钥读取失败，请重试或重新输入密钥") }
             }
         }
     }
 
-    override fun connect(backend: Backend, secret: String?) {
+    override fun connect(backend: Backend, secret: String?, resetUnreadable: Boolean) {
         val current = state.value
+        if (!resetUnreadable && current.needsExplicitReset(backend, secret)) return
         if (current.busy || (secret == null && (current.backendReadError || backend != current.backend || !current.hasSecret))) return
         if (secret != null && !validControllerSecret(secret)) return
         mutable.update { it.copy(busy = true, message = "") }

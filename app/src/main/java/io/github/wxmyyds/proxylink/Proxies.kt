@@ -69,10 +69,10 @@ internal fun Group.orderedChoices(sort: ProxySort, nodes: Map<String, Node>): Li
     ProxySort.DELAY_ASC, ProxySort.DELAY_DESC -> choices.sortedBy { name ->
         val node = nodes[name]
         when {
-            node?.unavailable == true || node?.delayFailed == true -> Int.MAX_VALUE
-            node?.delayMs == null -> Int.MAX_VALUE - 1
-            sort == ProxySort.DELAY_DESC -> -node.delayMs
-            else -> node.delayMs
+            node?.unavailable == true || node?.delayFailed == true -> Long.MAX_VALUE
+            node?.delayMs == null -> Long.MAX_VALUE - 1
+            sort == ProxySort.DELAY_DESC -> -node.delayMs.toLong()
+            else -> node.delayMs.toLong()
         }
     }
 }

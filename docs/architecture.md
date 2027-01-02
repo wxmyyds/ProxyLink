@@ -22,7 +22,7 @@ KernelSU Manager → 模块脚本或内置 WebUI → 本模块进程、文件日
 - 未连接时可进入「后端」「主题设置」「LSP Hook」「关于」。预授权本机模块允许离线进入「订阅」以添加首条订阅；列表和更新仍依赖控制器。日志和在线更新仅在线可用，重启等待期间保留在线更新页，重连不恢复旧确认框。
 - `DashboardModel` 从私有 `ClientSettings` 读取外观、后端端点和加密凭据。外观调整即时生效并跨重连保留，不因换色重建会话。默认跟随系统，可强制浅色或深色；默认种子 `#595A9E`，Android 12 起可改用系统 `accent1_500`。参考 ColdFront 的九种调色板：Tonal Spot（默认）、Neutral、Vibrant、Expressive 使用 SPEC_2025，Rainbow、Fruit Salad、Monochrome、Fidelity、Content 使用 SPEC_2021。页面用 `surfaceContainer`，列表和卡片用 `surfaceBright`；全局消息条使用当前主题的 `surfaceContainerHighest` 与 `onSurface`。选项较多的单选设置用列表行显示当前值，点击后打开可滚动下拉菜单。
 - 设置二级页通过 AndroidX Activity 的 [PredictiveBackHandler](https://developer.android.com/develop/ui/compose/system/predictive-back) 接收返回进度，Compose 绘制前景页和包含导航栏的设置首页。拖动只更新整页缩放、圆角、偏移和底层明暗，确认返回后才切换页面；Android 14 起默认开启，开关随外观保存在本机。预览不改变选中页、不响应底层操作，取消保留当前页和日志订阅。顶栏箭头也走系统返回分发。
-- 离线表单与「设置 → 后端」复用 `BackendPage`。保存时校验端点、端口范围和可见 ASCII 密钥。Android Keystore 生成 AES-GCM 密钥，附加认证数据绑定类型、协议、规范化主机和端口；密文与端点同一文件原子替换，禁止备份。仅同一端点可保留已存密钥，主动移除后保存空密钥；读取失败不自动回退或匿名连接。保存成功后取消旧流、测速和元数据请求，清空草稿并连接。
+- 离线表单与「设置 → 后端」复用 `BackendPage`。保存时校验端点、端口范围和可见 ASCII 密钥。Android Keystore 生成 AES-GCM 密钥，附加认证数据绑定类型、协议、规范化主机和端口；密文与端点同一文件原子替换，禁止备份。仅同一端点可保留已存密钥，主动移除后保存空密钥；读取失败不自动回退或匿名连接。原端点不可读时，提交默认空白配置必须先明确重置；密钥不可读时，同一规范化端点须重新输入或主动移除。保存成功后取消旧流、测速和元数据请求，清空草稿并连接。
 - 连接统计和视图偏好按完整后端身份隔离，本机 HTTP Mihomo 兼容所有旧端口存档。异步保存绑定原存储实例，不把旧记录写入新后端。
 
 ### 「核心」组配置扩展方向（规划，未接入）

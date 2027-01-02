@@ -165,6 +165,13 @@ class ConnectionRowsTest {
         assertThrows(org.json.JSONException::class.java) { frame("""{"id":"a"},{"id":"a"}""") }
     }
 
+    @Test fun chainLabelsAreNotGroupIdentities() {
+        val rows = ConnectionTracker().update(frame("""{"id":"a","chains":["A ← B","C"]},
+            {"id":"b","chains":["A","B ← C"]}""")).active
+        assertEquals(1, rows.map { it.value(ConnectionField.CHAIN, 0) }.distinct().size)
+        assertEquals(2, rows.groupBy { it.groupKey(ConnectionField.CHAIN, 0) }.size)
+    }
+
     @Test fun onlyContinuousObservationsShareTheSameCloseTarget() {
         val tracker = ConnectionTracker()
         fun step(start: Int) = tracker.update(frame("""{"id":"a","start":"1970-01-01T00:00:0${start}Z"}"""))

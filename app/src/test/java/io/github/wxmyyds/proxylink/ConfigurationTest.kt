@@ -2,6 +2,9 @@ package io.github.wxmyyds.proxylink
 
 import android.content.Intent
 import android.net.Uri
+import android.os.PatternMatcher
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -80,9 +83,25 @@ class ConfigurationTest {
             val view = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.invalid/$path")).setPackage(app.packageName)
             return app.packageManager.queryIntentActivities(view, 0).any { it.activityInfo.name == MainActivity::class.java.name }
         }
-        assertTrue(matches("v1.2/profile.v2.yaml"))
-        assertTrue(matches("example.v1.yml"))
+        // Robolectric 4.16.1 uses the legacy PackageParser which ignores pathSuffix. Keep the
+        // actual resolver check for simple globs, and exercise the declared API 31+ suffixes
+        // with Android's PatternMatcher, as ParsedIntentInfoUtils does on devices.
+        assertTrue(matches("profile.yaml"))
+        assertTrue(matches("profile.yml"))
         assertFalse(matches("example.v1.html"))
+        val manifest = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/AndroidManifest.xml"))
+        val filters = manifest.getElementsByTagName("intent-filter")
+        val filter = (0 until filters.length).map { filters.item(it) as org.w3c.dom.Element }.single { element ->
+            val data = element.getElementsByTagName("data")
+            (0 until data.length).any { data.item(it).attributes.getNamedItem("android:host")?.nodeValue == "*" }
+        }
+        val data = filter.getElementsByTagName("data")
+        val suffixes = (0 until data.length).mapNotNull { data.item(it).attributes.getNamedItem("android:pathSuffix")?.nodeValue }
+        assertEquals(setOf(".yaml", ".yml"), suffixes.toSet())
+        fun suffixMatches(path: String) = suffixes.any { PatternMatcher(it, PatternMatcher.PATTERN_SUFFIX).match(path) }
+        assertTrue(suffixMatches("/v1.2/profile.v2.yaml"))
+        assertTrue(suffixMatches("/example.v1.yml"))
+        assertFalse(suffixMatches("/example.yaml.html"))
     }
 
     @Test fun exportedYamlAndPlainTextSharesDoNotFetchAnything() {

@@ -334,6 +334,8 @@ class ControllerTest {
         assertEquals(listOf("c", "A", "B", "f", "E", "D", "G"), group.orderedChoices(ProxySort.DELAY_ASC, nodes))
         assertEquals(listOf("B", "c", "A", "f", "E", "D", "G"), group.orderedChoices(ProxySort.DELAY_DESC, nodes))
         assertEquals(original, group.orderedChoices(ProxySort.CONFIG, nodes))
+        val extreme = nodes + ("B" to node.copy(delayMs = Int.MAX_VALUE))
+        assertEquals(listOf("c", "A", "B", "f", "E", "D", "G"), group.orderedChoices(ProxySort.DELAY_ASC, extreme))
     }
 
     @Test fun quotasAreIndependentOfProxyListsAndNeverInventMissingLimits() = runBlocking {

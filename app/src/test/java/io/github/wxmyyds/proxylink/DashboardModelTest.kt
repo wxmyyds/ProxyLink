@@ -78,6 +78,19 @@ class DashboardModelTest {
         assertNull(server.takeRequest(50, TimeUnit.MILLISECONDS))
     }
 
+    @Test fun brokenSettingsDoNotTriggerAnAnonymousConnectionOrImplicitOverwrite() {
+        val app = RuntimeEnvironment.getApplication()
+        val file = java.io.File(app.noBackupFilesDir, "backend-v1.json")
+        file.writeText("{")
+        model = DashboardModel(app)
+        await()
+        assertTrue(state.backendReadError)
+        model.connect(Backend(), "")
+        assertFalse(state.busy)
+        assertEquals("{", file.readText())
+        requests()
+    }
+
     @Test fun returningFromManagerChecksLocalServiceAndRestoresAfterOfflineOrUnauthorized() {
         connect()
         val generation = state.streamGeneration

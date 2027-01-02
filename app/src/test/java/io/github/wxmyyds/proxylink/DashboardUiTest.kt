@@ -96,7 +96,7 @@ class DashboardUiTest {
         val connectedPort get() = connectedBackend?.port
         var usedKey = false
         var keptKey = false
-        override fun connect(backend: Backend, secret: String?) {
+        override fun connect(backend: Backend, secret: String?, resetUnreadable: Boolean) {
             connectedBackend = backend
             usedKey = !secret.isNullOrEmpty()
             keptKey = secret == null
@@ -1993,6 +1993,17 @@ class DashboardUiTest {
         compose.onNodeWithTag("overview").performScrollToIndex(2)
         compose.onNodeWithText("暂无连接统计数据").assertIsDisplayed()
         compose.onNodeWithText("清空").assertDoesNotExist()
+    }
+
+    @Test fun unreadableEndpointCannotBeOverwrittenByAnUntouchedForm() {
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(Dashboard(backendReadError = true), actions) } }
+        val save = compose.onNodeWithContentDescription("保存并连接")
+        save.assertIsNotEnabled()
+        compose.onNodeWithContentDescription("重置无法读取的后端设置").performClick()
+        save.assertIsEnabled()
+        compose.onNodeWithText("取消").performClick()
+        save.assertIsNotEnabled()
+        assertNull(actions.connectedBackend)
     }
 
     @Test fun unreadableSecretRequiresAnExplicitReplacementOrRemoval() {

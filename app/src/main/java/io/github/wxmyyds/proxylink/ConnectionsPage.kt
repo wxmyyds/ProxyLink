@@ -45,7 +45,7 @@ internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actio
     val pending = closing.intersect(live)
     // Display direction must not change the group key or collapse an expanded chain.
     val groups = remember(rows, options.group) {
-        options.group?.let { field -> rows.groupBy { it.value(field, snapshot.time) } }
+        options.group?.let { field -> rows.groupBy { it.groupKey(field, filterTime) } }
     }
     val names = remember(groups) { groups?.keys?.toList().orEmpty() }
     val sections = remember(names, browser.expanded) { groupHeaderSections(names, browser.expanded) }
