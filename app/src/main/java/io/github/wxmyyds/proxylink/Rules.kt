@@ -20,6 +20,8 @@ internal sealed interface RuleAction {
 // The controller doesn't round-trip no-resolve, quoting, or every payload. Never rebuild YAML from it.
 internal data class DraftRule(val id: Int, val line: String, val disabled: Boolean)
 internal data class RuleDraft(val file: RuleFile, val rows: List<DraftRule>, private val nextId: Int = -1) {
+    val insertionIndex get() = rows.indexOfFirst { it.line.substringBefore(',').trim().equals("MATCH", true) }
+        .takeIf { it >= 0 } ?: rows.size
     val structural = rows.size != file.lines.size || rows.indices.any { rows[it].line != file.lines[it] }
     fun changed(running: List<RunningRule>) = structural || rows.indices.any { rows[it].disabled != running[it].disabled }
 
@@ -29,8 +31,7 @@ internal data class RuleDraft(val file: RuleFile, val rows: List<DraftRule>, pri
             is RuleAction.Add -> {
                 val line = action.line.trim()
                 if (!validRuleLine(line)) return this
-                val catchAll = rows.indexOfFirst { it.line.substringBefore(',').trim().equals("MATCH", true) }
-                items.add(if (catchAll < 0) items.size else catchAll, DraftRule(nextId, line, false))
+                items.add(insertionIndex, DraftRule(nextId, line, false))
                 return copy(rows = items, nextId = nextId - 1)
             }
             is RuleAction.Toggle -> {
@@ -58,7 +59,9 @@ internal data class RulePageState(
     val canEdit = running != null && running.none { it.disabled == null }
 }
 
-private val complexPayload = setOf("AND", "OR", "NOT", "SUB-RULE", "DOMAIN-REGEX", "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX")
+// Mihomo rewrites AND/OR/NOT payloads into display expressions. Do not add a rule that
+// would make the next indexed patch impossible to verify.
+private val complexPayload = setOf("SUB-RULE", "DOMAIN-REGEX", "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX")
 private val sourceTypes = setOf("GEOIP", "IP-ASN", "IP-CIDR", "IP-SUFFIX")
 private val ruleTypes = setOf("DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-WILDCARD", "GEOSITE",
     "SRC-GEOIP", "SRC-IP-ASN", "IP-CIDR6", "SRC-IP-CIDR", "SRC-IP-SUFFIX", "SRC-PORT", "DST-PORT", "IN-PORT",
@@ -114,10 +117,16 @@ internal suspend fun applyRules(
     val draft = requireNotNull(page.draft)
     fun failed(message: String) = RulePageState(error = message)
     val lines = draft.rows.map { it.line }
-    var phase = "无法重新核对运行规则，未提交"
+    var live = try {
+        api.rules()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        return page.copy(error = "无法重新核对运行规则，未提交，请重试")
+    }
+    if (live != page.running) return page.copy(error = "运行规则已变化，请退出编辑并刷新")
+    var phase = "无法确认写入结果，请先核对配置，勿重复提交"
     try {
-        var live = api.rules()
-        if (live != page.running) return page.copy(error = "运行规则已变化，请退出编辑并刷新")
         if (draft.structural) {
             val updated = try {
                 write(draft.file.revision, lines)

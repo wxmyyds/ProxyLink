@@ -93,12 +93,10 @@ internal fun RulesPage(state: Dashboard, bar: TopAppBarState, scroll: LazyListSt
             }
         }
     }
-    if (adding && enabled) AddRuleSheet(dismiss = { adding = false }) { line ->
+    if (adding && enabled && draft != null) AddRuleSheet(dismiss = { adding = false }) { line ->
         adding = false
         send(RuleAction.Add(line))
-        val rows = draft?.rows.orEmpty()
-        val index = rows.indexOfFirst { it.line.substringBefore(',').trim().equals("MATCH", true) }
-        scroll.requestScrollToItem(if (index < 0) rows.size else index)
+        scroll.requestScrollToItem(draft.insertionIndex)
     }
     if (discard) AlertDialog(onDismissRequest = { discard = false },
         title = { Text("放弃规则修改？") }, text = { Text("尚未保存的修改将丢失，运行规则不会改变。") },
@@ -117,7 +115,10 @@ private fun AddRuleSheet(dismiss: () -> Unit, add: (String) -> Unit) {
             OutlinedTextField(value = line, onValueChange = { if (it.length <= 4096) line = it },
                 modifier = Modifier.fillMaxWidth().testTag("rule-input"), label = { Text("Mihomo 规则") },
                 isError = line.isNotEmpty() && !valid, singleLine = true,
-                supportingText = { Text("示例：DOMAIN-SUFFIX,example.org,DIRECT") })
+                supportingText = {
+                    Text(if (line.isNotEmpty() && !valid) "请检查规则格式，暂不支持 AND、OR、NOT 组合规则"
+                        else "示例：DOMAIN-SUFFIX,example.org,DIRECT")
+                })
             Hint("输入一条规则，不含列表短横线。默认插在第一条 MATCH 前，保存前可调整顺序。")
             Button(onClick = { add(line.trim()) }, enabled = valid, modifier = Modifier.align(Alignment.End),
                 shapes = ButtonDefaults.shapes()) { Text("加入草稿") }

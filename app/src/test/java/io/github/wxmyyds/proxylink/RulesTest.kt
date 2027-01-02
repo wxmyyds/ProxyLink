@@ -52,6 +52,7 @@ class RulesTest {
         assertFalse(validRuleLine("DOMAIN,invalid"))
         assertFalse(validRuleLine("DOMAIN,a,DIRECT\nsecret: changed"))
         assertFalse(validRuleLine("MATCH,DIRECT,no-resolve"))
+        assertFalse(validRuleLine("AND,((DOMAIN,a),(NETWORK,TCP)),DIRECT"))
         val added = base.update(RuleAction.Add("DST-PORT,853,REJECT"))
         assertEquals("MATCH,线路", added.rows.last().line)
         assertEquals(base.rows, added.update(RuleAction.Delete(added.rows[2].id)).rows)
@@ -87,6 +88,21 @@ class RulesTest {
         assertEquals(1, writes)
         assertEquals(RulePageState(final), result)
         requests("GET /rules", "PUT /configs{}", "GET /rules", "PATCH /rules/disable{\"1\":true}", "GET /rules")
+    }
+
+    @Test fun preflightFailurePreservesTheDraftAndAnUnconfirmedPatchIsNotReplayed() = runBlocking {
+        val page = RulePageState(live, base.update(RuleAction.Toggle(1)))
+        status(503)
+        val failed = applyRules(page, api) { _, _ -> error("unexpected write") }
+        assertEquals(page.draft, failed.draft)
+        assertNotNull(failed.error)
+        queue(live)
+        status(204)
+        queue(live) // controller silently ignored the index
+        val unconfirmed = applyRules(page, api) { _, _ -> error("unexpected write") }
+        assertNull(unconfirmed.draft)
+        assertNotNull(unconfirmed.error)
+        requests("GET /rules", "GET /rules", "PATCH /rules/disable{\"1\":true}", "GET /rules")
     }
 
     @Test fun staleOrderAndExternalFileChangeStopBeforeSubmitting() = runBlocking {
