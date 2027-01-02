@@ -45,7 +45,10 @@ internal data class Node(
 internal data class Proxies(val groups: List<Group>, val nodes: Map<String, Node>)
 internal data class Traffic(val up: Long, val down: Long, val upTotal: Long?, val downTotal: Long?)
 internal data class Resources(val connections: Int, val upload: Long?, val download: Long?)
-internal data class LogEntry(val level: String, val message: String, val received: Long)
+internal class LogEntry(val level: String, val message: String, val received: Long) {
+    val key = next.incrementAndGet()
+    private companion object { val next = java.util.concurrent.atomic.AtomicLong() }
+}
 
 internal enum class RoutingMode(val label: String) { RULE("规则"), DIRECT("直连"), GLOBAL("全局") }
 internal enum class Update { PANEL, CORE }
@@ -235,6 +238,7 @@ internal class Controller(private val backend: Backend, private val secret: Stri
     // The controller accepts Authorization during the upgrade. Never put a key in the URL.
     @OptIn(kotlinx.coroutines.FlowPreview::class)
     fun connections(): Flow<ConnectionFrame> = callbackFlow<ConnectionFrame> {
+        var sequence = 0L
         val socket = http.newWebSocket(request("connections").build(), object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (text.length > 8 * 1024 * 1024) {
@@ -242,7 +246,7 @@ internal class Controller(private val backend: Backend, private val secret: Stri
                     return
                 }
                 try {
-                    trySend(connectionFrame(JSONObject(text)))
+                    trySend(connectionFrame(JSONObject(text), sequence++))
                 } catch (e: JSONException) {
                     close(e)
                 }

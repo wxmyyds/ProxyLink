@@ -115,6 +115,19 @@ class SubscriptionWriterTest {
         assertEquals(2, s.read().lines().filter { "path: ./proxy_providers/proxylink-" in it }.distinct().size)
     }
 
+    @Test fun groupNamesAndEquivalentProviderUrlsAreRejectedBeforePublishing() {
+        val original = template
+        val s = Fixture(original)
+        for (group in listOf("代理设置", "国内分流", "屏蔽", "🇭🇰 香港")) {
+            rejected(20) { s.store.add(request(group)) }
+            assertEquals(original, s.read())
+        }
+        val stored = endpoint + "proxy-providers:\n  first: {type: http, url: 'https://EXAMPLE.invalid:443/sub?a=1&b=2'}\n"
+        rejected(20) { addProvider(stored, request(address = "https://example.invalid/sub?a=1&b=2"), cache) }
+        assertTrue(addProvider(stored, request(address = "https://example.invalid/sub?b=2&a=1"), cache).contains(cache))
+        rejected(21) { addProvider(endpoint + "proxy-groups: [{type: select}]", request(), cache) }
+    }
+
     @Test fun rejectsDisabledWrongModuleAndUnsafePaths() {
         val s = Fixture()
         for (marker in listOf("disable", "remove")) {

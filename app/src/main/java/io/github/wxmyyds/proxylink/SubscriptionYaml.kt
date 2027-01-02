@@ -1,6 +1,7 @@
 package io.github.wxmyyds.proxylink
 
 import java.nio.file.Paths
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.snakeyaml.engine.v2.api.LoadSettings
 import org.snakeyaml.engine.v2.api.lowlevel.Parse
 import org.snakeyaml.engine.v2.events.*
@@ -28,7 +29,8 @@ private class YamlIndex(source: String) {
 
     class Value(val event: Event, val text: String? = null) {
         val entries = linkedMapOf<String, Value>()
-        var firstKey: ScalarEvent? = null
+        lateinit var firstKey: ScalarEvent
+        var groupNames: Set<String>? = null
         var explicit = true
 
         fun fields(): Map<String, Value> {
@@ -45,7 +47,7 @@ private class YamlIndex(source: String) {
         return root.fields()
     }
 
-    private fun read(event: Event, depth: Int): Value {
+    private fun read(event: Event, depth: Int, groups: Boolean = false): Value {
         compatible(depth <= 100 && --remaining >= 0)
         if (event is AliasEvent) {
             compatible(event.alias.value in anchors)
@@ -63,20 +65,23 @@ private class YamlIndex(source: String) {
                     val key = events.next()
                     if (key is MappingEndEvent) break
                     if (key !is ScalarEvent) throw WriteRejected(21)
-                    if (map.firstKey == null) map.firstKey = key
+                    if (map.entries.isEmpty()) map.firstKey = key
                     if (read(key, depth + 1).text.isNullOrEmpty()) map.explicit = false
                     compatible(key.value !in map.entries)
-                    map.entries[key.value] = read(events.next(), depth + 1)
+                    map.entries[key.value] = read(events.next(), depth + 1, depth == 0 && key.value == "proxy-groups")
                 }
                 map
             }
             is SequenceStartEvent -> {
+                val names = if (groups) mutableSetOf<String>() else null
                 while (true) {
                     val item = events.next()
                     if (item is SequenceEndEvent) break
-                    read(item, depth + 1)
+                    val element = read(item, depth + 1)
+                    // Groups can use << for options, but their names must be explicit.
+                    names?.add(element.entries["name"]?.text ?: throw WriteRejected(21))
                 }
-                Value(event)
+                Value(event).also { it.groupNames = names }
             }
             else -> throw WriteRejected(21)
         }
@@ -107,6 +112,10 @@ internal fun addProvider(source: String, request: SubscriptionRequest, cache: St
     val root = parse(source)
     val endpoint = root["external-controller"]?.text
     if (endpoint != "127.0.0.1:${request.port}" && endpoint != "localhost:${request.port}") throw WriteRejected(25)
+    // Mihomo can synthesize a Compatible provider under a group's own name.
+    root["proxy-groups"]?.let { groups ->
+        if (request.name in (groups.groupNames ?: throw WriteRejected(21))) throw WriteRejected(20)
+    }
     val section = root["proxy-providers"]
     val existing = section?.fields().orEmpty()
     val replace = PLACEHOLDER in source
@@ -123,7 +132,7 @@ internal fun addProvider(source: String, request: SubscriptionRequest, cache: St
         })
         if (replace) {
             compatible(existing.size == 1 && name == "订阅" && url == PLACEHOLDER && p.size == 6)
-        } else if (name == request.name || url == request.url) throw WriteRejected(20)
+        } else if (name == request.name || url?.toHttpUrlOrNull()?.toString() == request.url) throw WriteRejected(20)
         if (path != null) compatible('\u0000' !in path && Paths.get(path).normalize() != Paths.get(cache).normalize())
     }
 
@@ -149,7 +158,7 @@ internal fun addProvider(source: String, request: SubscriptionRequest, cache: St
         prefix = "proxy-providers:$nl"
     } else {
         compatible(!(section.event as MappingStartEvent).isFlow)
-        val first = section.firstKey ?: throw WriteRejected(21)
+        val first = section.firstKey
         indent = first.startMark.get().column
         start = lineStart(first)
         compatible(indent in 1..64 && source.startsWith(" ".repeat(indent), start))

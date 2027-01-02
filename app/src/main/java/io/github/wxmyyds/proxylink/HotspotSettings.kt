@@ -27,11 +27,11 @@ internal class HotspotSettings(context: Context) {
 
     // An empty string is an explicit reset, not a missing value to be replaced with a sample.
     @Synchronized fun save(value: String): HotspotState {
-        val previous = subnet
+        val previous = prefs.getString(HOTSPOT_SUBNET, null)
         if (!prefs.edit().putString(HOTSPOT_SUBNET, value).commit()) {
             // SharedPreferences updates its memory map even when the disk commit fails.
             prefs.edit().putString(HOTSPOT_SUBNET, previous).commit()
-            return HotspotState(previous, failed = true, message = "网段保存失败，请重试")
+            return HotspotState(previous.orEmpty(), failed = true, message = "网段保存失败，请重试")
         }
         return publish()
     }

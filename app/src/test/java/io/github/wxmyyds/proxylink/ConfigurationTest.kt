@@ -32,6 +32,21 @@ class ConfigurationTest {
         assertEquals("192.168.1.1/24", hotspotOverride(0, false, false) { "192.168.1.0/24" })
     }
 
+    @Test fun hotspotRegistrationUsesTheSystemAllocatorAndDoesNotPinAReset() {
+        val cache = mutableMapOf("other" to "reserved")
+        var calls = 0
+        assertEquals("custom", withHotspotCandidate(cache, "wifi", "custom") { calls++; cache["wifi"] })
+        assertEquals(1, calls)
+        assertEquals(mapOf("other" to "reserved"), cache)
+        cache["wifi"] = "previous"
+        assertThrows(IllegalStateException::class.java) {
+            withHotspotCandidate(cache, "wifi", "custom") { error("allocator failed") }
+        }
+        assertEquals("previous", cache["wifi"])
+        withHotspotCandidate(cache, "wifi", "custom") { cache["wifi"] = "system" }
+        assertEquals("system", cache["wifi"])
+    }
+
     @Test fun hotspotSavesAndRestoresWithoutAFrameworkAndResetPersists() {
         val app = RuntimeEnvironment.getApplication()
         val value = "192.168.1.0/24"
@@ -47,6 +62,8 @@ class ConfigurationTest {
     @Test fun installConfigDecodesExactlyOnceAndHidesCredentialsInDiagnostics() {
         val address = "https://example.invalid/path?token=demo%2Fpart+1&flag=1"
         assertEquals(address, view("clash://install-config?url=$address&name=Test")?.url)
+        assertNull(view("clash://install-config?url=$address&type=clash&b=2&name=Test"))
+        assertNull(view("clash://install-config?url=$address&name=inner&x=1"))
         for (scheme in listOf("clash", "clashmeta", "clash-verge", "mihomo")) {
             val draft = checkNotNull(view("$scheme://install-config?url=${Uri.encode(address)}&name=%E7%A4%BA%E4%BE%8B"))
             assertTrue(draft.external)
@@ -55,6 +72,17 @@ class ConfigurationTest {
             assertFalse(draft.toString().contains("demo"))
             assertFalse(Dashboard(editor = draft).toString().contains("demo"))
         }
+    }
+
+    @Test fun yamlIntentFilterAcceptsDottedPathsWithoutTakingOverOtherPages() {
+        val app = RuntimeEnvironment.getApplication()
+        fun matches(path: String): Boolean {
+            val view = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.invalid/$path")).setPackage(app.packageName)
+            return app.packageManager.queryIntentActivities(view, 0).any { it.activityInfo.name == MainActivity::class.java.name }
+        }
+        assertTrue(matches("v1.2/profile.v2.yaml"))
+        assertTrue(matches("example.v1.yml"))
+        assertFalse(matches("example.v1.html"))
     }
 
     @Test fun exportedYamlAndPlainTextSharesDoNotFetchAnything() {

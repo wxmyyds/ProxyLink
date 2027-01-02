@@ -166,10 +166,14 @@ stop() {
 }
 
 [ ! -L "$DATA" ] || fail 'Refusing linked data directory'
-if [ "$1" = stop ] && [ ! -d "$DATA" ]; then exit 0; fi
-mkdir -p "$DATA" && chmod 700 "$DATA" || fail 'Cannot secure data directory'
-exec 9> "$DATA/.lock"
-flock -n 9 || fail 'Service operation in progress'
+# Polling must not block an action or uninstall. Writes recheck actual state under the lock.
+case "$1" in
+    start|stop|toggle|clear)
+        if [ "$1" = stop ] && [ ! -d "$DATA" ]; then exit 0; fi
+        mkdir -p "$DATA" && chmod 700 "$DATA" || fail 'Cannot secure data directory'
+        exec 9> "$DATA/.lock"
+        flock -n 9 || fail 'Service operation in progress' ;;
+esac
 case "$1" in
     start) start ;;
     stop) stop ;;

@@ -19,6 +19,7 @@ internal data class Backend(
     val base: HttpUrl = HttpUrl.Builder().scheme(protocol.name.lowercase()).host(host).port(port).build()
     val identity get() = "${type.name}|$base"
     val mihomo get() = type == BackendType.MIHOMO
+    val localMihomo get() = mihomo && protocol == BackendProtocol.HTTP && host == "127.0.0.1"
     val updates get() = if (mihomo) Update.entries else listOf(Update.PANEL)
 
     companion object {

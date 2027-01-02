@@ -1347,7 +1347,7 @@ class DashboardUiTest {
     @Test @Config(qualifiers = "zh-rCN-w320dp-h720dp-port-xhdpi")
     fun narrowLogPageKeepsAllActionsAndHandlesDuplicateTimestamps() {
         val repeated = LogEntry("warn", "同一时刻", 1000)
-        val data = sample.copy(logs = listOf(repeated, repeated, LogEntry("panic", "故障", 1000)))
+        val data = sample.copy(logs = listOf(repeated, LogEntry("warn", "同一时刻", 1000), LogEntry("panic", "故障", 1000)))
         compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data, actions) } }
         compose.onNodeWithText("设置").performClick()
         compose.onNodeWithText("日志").performScrollTo().performClick()
@@ -1853,8 +1853,8 @@ class DashboardUiTest {
     }
 
     @Test fun hotspotFormValidatesNetworkAndOffersExplicitReset() {
-        val state = sample.copy(hotspot = HotspotState("10.191.92.0/24"))
-        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(state, actions) } }
+        val state = mutableStateOf(sample.copy(hotspot = HotspotState("10.191.92.0/24")))
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(state.value, actions) } }
         compose.onNodeWithText("设置").performClick()
         compose.onNodeWithText("LSP Hook").performScrollTo().performClick()
         compose.onNodeWithText("请先在 LSP", substring = true).assertIsDisplayed()
@@ -1866,6 +1866,8 @@ class DashboardUiTest {
         compose.onNodeWithText("热点网关：192.168.1.1/24", substring = true).assertIsDisplayed()
         save.assertIsEnabled().performClick()
         assertEquals("192.168.1.0/24", actions.savedSubnet)
+        compose.runOnIdle { state.value = state.value.copy(hotspot = state.value.hotspot.copy(failed = true)) }
+        field.assert(hasText("192.168.1.0/24"))
         compose.onNodeWithText("恢复系统默认").performClick()
         assertEquals("", actions.savedSubnet)
     }
@@ -1993,8 +1995,21 @@ class DashboardUiTest {
         compose.onNodeWithText("清空").assertDoesNotExist()
     }
 
+    @Test fun unreadableSecretRequiresAnExplicitReplacementOrRemoval() {
+        val state = Dashboard(backendReadError = true, hasSecret = true, message = "密钥读取失败")
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(state, actions) } }
+        val save = compose.onNodeWithContentDescription("保存并连接")
+        save.assertIsNotEnabled()
+        compose.onNodeWithTag("controller-host").performTextReplacement("localhost")
+        save.assertIsNotEnabled()
+        compose.onNodeWithContentDescription("移除已保存密钥").performClick()
+        save.assertIsEnabled().performClick()
+        assertFalse(actions.keptKey || actions.usedKey)
+    }
+
     @Test fun controllerFieldsValidateBeforeConnectingAndResetDraft() {
-        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(Dashboard(), actions) } }
+        val data = mutableStateOf(Dashboard())
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(data.value, actions) } }
         val port = compose.onNodeWithTag("controller-port")
         val field = compose.onNodeWithTag("controller-secret")
         compose.onNodeWithText("127.0.0.1:9090").assertDoesNotExist()
@@ -2020,7 +2035,13 @@ class DashboardUiTest {
         compose.waitForIdle()
         assertEquals(9092, actions.connectedPort)
         assertTrue(actions.usedKey)
-        // A failed save keeps the editable draft. A session change clears it.
+        compose.runOnIdle { data.value = Dashboard(message = "后端设置保存失败") }
+        compose.onNodeWithTag("connection").performScrollToIndex(5)
+        compose.onNodeWithText("后端设置保存失败").assertIsDisplayed()
+        compose.runOnIdle { data.value = Dashboard(editor = SubscriptionDraft(external = true)) }
+        compose.onNodeWithText("导入订阅").assertExists()
+        compose.runOnIdle { data.value = Dashboard() }
+        port.assert(hasText("9092"))
         compose.onNodeWithText("取消").assertExists()
     }
 

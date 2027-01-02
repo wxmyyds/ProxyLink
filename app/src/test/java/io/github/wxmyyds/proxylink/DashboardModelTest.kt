@@ -80,6 +80,7 @@ class DashboardModelTest {
 
     @Test fun returningFromManagerChecksLocalServiceAndRestoresAfterOfflineOrUnauthorized() {
         connect()
+        val generation = state.streamGeneration
         status(401)
         model.recheckLocalBackend()
         await()
@@ -93,6 +94,7 @@ class DashboardModelTest {
         model.recheckLocalBackend()
         await { !state.busy && state.subscriptions != null }
         assertEquals("v1", state.version)
+        assertTrue(state.streamGeneration > generation)
         requests("GET /version", "GET /configs", "GET /proxies", "GET /providers/proxies")
         model.openSubscription(SubscriptionDraft(external = true))
         model.recheckLocalBackend()
@@ -162,6 +164,7 @@ class DashboardModelTest {
     @Test fun confirmedVersionSurvivesProxyReadFailure() {
         connect()
         json(accepted)
+        status(503)
         json("""{"version":"v2"}""")
         json(rule)
         status(504)
@@ -173,7 +176,7 @@ class DashboardModelTest {
         assertNotNull(state.groupsError)
         assertTrue(state.message.contains("核心已更新：v1 → v2"))
         assertTrue(state.message.contains("代理组读取失败"))
-        requests("POST /upgrade", "GET /version", "GET /configs", "GET /proxies", "GET /providers/proxies")
+        requests("POST /upgrade", "GET /version", "GET /version", "GET /configs", "GET /proxies", "GET /providers/proxies")
     }
 
     @Test fun restartIsSubmittedOnceAndSameVersionCanRecoverAfterDowntime() {

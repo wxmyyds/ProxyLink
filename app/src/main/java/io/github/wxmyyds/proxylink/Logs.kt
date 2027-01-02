@@ -37,7 +37,7 @@ import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.launch
 
 private val clock = DateTimeFormatter.ofPattern("HH:mm:ss")
-private enum class LogFilter(val label: String) {
+internal enum class LogFilter(val label: String) {
     ALL("全部"), INFO("信息"), WARNING("警告"), ERROR("错误");
 
     fun includes(level: String) = when (this) {
@@ -48,42 +48,42 @@ private enum class LogFilter(val label: String) {
     }
 }
 
-private class LogLine(val key: String, val time: String, val level: String, val message: String) {
+private class LogLine(val key: Long, val time: String, val level: String, val message: String) {
     fun plainText() = "$time [$level] $message"
 }
 
-// The backend can emit identical records in the same millisecond. Count from the oldest
-// first so an arrival at the top doesn't change the keys of the rows being read.
+// In-memory only. A full-screen import can temporarily remove LogsPage from composition.
+internal class LogView {
+    var query by mutableStateOf("")
+    var filter by mutableStateOf(LogFilter.ALL)
+    var snapshot by mutableStateOf<List<LogEntry>?>(null)
+}
+
 private fun List<LogEntry>.lines(filter: LogFilter, query: String): List<LogLine> {
     val clock = clock.withZone(ZoneId.systemDefault())
-    val occurrences = mutableMapOf<Long, Int>()
     return mapNotNull { entry ->
         val level = entry.level.uppercase()
         if (!filter.includes(level)) return@mapNotNull null
         val time = clock.format(Instant.ofEpochMilli(entry.received))
         if (query.isNotEmpty() && !level.contains(query, ignoreCase = true) && !time.contains(query) &&
             !entry.message.contains(query, ignoreCase = true)) return@mapNotNull null
-        val sequence = occurrences[entry.received] ?: 0
-        occurrences[entry.received] = sequence + 1
-        LogLine("${entry.received}:$sequence", time, level, entry.message)
+        LogLine(entry.key, time, level, entry.message)
     }.asReversed()
 }
 
 @Composable
 internal fun LogsPage(state: Dashboard, actions: DashboardActions, scroll: LazyListState,
-                      bar: TopAppBarState, modifier: Modifier, active: Boolean, paused: Boolean, togglePause: () -> Unit) {
+                      bar: TopAppBarState, modifier: Modifier, active: Boolean, paused: Boolean, view: LogView, togglePause: () -> Unit) {
     val logs = state.logs
     val error = state.logError
-    var query by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf(LogFilter.ALL) }
-    // Only freeze what is shown. Selection handles must not move as live entries arrive.
-    // Never save the snapshot, search terms, or formatted text into a saved-state Bundle.
-    var snapshot by remember { mutableStateOf<List<LogEntry>?>(null) }
+    val query = view.query
+    val filter = view.filter
+    val snapshot = view.snapshot
     val source = snapshot ?: logs
     val needle = query.trim()
     val results = remember(source, filter, needle) { source.lines(filter, needle) }
-    val text = remember(results) { results.joinToString("\n", transform = LogLine::plainText) }
-    val export = rememberLogExport(text)
+    val text by remember(results) { lazy { results.joinToString("\n", transform = LogLine::plainText) } }
+    val export = rememberLogExport(results.isNotEmpty()) { text }
     val focus = LocalFocusManager.current
     val clipboard = rememberSensitiveClipboard()
     val scope = rememberCoroutineScope()
@@ -109,14 +109,14 @@ internal fun LogsPage(state: Dashboard, actions: DashboardActions, scroll: LazyL
     }
     val commands = buildList {
         add(StreamAction("原始视图", R.drawable.ic_article, source.isNotEmpty(), checked = snapshot != null) {
-            snapshot = if (snapshot == null) logs else null
+            view.snapshot = if (snapshot == null) logs else null
             resetPosition()
         })
-        add(StreamAction("复制筛选结果", R.drawable.ic_content_copy, text.isNotEmpty()) { copy(text) })
+        add(StreamAction("复制筛选结果", R.drawable.ic_content_copy, results.isNotEmpty()) { copy(text) })
         add(StreamAction("导出日志", R.drawable.ic_save, export != null) { export?.invoke() })
         if (awayFromTop) add(StreamAction("回到顶部", R.drawable.ic_up, run = ::resetPosition))
         add(StreamAction("清空日志", R.drawable.ic_clear, source.isNotEmpty()) {
-            snapshot = null
+            view.snapshot = null
             actions.clearLogs()
             resetPosition()
         })
@@ -124,9 +124,9 @@ internal fun LogsPage(state: Dashboard, actions: DashboardActions, scroll: LazyL
     StreamPage(
         title = SettingsDetail.LOGS.title, bar = bar, active = active, modifier = modifier, showBack = true,
         choices = LogFilter.entries, selected = filter, label = LogFilter::label,
-        choose = { filter = it; resetPosition() }, status = status, count = results.size, total = source.size,
+        choose = { view.filter = it; resetPosition() }, status = status, count = results.size, total = source.size,
         query = query, placeholder = "搜索正文、级别或时间",
-        search = { query = it; scroll.requestScrollToItem(0) }, playback = playback, menu = commands,
+        search = { view.query = it; scroll.requestScrollToItem(0) }, playback = playback, menu = commands,
     ) {
         if (!paused && error != null) Text(error, color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodyMedium)

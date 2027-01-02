@@ -31,7 +31,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.materialkolor.PaletteStyle
 
-private class BackendDraft(private val saved: Backend, private val hasSecret: Boolean) {
+internal class BackendDraft(private val saved: Backend, private val hasSecret: Boolean) {
     var type by mutableStateOf(saved.type)
     var protocol by mutableStateOf(saved.protocol)
     var host by mutableStateOf(saved.host)
@@ -40,12 +40,14 @@ private class BackendDraft(private val saved: Backend, private val hasSecret: Bo
     var cleared by mutableStateOf(false)
     val endpointChanged get() = type != saved.type || protocol != saved.protocol ||
         host != saved.host || port != saved.port.toString()
-    val keepSecret get() = hasSecret && !endpointChanged && !cleared && secret.isEmpty()
+    var submitted by mutableStateOf(false)
+    fun keepSecret(endpoint: Backend?) = hasSecret && endpoint == saved && !cleared && secret.isEmpty()
     val changed get() = endpointChanged || cleared || secret.isNotEmpty()
 
     // Neither a saved credential nor an unsubmitted replacement follows an address edit.
     fun changeTarget(edit: () -> Unit) {
         edit()
+        submitted = false
         secret = ""
     }
 }
@@ -108,18 +110,19 @@ private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
 
 @Composable
 internal fun BackendPage(state: Dashboard, scroll: LazyListState, active: Boolean, refresh: () -> Unit,
-                         connect: (Backend, String?) -> Unit, showHeading: Boolean = true) {
-    var draft by remember(active, state.session, state.backend, state.hasSecret) {
-        mutableStateOf(BackendDraft(state.backend, state.hasSecret))
-    }
+                         connect: (Backend, String?) -> Unit, form: MutableState<BackendDraft>, showHeading: Boolean = true) {
+    var draft by form
     val focus = LocalFocusManager.current
     val cancel = { focus.clearFocus(); draft = BackendDraft(state.backend, state.hasSecret) }
     BackHandler(active && draft.changed, onBack = cancel)
     val port = parseControllerPort(draft.port)
-    val endpoint = Backend.parse(draft.type, draft.protocol, draft.host, port ?: DEFAULT_PORT)
+    val endpoint = remember(draft.type, draft.protocol, draft.host, port) {
+        Backend.parse(draft.type, draft.protocol, draft.host, port ?: DEFAULT_PORT)
+    }
+    val keepSecret = draft.keepSecret(endpoint)
     val validSecret = validControllerSecret(draft.secret)
     val enabled = active && !state.busy
-    val canSave = enabled && endpoint != null && port != null && validSecret
+    val canSave = enabled && endpoint != null && port != null && validSecret && !(state.backendReadError && keepSecret)
     // Keep the entire form viewport above the action, including while the IME is open.
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("connection"), state = scroll,
@@ -154,16 +157,21 @@ internal fun BackendPage(state: Dashboard, scroll: LazyListState, active: Boolea
             item("secret") {
                 ConfigField("密钥", "controller-secret", draft.secret, KeyboardType.Password, enabled,
                     if (validSecret) null else "不能包含空格、换行或非 ASCII 字符",
-                    trailing = if (draft.keepSecret) ({
+                    trailing = if (keepSecret) ({
                         ActionIcon(R.drawable.ic_close, "移除已保存密钥", enabled = enabled) { draft.cleared = true }
                     }) else null,
-                ) { draft.secret = it }
+                ) { draft.submitted = false; draft.secret = it }
             }
             if (draft.changed || state.version == null) item("feedback") {
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.End) {
-                    if (draft.changed) TextButton(onClick = cancel, enabled = enabled) { Text("取消") }
-                    else {
+                    if (draft.changed) {
+                        if (draft.submitted && !state.busy && state.version == null && state.message.isNotEmpty()) {
+                            Text(state.message, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                        TextButton(onClick = cancel, enabled = enabled) { Text("取消") }
+                    } else {
                         Text(if (state.busy) "正在连接…" else state.message.ifBlank { "未连接" },
                             Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -176,7 +184,8 @@ internal fun BackendPage(state: Dashboard, scroll: LazyListState, active: Boolea
             expanded = !scroll.canScrollBackward, enabled = canSave, busy = state.busy) {
             if (endpoint != null) {
                 focus.clearFocus()
-                connect(endpoint, if (draft.keepSecret) null else draft.secret)
+                draft.submitted = true
+                connect(endpoint, if (keepSecret) null else draft.secret)
             }
         }
     }

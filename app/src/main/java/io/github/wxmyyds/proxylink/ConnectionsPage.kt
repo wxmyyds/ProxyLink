@@ -38,7 +38,8 @@ internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actio
     val filter = remember(browser.query, browser.source, options) {
         ConnectionFilter(browser.query, browser.source, options)
     }
-    val rows = remember(data, snapshot.time, filter) { filter.rows(data, snapshot.time) }
+    val filterTime = if (tab == ConnectionTab.CLOSED) 0L else snapshot.time
+    val rows = remember(data, filterTime, filter) { filter.rows(data, filterTime) }
     val live = state.connections.liveTargets
     fun canClose(row: ConnectionRow) = row.target in live
     val pending = closing.intersect(live)
@@ -104,7 +105,7 @@ internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actio
             LazyColumn(Modifier.fillMaxSize().testTag("connections"), state = scroll,
                 contentPadding = PaddingValues(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(RowGap)) {
                 fun androidx.compose.foundation.lazy.LazyListScope.section(records: List<ConnectionRow>) {
-                    itemsIndexed(records, contentType = { _, _ -> "connection" }) { index, row ->
+                    itemsIndexed(records, key = { _, row -> row.target.rowKey }, contentType = { _, _ -> "connection" }) { index, row ->
                         ConnectionCard(row, index, records.size, snapshot.time, options, filter,
                             enabled = canWrite && canClose(row),
                             open = { selected = row }, close = { closing = setOf(row.target) })
@@ -131,8 +132,10 @@ internal fun ConnectionsPage(state: Dashboard, browser: ConnectionBrowser, actio
     }
     if (settings) ConnectionSettings(browser, data) { settings = false }
     selected?.let { original ->
-        val current = (snapshot.active + snapshot.closed).find { it.target === original.target }
-        ConnectionDetail(current ?: original, snapshot.time, state, options.reverse, openGroup) { selected = null }
+        val current = snapshot.active.find { it.target === original.target }
+            ?: snapshot.closed.find { it.target === original.target }
+        if (current != null) ConnectionDetail(current, snapshot.time, state, options.reverse, openGroup) { selected = null }
+        else LaunchedEffect(original.target) { selected = null }
     }
     if (closing.isNotEmpty()) AlertDialog(onDismissRequest = { closing = emptySet() },
         title = { Text(if (pending.isEmpty()) "所选连接已失效" else "断开 ${pending.size} 条连接？") },

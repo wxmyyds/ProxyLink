@@ -11,7 +11,8 @@ internal data class SubscriptionDraft(
 ) {
     val validName get() = name.length in 1..80 && name.trim() == name && safeProviderName(name) &&
         name != "." && name != ".." && !name.equals("default", ignoreCase = true) &&
-        name.none { it.category == CharCategory.FORMAT || it == '\uFFFD' || it == '\u2028' || it == '\u2029' }
+        name.codePoints().noneMatch { Character.getType(it) == Character.FORMAT.toInt() ||
+            Character.getType(it) == Character.SURROGATE.toInt() || it == 0xFFFD || it == 0x2028 || it == 0x2029 }
     val address get() = subscriptionAddress(url)
     override fun toString() = "SubscriptionDraft(redacted)"
 }
@@ -22,8 +23,8 @@ private fun subscriptionAddress(value: String): HttpUrl? {
         !(value.startsWith("https://", true) || value.startsWith("http://", true))) return null
     val authority = value.substringAfter("://").substringBefore('/').substringBefore('?')
     if (authority.isEmpty() || authority.endsWith(':') || '@' in authority || '#' in value ||
-        "https://example.com/your-subscription-link" in value || '\uFFFD' in value || badEscape.containsMatchIn(value)) return null
-    return value.toHttpUrlOrNull()?.takeIf { it.port > 0 && it.toString().length <= 4096 }
+        '\uFFFD' in value || badEscape.containsMatchIn(value)) return null
+    return value.toHttpUrlOrNull()?.takeIf { it.toString().length <= 4096 && PLACEHOLDER !in it.toString() }
 }
 
 private val badEscape = Regex("%(?![A-Fa-f0-9]{2})|%(?:0[0-9a-fA-F]|1[0-9a-fA-F]|7[fF])")
@@ -55,9 +56,11 @@ private fun parseSubscriptionLink(link: String, subject: String?): SubscriptionD
         // Preserve '+' and nested escapes. Some exporters leave the entire URL unescaped,
         // including '&' between signed query parameters. Do not silently truncate these URLs.
         if (param.startsWith("https://", true) || param.startsWith("http://", true)) {
-            val extra = params.drop(params.indexOf(field) + 1).takeWhile {
-                it.substringBefore('=') !in setOf("name", "type", "update-interval")
-            }
+            val tail = params.drop(params.indexOf(field) + 1)
+            // Only an unambiguous trailing display label is stripped. Mixed inner query and
+            // install options need a fully encoded URL; never import a truncated subscription.
+            val extra = if (tail.lastOrNull()?.startsWith("name=") == true) tail.dropLast(1) else tail
+            if (extra.any { it.substringBefore('=') in setOf("name", "type", "update-interval") }) return null
             (listOf(param) + extra).joinToString("&")
         } else Uri.decode(param)
     } else link

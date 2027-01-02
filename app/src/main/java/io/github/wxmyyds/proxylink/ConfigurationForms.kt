@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun HotspotPage(state: HotspotState, scroll: LazyListState, save: (String) -> Unit) {
-    var value by rememberSaveable(state.subnet, state.failed) { mutableStateOf(state.subnet) }
+    var value by rememberSaveable(state.subnet) { mutableStateOf(state.subnet) }
     val gateway = hotspotGateway(value)
     val error = if (value.isNotEmpty() && gateway == null) "请输入私有 IPv4 网络地址（/16–/30），例如 192.168.1.0/24" else null
     Column(Modifier.fillMaxSize()) {

@@ -52,6 +52,12 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
         mutableStateOf<SettingsDetail?>(null)
     }
     val detail = selectedDetail?.takeIf { page == Page.SETTINGS && it.available(state) }
+    // An incoming subscription temporarily replaces the composition, not unsaved user input.
+    // Keep drafts in memory only and discard them on navigation or a new backend session.
+    val form = remember(page, detail, state.session, state.backend, state.hasSecret) {
+        mutableStateOf(BackendDraft(state.backend, state.hasSecret))
+    }
+    val logView = remember(detail, state.session) { LogView() }
     val focus = LocalFocusManager.current
     LaunchedEffect(page, detail, state.session) {
         focus.clearFocus()
@@ -86,16 +92,17 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
         actions.trackNetwork(true)
         onStopOrDispose { actions.trackNetwork(false) }
     }
-    LifecycleStartEffect(actions, state.version != null, state.session) {
+    LifecycleStartEffect(actions, state.version != null, state.session, state.streamGeneration) {
         if (state.version != null) actions.trackConnections(true)
         onStopOrDispose { actions.trackConnections(false) }
     }
     // Own subscriptions here, not in the outgoing page while it is still animating.
-    LifecycleStartEffect(actions, feed, state.session) {
-        actions.observe(feed)
+    val logInterrupted by rememberUpdatedState(state.logError != null)
+    LifecycleStartEffect(actions, feed, state.session, state.streamGeneration) {
+        if (feed != Feed.LOGS || !logInterrupted) actions.observe(feed)
         onStopOrDispose { actions.observe(null) }
     }
-    LaunchedEffect(state.message) {
+    LaunchedEffect(state.message, state.editor != null) {
         // Offline forms render their own status. A finished upgrade can instead land on Settings.
         if (state.editor == null && state.message.isNotEmpty() && (state.version != null ||
                 (!state.busy && page == Page.SETTINGS && detail != SettingsDetail.BACKEND))) {
@@ -159,7 +166,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                         }
                         when (shown) {
                             SettingsDetail.BACKEND -> Detail {
-                                BackendPage(state, scroll, shown == detail, actions::refresh, actions::connect, showHeading = false)
+                                BackendPage(state, scroll, shown == detail, actions::refresh, actions::connect, form, showHeading = false)
                             }
                             SettingsDetail.SUBSCRIPTIONS -> Detail {
                                 SubscriptionsPage(state, scroll, active = shown == detail, onUpdate = actions::updateSubscription,
@@ -170,7 +177,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                             SettingsDetail.THEME -> Detail { ThemeSettingsPage(state.appearance, scroll, actions::setAppearance) }
                             SettingsDetail.LOGS -> CompositionLocalProvider(LocalMessages provides messages) {
                                 key(state.session) {
-                                    LogsPage(state, actions, scroll, bar, body, shown == detail, paused) { paused = !paused }
+                                    LogsPage(state, actions, scroll, bar, body, shown == detail, paused, logView) { paused = !paused }
                                 }
                             }
                             SettingsDetail.ABOUT -> Detail { AboutPage(scroll) }
@@ -197,7 +204,7 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
                                         if (page == Page.SETTINGS && detail == null) selectedDetail = it
                                     }
                                     state.version == null -> BackendPage(state, rememberLazyListState(),
-                                        current == page && detail == null, actions::refresh, actions::connect)
+                                        current == page && detail == null, actions::refresh, actions::connect, form)
                                     current == Page.HOME -> Overview(state, overviewScroll, actions)
                                     else -> ProxyPage(state, proxies, actions)
                                 }

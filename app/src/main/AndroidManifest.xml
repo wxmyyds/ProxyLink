@@ -32,6 +32,10 @@
                 <data android:scheme="https" />
                 <data android:scheme="http" />
                 <data android:host="*" />
+                <!-- API 31+ suffixes also match dots in a directory or basename.
+                     Keep the simple patterns in this same filter for API 26–30. -->
+                <data android:pathSuffix=".yaml" />
+                <data android:pathSuffix=".yml" />
                 <data android:pathPattern=".*\\.yaml" />
                 <data android:pathPattern=".*\\.yml" />
             </intent-filter>

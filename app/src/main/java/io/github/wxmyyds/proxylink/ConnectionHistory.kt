@@ -20,7 +20,7 @@ internal data class Connection(
 internal fun Connection.continues(other: Connection?) = other?.start == start
 
 internal data class ConnectionFrame(
-    val active: Map<String, Connection>, val upload: Long?, val download: Long?,
+    val active: Map<String, Connection>, val upload: Long?, val download: Long?, val sequence: Long = 0,
 )
 
 internal enum class Dimension(val label: String) {
@@ -115,7 +115,7 @@ private fun domain(host: String): String {
     }
 }
 
-internal fun connectionFrame(root: JSONObject): ConnectionFrame {
+internal fun connectionFrame(root: JSONObject, sequence: Long = 0): ConnectionFrame {
     val list = if (root.has("connections") && root.isNull("connections")) null else root.getJSONArray("connections")
     val active = mutableMapOf<String, Connection>()
     val domains = mutableMapOf<String, String>()
@@ -124,6 +124,7 @@ internal fun connectionFrame(root: JSONObject): ConnectionFrame {
         val item = list!!.getJSONObject(i)
         val id = item.opt("id").safeText().takeIf { it.length in 1..256 && it != "." && it != ".." }
             ?: throw JSONException("Invalid connection ID")
+        if (id in active) throw JSONException("Duplicate connection ID")
         val meta = item.optJSONObject("metadata") ?: JSONObject()
         val host = meta.field("host")
         val sniff = meta.field("sniffHost")
@@ -146,7 +147,7 @@ internal fun connectionFrame(root: JSONObject): ConnectionFrame {
             inboundPort = meta.port("inboundPort"),
         )
     }
-    return ConnectionFrame(active, root.counter("uploadTotal"), root.counter("downloadTotal"))
+    return ConnectionFrame(active, root.counter("uploadTotal"), root.counter("downloadTotal"), sequence)
 }
 
 // One book per local controller. Only the latest active IDs are kept; only closed aggregates persist.

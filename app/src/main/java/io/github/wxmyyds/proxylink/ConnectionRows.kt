@@ -18,12 +18,16 @@ internal data class ConnectionSnapshot(
     val closed: List<ConnectionRow> = emptyList(),
     val time: Long = 0,
 ) {
-    val liveTargets by lazy { active.mapTo(hashSetOf()) { it.target } }
+    // Missing or malformed timestamps can still contribute counters, not DELETE authority.
+    val liveTargets by lazy { active.mapNotNullTo(hashSetOf()) { row -> row.target.takeIf { row.started != null } } }
 }
 
 // Reuse the same token only for uninterrupted observations of this connection.
 // Even if a backend recycles an ID, an old confirmation cannot follow it.
-internal class ConnectionTarget(val id: String)
+internal class ConnectionTarget(val id: String) {
+    val rowKey = next.incrementAndGet()
+    private companion object { val next = java.util.concurrent.atomic.AtomicLong() }
+}
 
 private const val CLOSED_LIMIT = 500
 

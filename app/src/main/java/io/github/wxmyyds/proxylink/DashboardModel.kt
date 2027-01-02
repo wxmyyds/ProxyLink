@@ -25,6 +25,7 @@ internal enum class Feed { OVERVIEW, LOGS }
 internal data class Dashboard(
     val version: String? = null,
     val session: Long = 0,
+    val streamGeneration: Long = 0,
     val backend: Backend = Backend(),
     val hasSecret: Boolean = false,
     val backendReadError: Boolean = false,
@@ -62,8 +63,7 @@ internal data class Dashboard(
 ) {
     val subscriptionBlocker get() = when {
         !hasSu -> "需要在 KernelSU 中预先授予 SU 权限，然后重新启动应用"
-        backendReadError || !backend.mihomo || backend.protocol != BackendProtocol.HTTP ||
-            backend.host != "127.0.0.1" -> "仅支持本机 ProxyLink 模块的 Mihomo 后端"
+        backendReadError || !backend.localMihomo -> "仅支持本机 ProxyLink 模块的 Mihomo 后端"
         else -> null
     }
     val canAddSubscription get() = subscriptionBlocker == null && !busy && editor?.saving != true
@@ -164,6 +164,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
                 startSession(backend, secret)
             } catch (_: IOException) {
                 mutable.update { it.copy(busy = false, backendReadError = true, backend = endpoint ?: it.backend,
+                    hasSecret = endpoint != null,
                     message = if (endpoint == null) "后端设置读取失败，请重试或重新配置"
                         else "密钥读取失败，请重试或重新输入密钥") }
             }
@@ -172,7 +173,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
 
     override fun connect(backend: Backend, secret: String?) {
         val current = state.value
-        if (current.busy || (secret == null && (backend != current.backend || !current.hasSecret))) return
+        if (current.busy || (secret == null && (current.backendReadError || backend != current.backend || !current.hasSecret))) return
         if (secret != null && !validControllerSecret(secret)) return
         mutable.update { it.copy(busy = true, message = "") }
         viewModelScope.launch {
@@ -229,7 +230,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         observe(null)
         trackConnections(false)
         metadata?.cancel()
-        mutable.update { it.copy(message = message, version = null, routing = null,
+        mutable.update { it.copy(message = message, version = null, routing = null, streamGeneration = it.streamGeneration + 1,
             groups = emptyList(), groupsError = null, nodes = emptyMap(), subscriptions = null, subscriptionError = null) }
     }
 
@@ -242,7 +243,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
             groups = proxies?.groups.orEmpty(), nodes = proxies?.nodes.orEmpty(),
             subscriptions = null, subscriptionError = null) }
         if (!state.value.backend.mihomo) {
-            mutable.update { it.copy(subscriptions = emptyList(), subscriptionError = "sing-box 不提供代理订阅列表") }
+            mutable.update { it.copy(subscriptions = emptyList()) }
             return error
         }
         // Providers can report a quota even when /proxies already includes every node.
@@ -261,8 +262,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
     // even if the last cached version claimed the service was still running.
     fun recheckLocalBackend() {
         val current = state.value
-        if (current.busy || current.editor != null || current.backendReadError || !current.backend.mihomo ||
-            current.backend.protocol != BackendProtocol.HTTP || current.backend.host != "127.0.0.1") return
+        if (current.busy || current.editor != null || current.backendReadError || !current.backend.localMihomo) return
         refresh()
     }
 
@@ -374,22 +374,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
                 return@perform if (e.code == 404 || e.code == 405) "当前后端不支持重启"
                     else "重启请求失败：" + describe(e)
             }
-            // Mihomo flushes status=ok *before* shutdown/exec. A restart need not change version.
-            disconnect("重启已受理，等待后端恢复…")
-            repeat(8) {
-                delay(1500)
-                val version = try {
-                    controller.version()
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    if (e is IOException && e !is BackendMismatch && (e !is ApiError || e.code in 500..599)) return@repeat
-                    return@perform "重启已受理，无法确认后端恢复：" + describe(e)
-                }
-                val error = loadGroups(version)
-                val result = "重启已受理，后端已响应：$version"
-                return@perform if (error == null) result else "$result；$error"
-            }
-            "重启已受理，但尚未确认后端恢复，请稍后重试连接"
+            awaitBackend()
         }
     }
 
@@ -398,27 +383,31 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         val previous = state.value.version ?: return
         perform(writing = true, update = target) {
             controller.upgrade(target)
-            if (target == Update.PANEL) return@perform "控制器已确认面板安装或更新"
-            disconnect("核心正在重启，等待新版本…")
-            // Only re-read the version. Never retry the upgrade after a disconnect.
-            repeat(8) {
-                delay(1500)
-                val current = try {
-                    controller.version()
-                } catch (e: Exception) {
-                    if (e is IOException && e !is ApiError && e !is BackendMismatch) return@repeat
-                    if (e is CancellationException) throw e
-                    return@perform "更新已受理，新版本未确认：" + describe(e)
-                }
-                if (current != previous) {
-                    val result = "核心已更新：$previous → $current"
-                    mutable.update { it.copy(version = current, message = "") }
-                    val error = loadGroups(current)
-                    return@perform if (error == null) result else "$result；$error"
-                }
-            }
-            "控制器已接受更新，但尚未确认新版本，请稍后刷新"
+            if (target == Update.PANEL) "控制器已确认面板安装或更新" else awaitBackend(previous)
         }
+    }
+
+    // Both POSTs are one-shot. Only an upgrade requires a version change after the exec.
+    private suspend fun awaitBackend(previous: String? = null): String {
+        disconnect(if (previous == null) "重启已受理，等待后端恢复…" else "核心正在重启，等待新版本…")
+        repeat(8) {
+            delay(1500)
+            val version = try {
+                controller.version()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (e is IOException && e !is BackendMismatch && (e !is ApiError || e.code in 500..599)) return@repeat
+                val message = if (previous == null) "重启已受理，无法确认后端恢复：" else "更新已受理，新版本未确认："
+                return message + describe(e)
+            }
+            if (version == previous) return@repeat
+            val result = if (previous == null) "重启已受理，后端已响应：$version" else "核心已更新：$previous → $version"
+            mutable.update { it.copy(version = version, message = "") }
+            val error = loadGroups(version)
+            return if (error == null) result else "$result；$error"
+        }
+        return if (previous == null) "重启已受理，但尚未确认后端恢复，请稍后重试连接"
+            else "控制器已接受更新，但尚未确认新版本，请稍后刷新"
     }
 
     // Keep observing closed connections across tabs, but never in the background.
@@ -448,8 +437,14 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
                 }
             }
             val error = streamError {
+                var expected = 0L
                 controller.connections().collect { frame ->
                     currentCoroutineContext().ensureActive()
+                    if (frame.sequence != expected) {
+                        tracker.interrupt()
+                        book.interrupt()
+                    }
+                    expected = frame.sequence + 1
                     val snapshot = tracker.update(frame)
                     book.update(frame, snapshot.time)
                     val resources = Resources(frame.active.size, frame.upload, frame.download)

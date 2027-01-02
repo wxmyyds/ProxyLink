@@ -7,6 +7,10 @@ node ci/check-webui.mjs
 grep -Fx 'id=proxylink' module/module.prop
 grep -Fx 'external-controller: 127.0.0.1:9090' module/config.yaml
 if grep -q '^secret:' module/config.yaml; then exit 1; fi
+# v1.19.34 compares each ASN payload literally with the numeric MMDB result.
+for asn in 4134 4837 9808 45090 37963; do
+    grep -Fx "  - IP-ASN,$asn,国内分流" module/config.yaml
+done
 grep -Fx '  auto-redirect: false' module/config.yaml
 grep -Fx '    - any:53' module/config.yaml
 grep -Fx '    - tcp://any:53' module/config.yaml
@@ -86,6 +90,9 @@ cp "$FIXTURE_DIR/fixture.gz" "${11}"
 SH
 chmod +x "$root/curl" "$root/adb/ksu/bin/busybox"
 control stop
+control status | grep -F '已停止'
+control version
+control logs
 [[ ! -e $data ]]
 # Only customization downloads the core. Failed installs must leave no executable or temp files.
 MODE=offline install_fail 'download failed'
@@ -206,5 +213,9 @@ kill -0 $$
 [[ ! -e $data/mihomo.pid && -e $data/config.yaml && $(wc -l < "$root/requests") == 6 ]]
 (
     flock -n 8
+    control status | grep -F '已停止'
+    control version
+    control logs | grep -F '已停止'
+    expect_fail 'in progress' clear
     expect_fail 'in progress' toggle
 ) 8> "$data/.lock"

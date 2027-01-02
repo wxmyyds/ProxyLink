@@ -18,9 +18,7 @@ internal class SubscriptionRequest private constructor(val name: String, val url
         fun from(draft: SubscriptionDraft, port: Int): SubscriptionRequest? {
             if (port !in 1..65535 || !draft.validName) return null
             val url = draft.address?.toString() ?: return null
-            if (url.encodeToByteArray().size > 4096 || url.contains(PLACEHOLDER) ||
-                draft.name.codePoints().anyMatch { Character.getType(it) == Character.FORMAT.toInt() ||
-                    Character.getType(it) == Character.SURROGATE.toInt() }) return null
+            if (url.encodeToByteArray().size > 4096) return null
             return SubscriptionRequest(draft.name, url, port)
         }
 

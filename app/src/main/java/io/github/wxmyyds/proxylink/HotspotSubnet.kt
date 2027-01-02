@@ -9,6 +9,19 @@ internal fun hotspotOverride(type: Int, hasStaticAddress: Boolean, legacyDhcp: B
     return readSubnet()?.let(::hotspotGateway)
 }
 
+// The coordinator runs synchronously on the tethering thread. Restore its own previous
+// preference on return or exception, but don't overwrite a replacement chosen by the system.
+internal inline fun <K, V : Any, T> withHotspotCandidate(cache: MutableMap<K, V>, slot: K, value: V, allocate: () -> T): T {
+    val previous = cache.put(slot, value)
+    try {
+        return allocate()
+    } finally {
+        if (cache[slot] === value) {
+            if (previous == null) cache.remove(slot) else cache[slot] = previous
+        }
+    }
+}
+
 // This code is shared with the tethering process. No DNS lookup, app Context or controller state.
 internal fun hotspotGateway(cidr: String): String? {
     fun decimal(part: String): Int? = part.toIntOrNull()?.takeIf { it.toString() == part }

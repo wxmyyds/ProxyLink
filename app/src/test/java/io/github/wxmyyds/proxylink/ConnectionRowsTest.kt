@@ -152,6 +152,19 @@ class ConnectionRowsTest {
         assertEquals(listOf("done"), before.closed.map { it.id })
     }
 
+    @Test fun unverifiedStartCannotAuthorizeDisconnectOrCreateRepeatedClosedRows() {
+        for (start in listOf("", "invalid")) {
+            val tracker = ConnectionTracker()
+            val sample = frame("""{"id":"a","start":"$start"}""")
+            repeat(3) {
+                val snapshot = tracker.update(sample)
+                assertTrue(snapshot.liveTargets.isEmpty())
+                assertTrue(snapshot.closed.isEmpty())
+            }
+        }
+        assertThrows(org.json.JSONException::class.java) { frame("""{"id":"a"},{"id":"a"}""") }
+    }
+
     @Test fun onlyContinuousObservationsShareTheSameCloseTarget() {
         val tracker = ConnectionTracker()
         fun step(start: Int) = tracker.update(frame("""{"id":"a","start":"1970-01-01T00:00:0${start}Z"}"""))

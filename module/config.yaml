@@ -338,11 +338,11 @@ rules:
   - GEOSITE,private,国内分流
   - GEOSITE,googlefcm,国内分流
   - GEOSITE,category-games@cn,国内分流
-  - IP-ASN,AS4134,国内分流
-  - IP-ASN,AS4837,国内分流
-  - IP-ASN,AS9808,国内分流
-  - IP-ASN,AS45090,国内分流
-  - IP-ASN,AS37963,国内分流
+  - IP-ASN,4134,国内分流
+  - IP-ASN,4837,国内分流
+  - IP-ASN,9808,国内分流
+  - IP-ASN,45090,国内分流
+  - IP-ASN,37963,国内分流
 
   - GEOIP,cn,国内分流,no-resolve
   - GEOSITE,cn,国内分流
