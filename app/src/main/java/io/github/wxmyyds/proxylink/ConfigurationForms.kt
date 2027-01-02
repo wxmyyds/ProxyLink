@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -20,6 +22,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @Composable
 internal fun HotspotPage(state: HotspotState, scroll: LazyListState, save: (String) -> Unit) {
@@ -33,12 +36,16 @@ internal fun HotspotPage(state: HotspotState, scroll: LazyListState, save: (Stri
         item("saved") {
             Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
                 color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Glyph(R.drawable.ic_connections)
-                        Text("Wi-Fi 热点 · 本机设置", style = MaterialTheme.typography.titleSmall)
+                        Text(if (state.subnet.isEmpty()) "Wi-Fi 热点网段" else "已保存的网段",
+                            style = MaterialTheme.typography.titleSmall)
                     }
-                    Text(state.subnet.ifEmpty { "系统分配" }, style = MaterialTheme.typography.headlineSmall)
+                    val headline = MaterialTheme.typography.headlineSmall
+                    if (state.subnet.isEmpty()) Text("系统分配", style = headline)
+                    else BasicText(state.subnet, style = headline.copy(color = colors.onPrimaryContainer),
+                        maxLines = 1, autoSize = TextAutoSize.StepBased(14.sp, headline.fontSize))
                     if (!state.failed && state.message.isNotEmpty()) {
                         Text(state.message, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             style = MaterialTheme.typography.bodyMedium)

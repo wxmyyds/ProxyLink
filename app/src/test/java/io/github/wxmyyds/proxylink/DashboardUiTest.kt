@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
@@ -1905,13 +1906,21 @@ class DashboardUiTest {
 
     @Test @Config(qualifiers = "zh-rCN-w320dp-h640dp-port-xhdpi")
     fun hotspotActionsRemainReachableWithLargeTextAndPendingSync() {
-        val state = HotspotState("192.168.50.0/24", message = "已保存到本机，尚未同步到 LSP。")
+        val state = HotspotState("192.168.255.252/30", message = "已保存到本机，尚未同步到 LSP。")
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
-                ProxyLinkTheme(dark) { HotspotPage(state, rememberLazyListState(), actions::saveHotspot) }
+                ProxyLinkTheme(dark) {
+                    Surface(color = MaterialTheme.colorScheme.background) {
+                        HotspotPage(state, rememberLazyListState(), actions::saveHotspot)
+                    }
+                }
             }
         }
         compose.onNodeWithText(state.message).assertIsDisplayed()
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNode(hasText(state.subnet) and !hasSetTextAction())
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertFalse(layouts.single().hasVisualOverflow)
         val save = compose.onNodeWithText("保存网段").performScrollTo().assertIsDisplayed()
         save.assertIsEnabled().assertHeightIsAtLeast(48.dp)
         captureWindow("settings-hotspot-large-dark")
