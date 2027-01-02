@@ -14,7 +14,19 @@ done
 grep -Fx '  auto-redirect: false' module/config.yaml
 grep -Fx '    - any:53' module/config.yaml
 grep -Fx '    - tcp://any:53' module/config.yaml
-grep -Fx '  listen: 127.0.0.1:1053' module/config.yaml
+grep -Fx 'ipv6: true' module/config.yaml
+grep -Fx '  ipv6: true' module/config.yaml
+grep -Fx '  listen: 0.0.0.0:1053' module/config.yaml
+grep -Fx '      ports: [80, 8080-8880]' module/config.yaml
+for pair in ntp:30 pr:3600 autotest:300; do
+    awk -v key="${pair%:*}:" -v value="${pair#*:}" '
+        /^[^ ]/ { active = $1 == key }
+        active && $1 == "interval:" && $2 == value { found = 1 }
+        END { exit !found }
+    ' module/config.yaml
+done
+grep -Fx '  tolerance: 50' module/config.yaml
+if grep -Eq '^proxy-providers:|your-subscription-link|proxy_providers/|health-check:' module/config.yaml; then exit 1; fi
 for resolver in doh.pub dns.alidns.com; do
     [[ $(grep -Fc -- "- https://$resolver/dns-query" module/config.yaml) == 3 ]]
 done
@@ -128,7 +140,16 @@ expect_fail 'conflicting service' start
 cmp "$mod/config.yaml" "$data/config.yaml"
 touch "$other/disable"
 expect_fail 'subscription' start
-printf 'secret: "test-only"\nexternal-ui: %s/ui\n' "$data" > "$data/config.yaml"
+for empty in 'proxy-providers: {}' 'proxies: []' 'proxy-providers: # empty' \
+    'proxy-providers: {old: {type: http, url: "https://example.com/your-subscription-link"}}'; do
+    printf '%s\n' "$empty" > "$data/config.yaml"
+    expect_fail 'subscription' start
+done
+for indent in '' '  '; do
+    printf 'proxies:\n%s- {name: local, type: direct}\n' "$indent" > "$data/config.yaml"
+    expect_fail 'TUN device' start
+done
+printf 'secret: "test-only"\nexternal-ui: %s/ui\nproxy-providers:\n  test: {type: http, url: "https://example.invalid/test"}\n' "$data" > "$data/config.yaml"
 expect_fail 'TUN device' start
 touch "$root/tun"
 rm "$data/bin/mihomo"

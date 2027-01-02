@@ -77,9 +77,20 @@ check_start() {
         fail 'Another Mihomo process is active; refusing to start'
     fi
     [ -s "$CONFIG" ] || fail 'Empty configuration'
-    if grep -Fq 'https://example.com/your-subscription-link' "$CONFIG"; then
-        fail 'Set a subscription in /data/adb/proxylink/config.yaml first'
-    fi
+    # Check the template's source sections, not nested group members. Leave YAML validation to Mihomo.
+    awk '
+        index($0, "https://example.com/your-subscription-link") { legacy = 1 }
+        /^[[:space:]]*(#|$)/ { next }
+        section && /^-[[:space:]]/ { source = 1; next }
+        /^[^[:space:]]/ {
+            section = /^(proxy-providers|proxies)[[:space:]]*:/
+            if (!section) next
+            sub(/^[^:]+:[[:space:]]*/, "")
+            if (/^(#|$)/) next
+        }
+        section && !/^[[:space:]]*(\{[[:space:]]*\}|\[[[:space:]]*\]|null|~)[[:space:]]*(#.*)?$/ { source = 1 }
+        END { exit (legacy || !source) }
+    ' "$CONFIG" || fail 'Set a subscription in /data/adb/proxylink/config.yaml first'
     [ -r /dev/net/tun ] || fail 'TUN device not available'
 }
 

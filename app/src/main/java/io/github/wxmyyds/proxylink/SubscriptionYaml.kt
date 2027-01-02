@@ -99,11 +99,11 @@ private fun parse(source: String): Map<String, YamlIndex.Value> {
 
 private fun quote(text: String) = "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
-private fun provider(key: String, url: String, path: String, indent: Int, nl: String): String {
+private fun provider(key: String, url: String, path: String, indent: Int, nl: String, timeout: Int): String {
     val pad = " ".repeat(indent)
     return listOf(
         "$key:", "  type: http", "  url: ${quote(url)}", "  interval: 3600", "  health-check:",
-        "    enable: true", "    url: https://www.gstatic.com/generate_204", "    timeout: 1500",
+        "    enable: true", "    url: https://www.gstatic.com/generate_204", "    timeout: $timeout",
         "    interval: 600", "    lazy: true", "  path: $path",
     ).joinToString(nl, postfix = nl) { pad + it }
 }
@@ -163,7 +163,7 @@ internal fun addProvider(source: String, request: SubscriptionRequest, cache: St
         start = lineStart(first)
         compatible(indent in 1..64 && source.startsWith(" ".repeat(indent), start))
         if (replace) {
-            val old = provider("订阅", PLACEHOLDER, "./proxy_providers/jichang.yaml", 2, nl)
+            val old = provider("订阅", PLACEHOLDER, "./proxy_providers/jichang.yaml", 2, nl, timeout = 1500)
             // Older installations included an ignored provider field. Only accept the exact
             // original spelling and position; never attach custom options to the next entry.
             val legacy = "    client-fingerprint: chrome$nl"
@@ -176,7 +176,7 @@ internal fun addProvider(source: String, request: SubscriptionRequest, cache: St
             }
         }
     }
-    val block = provider(quote(request.name), request.url, cache, indent, nl)
+    val block = provider(quote(request.name), request.url, cache, indent, nl, timeout = 3000)
     val result = source.replaceRange(start, start + remove, prefix + block)
     val check = parse(result)
     val after = check["proxy-providers"]?.fields().orEmpty()
