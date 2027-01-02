@@ -449,7 +449,7 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
                     val snapshot = tracker.update(frame)
                     book.update(frame, snapshot.time)
                     val resources = Resources(frame.active.size, frame.upload, frame.download)
-                    val view = book.view()
+                    val view = if (observing == Feed.OVERVIEW) book.view() else state.value.history
                     mutable.update { it.copy(connections = snapshot, resources = (it.resources + resources).takeLast(62),
                         history = view) }
                 }
@@ -570,7 +570,8 @@ internal class DashboardModel(application: Application) : AndroidViewModel(appli
         if (feed == null || state.value.version == null) return
         if (feed == Feed.OVERVIEW) {
             if (state.value.resourcesError != null) trackConnections(true)
-            mutable.update { it.copy(traffic = emptyList(), trafficError = null, memory = null, memoryError = null) }
+            mutable.update { it.copy(traffic = emptyList(), trafficError = null, memory = null, memoryError = null,
+                history = history?.view() ?: it.history) }
             memory = viewModelScope.launch {
                 val error = streamError {
                     controller.memory().collect { value -> mutable.update { it.copy(memory = value) } }

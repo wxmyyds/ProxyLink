@@ -114,6 +114,24 @@ class DashboardModelTest {
         requests()
     }
 
+    @Test fun offscreenConnectionsKeepCountingUntilOverviewRequestsTheView() {
+        connect()
+        server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                webSocket.send("""{"connections":[{"id":"sample","download":100,"upload":20}]}""")
+                webSocket.send("""{"connections":[]}""")
+            }
+        }))
+        model.trackConnections(true)
+        await { state.connections.closed.size == 1 }
+        assertTrue(state.history.rows.isEmpty())
+        repeat(2) { json("""{"inuse":5,"up":0,"down":0}""" + "\n") }
+        model.observe(Feed.OVERVIEW)
+        assertEquals(Totals(1, 20, 100), state.history.summary)
+        model.observe(null)
+        model.trackConnections(false)
+    }
+
     @Test fun rejectedWritesKeepTheSessionAndTheSameLiveConnection() {
         connect()
         server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {

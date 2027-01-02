@@ -109,12 +109,16 @@ internal fun DashboardScreen(state: Dashboard, actions: DashboardActions) {
             messages.showSnackbar(state.message)
         }
     }
+    var noticeShown by rememberSaveable(state.subscriptionNotice) { mutableStateOf(false) }
     if (state.editor != null) {
         SubscriptionEditor(state, state.editor, actions)
         return
     }
     LaunchedEffect(state.subscriptionNotice) {
-        state.subscriptionNotice?.let { messages.showSnackbar(it) }
+        if (!noticeShown && state.subscriptionNotice != null) {
+            noticeShown = true
+            messages.showSnackbar(state.subscriptionNotice)
+        }
     }
     BackHandler(page != Page.HOME && detail == null) { navigate(Page.HOME) }
     SettingsNavigation(detail, state.appearance.predictiveBack, onBack = { selectedDetail = null }) { shown ->

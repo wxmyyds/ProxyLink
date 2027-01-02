@@ -1364,6 +1364,19 @@ class DashboardUiTest {
         compose.onAllNodesWithText("同一时刻").assertCountEquals(2)
     }
 
+    @Test fun interruptedLogsRequireExplicitReconnectEvenWhenReenteringThePage() {
+        compose.setContent { ProxyLinkTheme(light) { DashboardScreen(sample.copy(logError = "数据流已结束"), actions) } }
+        compose.onNodeWithText("设置").performClick()
+        repeat(2) { index ->
+            compose.onNodeWithText("日志").performScrollTo().performClick()
+            compose.onNodeWithContentDescription("重连日志").assertIsDisplayed()
+            assertNull(actions.feed)
+            if (index == 0) compose.onNodeWithContentDescription("返回").performClick()
+        }
+        compose.onNodeWithContentDescription("重连日志").performClick()
+        assertEquals(Feed.LOGS, actions.feed)
+    }
+
     @Test fun logLongPressAndRawSelectionKeepTheDisplayedSnapshot() {
         val data = mutableStateOf(sample)
         compose.setContent { ProxyLinkTheme(dark) { DashboardScreen(data.value, actions) } }
